@@ -12,7 +12,8 @@
 - **API style:** Stateless HTTP JSON API.
 - **Entry updates:** `PATCH /api/entries/:id` with partial-update semantics.
 - **Auth:** Clerk verifies Munjuttu user identity; Worker verifies Clerk session/JWT server-side and derives `clerk_user_id`. Never trust client-supplied owner/user IDs.
-- **Durable data:** Turso is the source of truth for entries and attachment metadata.
+- **Durable data:** Turso (libSQL) as the source of truth for entries and attachment metadata.
+- **Database query/ORM:** Drizzle ORM + `@libsql/client` for type-safe, edge-compatible queries without raw SQL string wrangling while maintaining minimal overhead on Cloudflare Workers.
 - **Ephemeral data:** Upstash Redis for rate limits, idempotency, and short-lived cache (non-authoritative).
 - **Media uploads:** **Deferred for implementation**. Documented now for later: uploads will be **worker-proxied** (browser -> Worker -> Upstash Blob), private by default, with Turso storing attachment metadata/ownership.
 
@@ -33,14 +34,14 @@ api/
     lib/
       env.ts                 # typed env/config validation (fail fast)
       clerk.ts               # verify Clerk token/session, extract clerk_user_id
-      turso.ts               # Turso/libSQL client + query helpers
       redis.ts               # Upstash Redis client (cache/idempotency/rate limit)
       blob.ts                # later: Upstash Blob client/helpers
       ids.ts                 # id generation (ULID/UUID) + ISO-8601 timestamps
       validation.ts          # input schemas and size/format limits
       errors.ts              # AppError -> HTTP JSON response mapping
     db/
-      schema.sql             # entries + attachments schema/indexes
+      schema.ts              # Drizzle schema definitions (entries, attachments)
+      index.ts               # Drizzle client connection (@libsql/client)
   test/                      # vitest + Worker/Miniflare route tests
   cloudflare.config.ts
   vite.config.mts
@@ -230,7 +231,7 @@ Planned constraints:
 
 1. **Scaffold `api/`** - Hono + `cf` CLI + TypeScript, env validation, CORS/error/request-id middleware, health routes.
 2. **Auth middleware** - Clerk server verification, derive `clerk_user_id`, reject missing/invalid auth.
-3. **Turso data layer** - schema SQL/migration bootstrap, client, entry repository with owner-scoped queries.
+3. **Drizzle + Turso data layer** - schema definition (`db/schema.ts`), client connection (`db/index.ts`), and owner-scoped queries using Drizzle ORM.
 4. **Entries CRUD** - `GET/POST/GET/:id/PATCH/:id/DELETE/:id` with validation and ownership checks.
 5. **Redis controls** - rate limiting, create idempotency, recent-list cache/invalidation.
 6. **Tests** - unit tests (validation, keys, ownership, idempotency) and Worker route tests with mocked dependencies; credential-gated integration smoke tests.

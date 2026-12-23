@@ -11,7 +11,7 @@ Munjuttu is a private diary/journal application. The current goal is a small end
 - **Frontend:** SolidJS + TypeScript; deploy as a static site, with Render Static Site as the initial hosting option and Cloudflare static hosting still possible.
 - **API:** Cloudflare Workers for stateless HTTP endpoints. `api/` uses Hono + TypeScript + the `cf` CLI (`cloudflare.config.ts`, Vite + Cloudflare Vite plugin); see [`project/BACKEND_PLAN.md`](./project/BACKEND_PLAN.md).
 - **Authentication:** Clerk for application-user sign-in and identity.
-- **Structured data:** Turso is the source of truth for entries and attachment metadata.
+- **Structured data:** Turso is the source of truth for entries and attachment metadata, accessed via Drizzle ORM.
 - **Ephemeral data:** Upstash Redis for rate limits, idempotency, and short-lived caching.
 - **Media:** Upstash Blob for images, video, and audio; private by default. Upload implementation is deferred, but the planned design is worker-proxied uploads/download authorization through the API (no direct public media access).
 - **Future realtime:** WebSockets or SSE are expected later, not a first-phase requirement. Add a containerized component if the eventual realtime workload calls for it; do not make that a blocker for the initial Worker API.
