@@ -84,7 +84,7 @@ Use the same Clerk app as the frontend (`pk_test_c3RlYWR5LWJsdWVqYXktOTM3Ny5jbGV
    curl -i http://localhost:8787/api/entries \
      -H "Authorization: Bearer $TOKEN"
    ```
-4. Expected: `501 not_implemented` and the JSON message includes the verified Clerk user id (auth succeeded). A missing/invalid token returns `401`.
+4. Expected: `501 not_implemented` (auth succeeded; entry CRUD not built yet). A missing/invalid token returns `401`.
 
 ### CORS/preflight check
 
@@ -129,33 +129,40 @@ npm test
 
 ## Manual smoke script (milestone 2 auth)
 
-A small script is included to exercise the manual checks:
+A script is included to run the full manual check end-to-end:
 
 ```bash
 cd api
-node scripts/manual-auth-test.mjs
+npm run test:manual-auth
+# or: node scripts/manual-auth-test.mjs
 ```
 
-It starts `wrangler dev` (local), checks `/health/live`, checks `/api/entries` without a token (expects `401`), then prints instructions for the authenticated step.
+It automatically gets a Clerk session token (no browser needed), starts `wrangler dev`, and checks:
 
-To include the authenticated check (expects `501` after auth passes), pass a Clerk session token from the same Clerk app:
+1. `GET /health/live` => `200 ok`
+2. `GET /api/entries` without token => `401 unauthorized`
+3. `GET /api/entries` with the token => `501 not_implemented` (auth passed)
+
+**How the token is obtained:** using `CLERK_SECRET_KEY` from env or `api/.dev.vars`, the script calls Clerk Backend API (`users.getUserList` → `sessions.getSessionList` / `sessions.createSession` → `sessions.getToken`). It never prints the secret key, and only prints the token with `--print-token`.
+
+If the Clerk dev instance has no users yet, you can either sign in once on the frontend, or let the script create a throwaway test user:
 
 ```bash
 cd api
-CLERK_TEST_TOKEN='<token-from-browser-console>' node scripts/manual-auth-test.mjs
-```
-
-Get the token by signing in on the frontend and running in browser console:
-
-```js
-await window.Clerk.session.getToken()
+node scripts/manual-auth-test.mjs --create-test-user
 ```
 
 Options:
 
-- `--token <token>` (same as `CLERK_TEST_TOKEN`)
+- `--token <token>` (or `CLERK_TEST_TOKEN` / `CLERK_SESSION_TOKEN` env): use an explicit token instead of auto-fetching
+- `--print-token`: print the obtained Clerk session token
+- `--user-id <user_...>`: use a specific Clerk user when auto-fetching
+- `--create-test-user`: create a throwaway test user + active session if no users exist
+- `--no-auto-token`: skip automatic token retrieval
 - `--url <base-url>` (default `http://127.0.0.1:8787`)
 - `--no-start` (don’t start wrangler; use an already running API)
+
+Manual browser token alternative: sign in on the frontend, then run `await window.Clerk.session.getToken()` in the browser console.
 
 ## Notes
 

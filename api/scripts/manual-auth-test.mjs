@@ -7,22 +7,33 @@
  * 1. Starts `wrangler dev` for the API (unless --no-start)
  * 2. Checks /health/live
  * 3. Checks /api/entries without token => expects 401
- * 4. Optionally checks /api/entries with a Clerk token => expects 501 after auth
+ * 4. Gets a Clerk session token (via Clerk Backend API, unless --token is given)
+ *    and checks /api/entries with it => expects 501 after auth
  *
  * Usage:
  *   cd api
  *   node scripts/manual-auth-test.mjs
- *   CLERK_TEST_TOKEN='...' node scripts/manual-auth-test.mjs
- *   node scripts/manual-auth-test.mjs --token '...'
+ *   node scripts/manual-auth-test.mjs --print-token
+ *   node scripts/manual-auth-test.mjs --token '<token>'
+ *   node scripts/manual-auth-test.mjs --user-id 'user_...' --create-test-user
  *   node scripts/manual-auth-test.mjs --url http://localhost:8787 --no-start
  *
- * Getting a token (same Clerk app as frontend):
- *   Sign in on the frontend, then run in browser console:
- *     await window.Clerk.session.getToken()
+ * Token sources (in order):
+ *   1. --token <token>
+ *   2. CLERK_TEST_TOKEN or CLERK_SESSION_TOKEN env var
+ *   3. Clerk Backend API using CLERK_SECRET_KEY from env or api/.dev.vars:
+ *      - picks --user-id or the newest Clerk user in the dev instance
+ *      - reuses an active session, or creates one for that user
+ *      - calls sessions.getToken(sessionId) to obtain a fresh session JWT
+ *      - with --create-test-user, creates a throwaway test user if none exist
+ *
+ * Never prints the secret key, and only prints the token with --print-token.
  */
 
 import { spawn } from "node:child_process";
+import { readFile, stat } from "node:fs/promises";
 import { setTimeout as delay } from "node:timers/promises";
+import { createClerkClient } from "@clerk/backend";
 
 const args = process.argv.slice(2);
 const getArg = (name) => {
@@ -33,7 +44,11 @@ const has = (name) => args.includes(name);
 
 const baseUrl = (getArg("--url") || process.env.API_BASE_URL || "http://127.0.0.1:8787").replace(/\/$/, "");
 const noStart = has("--no-start");
-const token = getArg("--token") || process.env.CLERK_TEST_TOKEN || process.env.CLERK_SESSION_TOKEN;
+const printToken = has("--print-token");
+const noAutoToken = has("--no-auto-token");
+const createTestUser = has("--create-test-user");
+const userIdArg = getArg("--user-id");
+const explicitToken = getArg("--token") || process.env.CLERK_TEST_TOKEN || process.env.CLERK_SESSION_TOKEN;
 const port = new URL(baseUrl).port || "8787";
 
 let devProc;
@@ -78,11 +93,114 @@ async function waitForHealth(timeoutMs = 30000) {
   throw new Error(`API did not become healthy at ${baseUrl} within ${timeoutMs}ms`);
 }
 
-function startWranglerDev() {
+function parseDevVars(content) {
+  const vars = {};
+  for (const rawLine of content.split(/\r?\n/)) {
+    const line = rawLine.trim();
+    if (!line || line.startsWith("#")) continue;
+    const eq = line.indexOf("=");
+    if (eq < 0) continue;
+    const key = line.slice(0, eq).trim();
+    const value = line.slice(eq + 1).trim().replace(/^["']|["']$/g, "");
+    if (key) vars[key] = value;
+  }
+  return vars;
+}
+
+async function getClerkSecretKey() {
+  if (process.env.CLERK_SECRET_KEY) return process.env.CLERK_SECRET_KEY;
+
+  try {
+    const vars = parseDevVars(await readFile(new URL("../.dev.vars", import.meta.url), "utf8"));
+    if (vars.CLERK_SECRET_KEY) return vars.CLERK_SECRET_KEY;
+    if (vars.CLERK_SECERT_KEY) {
+      console.warn("Warning: api/.dev.vars has CLERK_SECERT_KEY (typo); wrangler expects CLERK_SECRET_KEY.");
+      return vars.CLERK_SECERT_KEY;
+    }
+  } catch {
+    // No local .dev.vars file; handled by caller.
+  }
+  return null;
+}
+
+async function getClerkSessionToken(secretKey) {
+  const clerk = createClerkClient({ secretKey });
+
+  let targetUser;
+  if (userIdArg) {
+    targetUser = await clerk.users.getUser(userIdArg);
+  } else {
+    const users = await clerk.users.getUserList({ limit: 1 });
+    targetUser = users.data[0];
+    if (!targetUser && createTestUser) {
+      const stamp = Date.now();
+      const email = `munjuttu-smoke-${stamp}@example.com`;
+      const username = `smoke_${stamp}`;
+      log("token", `No Clerk users found; creating a test user (${email})...`);
+      targetUser = await clerk.users.createUser({
+        emailAddress: [email],
+        username,
+        // Instance may require a username + password; skip strength checks for a throwaway test user.
+        password: `SmokeTest!${stamp}`,
+        skipPasswordChecks: true,
+        skipLegalChecks: true,
+      });
+    }
+  }
+
+  if (!targetUser) {
+    throw new Error(
+      "No Clerk users in this dev instance. Sign in once on the frontend first, " +
+        "or re-run with --create-test-user (creates a throwaway test user).",
+    );
+  }
+
+  let sessionId;
+  const sessions = await clerk.sessions.getSessionList({
+    userId: targetUser.id,
+    status: "active",
+    limit: 1,
+  });
+  if (sessions.data[0]) {
+    sessionId = sessions.data[0].id;
+    log("token", `Using existing active Clerk session for user ${targetUser.id}`);
+  } else {
+    const session = await clerk.sessions.createSession({ userId: targetUser.id });
+    sessionId = session.id;
+    log("token", `Created a new Clerk session for user ${targetUser.id}`);
+  }
+
+  const jwt = await clerk.sessions.getToken(sessionId);
+  if (!jwt?.jwt) throw new Error("Clerk Backend API did not return a session token.");
+  return jwt.jwt;
+}
+
+function printManualTokenInstructions() {
+  console.log("To get a token manually, sign in on the frontend and run in browser console:");
+  console.log("  await window.Clerk.session.getToken()");
+  console.log("Then run:");
+  console.log("  node scripts/manual-auth-test.mjs --token '<token>'");
+}
+
+async function resolveWranglerBin() {
+  const apiDir = new URL("..", import.meta.url);
+  const binPath = new URL("node_modules/.bin/wrangler", apiDir);
+  try {
+    await stat(binPath);
+    return { cmd: binPath.pathname, args: ["dev", "--port", port, "--ip", "127.0.0.1"] };
+  } catch {
+    return { cmd: "npx", args: ["wrangler", "dev", "--port", port, "--ip", "127.0.0.1"] };
+  }
+}
+
+async function startWranglerDev() {
   log("start", `Starting wrangler dev on port ${port}...`);
-  devProc = spawn("npx", ["wrangler", "dev", "--port", port, "--ip", "127.0.0.1"], {
+  const { cmd, args: wranglerArgs } = await resolveWranglerBin();
+  // detached puts wrangler + workerd in their own process group so we can clean up the whole tree.
+  devProc = spawn(cmd, wranglerArgs, {
     cwd: new URL("..", import.meta.url),
     stdio: ["ignore", "pipe", "pipe"],
+    detached: process.platform !== "win32",
     env: process.env,
   });
 
@@ -106,17 +224,54 @@ function startWranglerDev() {
 async function stopWranglerDev() {
   if (!devProc || devProc.killed) return;
   log("stop", "Stopping wrangler dev...");
-  devProc.kill("SIGTERM");
+  const killGroup = (signal) => {
+    try {
+      if (process.platform !== "win32" && devProc.pid) process.kill(-devProc.pid, signal);
+      else devProc.kill(signal);
+    } catch {
+      // Process group already gone.
+    }
+  };
+  killGroup("SIGTERM");
   await delay(500);
-  if (!devProc.killed) devProc.kill("SIGKILL");
+  killGroup("SIGKILL");
+  devProc.stdout?.destroy();
+  devProc.stderr?.destroy();
 }
 
 async function main() {
   console.log("Munjuttu API manual auth test");
   console.log(`Base URL: ${baseUrl}`);
-  console.log(`Token provided: ${token ? "yes" : "no"}`);
 
-  if (!noStart) startWranglerDev();
+  let token = explicitToken;
+  let tokenSource = explicitToken ? "explicit (--token / env)" : "none";
+
+  if (!token && !noAutoToken) {
+    const secretKey = await getClerkSecretKey();
+    if (secretKey) {
+      try {
+        log("token", "Getting a Clerk session token via Clerk Backend API...");
+        token = await getClerkSessionToken(secretKey);
+        tokenSource = "Clerk Backend API";
+      } catch (err) {
+        const clerkErrors = Array.isArray(err?.errors) && err.errors.length
+          ? `: ${err.errors.map((e) => e.longMessage || e.message || e.code).join("; ")}`
+          : "";
+        console.warn(
+          `\nWarning: could not obtain a Clerk session token: ${err instanceof Error ? err.message : String(err)}${clerkErrors}`,
+        );
+      }
+    } else {
+      console.warn("\nWarning: CLERK_SECRET_KEY not found in env or api/.dev.vars; cannot auto-get a token.");
+    }
+  }
+
+  console.log(`Token source: ${tokenSource}`);
+  if (printToken && token) {
+    console.log(`Clerk session token: ${token}`);
+  }
+
+  if (!noStart) await startWranglerDev();
   try {
     log("1", "Waiting for /health/live");
     await waitForHealth();
@@ -137,10 +292,7 @@ async function main() {
 
     if (!token) {
       log("3", "Skipping authenticated call (no token).");
-      console.log("To test authenticated path, get a token from the signed-in frontend:");
-      console.log("  await window.Clerk.session.getToken()");
-      console.log("Then run:");
-      console.log("  CLERK_TEST_TOKEN='<token>' node scripts/manual-auth-test.mjs");
+      printManualTokenInstructions();
       console.log("\nPASS (unauthenticated checks). Authenticated check skipped.");
       return;
     }
@@ -154,11 +306,12 @@ async function main() {
     if (authed.res.status !== 501 || authed.json?.error?.code !== "not_implemented") {
       throw new Error(
         "Expected authenticated /api/entries to return 501 not_implemented (auth passed, CRUD not built yet). " +
-          "If you got 401, the token is invalid/expired or from a different Clerk app.",
+          "If you got 401, the token is invalid/expired or from a different Clerk app; " +
+          "if you got 500, check CLERK_SECRET_KEY in api/.dev.vars.",
       );
     }
 
-    console.log("\nPASS (health + unauthenticated 401 + authenticated 501). ");
+    console.log("\nPASS (health + unauthenticated 401 + authenticated 501).");
   } finally {
     if (!noStart) await stopWranglerDev();
   }
