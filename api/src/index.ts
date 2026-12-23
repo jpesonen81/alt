@@ -1,13 +1,13 @@
 import { Hono } from "hono";
 import { HTTPException } from "hono/http-exception";
 import { corsMiddleware } from "./middleware/cors";
+import { requireClerkAuth, type AuthVariables } from "./middleware/auth";
 import { requestContext } from "./middleware/requestContext";
 import { AppError, errorBody } from "./lib/errors";
 import type { EnvBindings } from "./lib/env";
-import type { AppVariables } from "./middleware/requestContext";
 import { healthRoutes } from "./routes/health";
 
-export const app = new Hono<{ Bindings: EnvBindings; Variables: AppVariables }>();
+export const app = new Hono<{ Bindings: EnvBindings; Variables: AuthVariables }>();
 
 app.use("*", requestContext());
 app.use("*", corsMiddleware());
@@ -17,15 +17,22 @@ app.get("/", (c) => {
     name: "munjuttu-api",
     status: "ok",
     docs: "See api/README.md",
-    endpoints: ["/health/live", "/health/ready", "/api/entries (planned)"],
+    endpoints: ["/health/live", "/health/ready", "/api/entries (auth required, planned)"],
   });
 });
 
 app.route("/", healthRoutes);
 
-// Placeholder for milestone 2+: real Clerk-authenticated entry routes.
+// Milestone 2: Clerk auth is enforced for all /api/* routes.
+// Entry CRUD handlers come next (milestone 3/4).
+app.use("/api/*", requireClerkAuth());
 app.all("/api/*", (c) => {
-  throw new AppError(501, "not_implemented", `API route not implemented yet: ${c.req.method} ${new URL(c.req.url).pathname}`);
+  // Auth has already passed (clerkUserId is set by middleware).
+  throw new AppError(
+    501,
+    "not_implemented",
+    `Authenticated API route not implemented yet: ${c.req.method} ${new URL(c.req.url).pathname}`,
+  );
 });
 
 app.notFound((c) => {

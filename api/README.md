@@ -1,17 +1,21 @@
 # Munjuttu API (Cloudflare Worker)
 
-This is the first backend milestone for Munjuttu: a Cloudflare Worker API scaffold using **Hono + TypeScript + Wrangler**.
+Cloudflare Worker API for Munjuttu using **Hono + TypeScript + Wrangler**.
 
-It currently provides:
+Implemented milestones:
+
+- **Milestone 1 (scaffold):** app structure, request-id logging, CORS, JSON errors, health endpoints.
+- **Milestone 2 (auth):** Clerk server-side token verification for all `/api/*` routes. The Worker verifies `Authorization: Bearer <token>` with Clerk and derives `clerkUserId` from the verified token (`sub`). Missing/invalid token => `401`.
+
+Current endpoints:
 
 - `GET /health/live` - liveness check
-- `GET /health/ready` - config/readiness check (Turso config required for ready=true in this milestone)
+- `GET /health/ready` - config/readiness check (Turso config required for `ready: true` in this milestone)
 - `GET /` - small JSON index
-- `ALL /api/*` - explicit `501 not_implemented` placeholder (real Clerk-authenticated entry routes are next milestones)
+- `ALL /api/*` - **auth required**; currently returns `501 not_implemented` after successful auth (entry CRUD is next)
 
 Planned next (see [`../project/BACKEND_PLAN.md`](../project/BACKEND_PLAN.md)):
 
-- Clerk server-side auth middleware (`clerk_user_id` derived from verified token/session)
 - Turso entry CRUD (`/api/entries`)
 - Upstash Redis rate limiting, idempotency, recent-list cache
 - Deferred later: worker-proxied private media uploads to Upstash Blob
@@ -37,7 +41,7 @@ cd api
 cp .dev.vars.example .dev.vars
 ```
 
-2. For this milestone, you can leave Turso/Upstash/Clerk blank. The API will start and health endpoints will work.
+2. For local manual auth testing, set `CLERK_SECRET_KEY` in `api/.dev.vars` (the value is already expected to be local-only; do not commit it). You can leave Turso/Upstash blank for this milestone.
 3. Start the Worker dev server:
 
 ```bash
@@ -58,7 +62,29 @@ Expected:
 
 - `/health/live` => `200` with `{ "status": "ok" ... }`
 - `/health/ready` => `503` when Turso is not configured (this is intentional right now), with JSON showing which checks are configured
-- `/api/entries` => `501` JSON error (`not_implemented`) until entry routes are built
+- `/api/entries` without token => `401` unauthorized
+- `/api/entries` with a valid Clerk token => `501` JSON error (`not_implemented`) after auth passes (until entry routes are built)
+
+### Manual Clerk auth test (milestone 2)
+
+Use the same Clerk app as the frontend (`pk_test_c3RlYWR5LWJsdWVqYXktOTM3Ny5jbGVyay5hY2NvdW50cy5kZXYk`).
+
+1. Run frontend and sign in with Clerk:
+   ```bash
+   cd frontend
+   VITE_CLERK_PUBLISHABLE_KEY=pk_test_c3RlYWR5LWJsdWVqYXktOTM3Ny5jbGVyay5hY2NvdW50cy5kZXYk npm run dev
+   ```
+2. In the browser console on the signed-in frontend, get a token:
+   ```js
+   await window.Clerk.session.getToken()
+   ```
+3. Call the API with that token:
+   ```bash
+   TOKEN='paste-token-here'
+   curl -i http://localhost:8787/api/entries \
+     -H "Authorization: Bearer $TOKEN"
+   ```
+4. Expected: `501 not_implemented` and the JSON message includes the verified Clerk user id (auth succeeded). A missing/invalid token returns `401`.
 
 ### CORS/preflight check
 
@@ -87,9 +113,11 @@ npx wrangler secret put UPSTASH_REDIS_REST_TOKEN
 
 ### Clerk (alpha)
 
-For the next auth milestone we need server-side Clerk verification. A `CLERK_SECRET_KEY` (Clerk Backend API secret key) is enough to start. If you want me to wire auth next, provide a **development/test** Clerk secret key via a safe local channel (paste into `api/.dev.vars` yourself is best) — do not commit it.
+Server-side verification uses `CLERK_SECRET_KEY` (Clerk Backend API secret key) from `api/.dev.vars` locally / Wrangler secrets in deploy.
 
-This milestone does **not** require the Clerk key yet.
+- Keep it server-only; never commit it and never expose it to frontend.
+- This milestone verifies Clerk bearer tokens for `/api/*` and derives `clerk_user_id` from the verified token (`sub`).
+- Frontend publishable key for the same Clerk dev app: `pk_test_c3RlYWR5LWJsdWVqYXktOTM3Ny5jbGVyay5hY2NvdW50cy5kZXYk` (safe to expose in frontend env).
 
 ## Quality checks
 
