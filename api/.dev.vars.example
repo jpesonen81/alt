@@ -1,5 +1,5 @@
 # Local Worker secrets/config. Copy to .dev.vars (gitignored) and fill values.
-# .dev.vars is loaded by `wrangler dev`.
+# .dev.vars is loaded by `cf dev` for keys declared with bindings.secret() in cloudflare.config.ts.
 
 APP_ENV=development
 ALLOWED_ORIGINS=http://localhost:5173,http://127.0.0.1:5173

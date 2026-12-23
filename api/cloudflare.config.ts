@@ -1,0 +1,20 @@
+import { bindings, defineConfig } from "cf/config";
+
+/**
+ * Secret-like files were detected but not read or migrated: .dev.vars, .dev.vars.example. Only `secrets.required` entries are migrated.
+ * @see https://developers.cloudflare.com/workers/configuration/secrets/
+ */
+
+export default defineConfig({
+	worker: {
+		name: "munjuttu-api",
+		compatibilityDate: "2026-03-01",
+		entrypoint: "src/index.ts",
+		env: {
+			APP_ENV: bindings.text("development"),
+			ALLOWED_ORIGINS: bindings.text("http://localhost:5173,http://127.0.0.1:5173"),
+			// Local value comes from api/.dev.vars under `cf dev`; deployed value is set as a Worker secret.
+			CLERK_SECRET_KEY: bindings.secret(),
+		},
+	},
+});

@@ -1,6 +1,8 @@
 # Munjuttu API (Cloudflare Worker)
 
-Cloudflare Worker API for Munjuttu using **Hono + TypeScript + Wrangler**.
+Cloudflare Worker API for Munjuttu using **Hono + TypeScript + `cf` CLI (Vite + Cloudflare Vite plugin)**.
+
+Configuration lives in [`cloudflare.config.ts`](./cloudflare.config.ts); local dev secrets live in gitignored `api/.dev.vars`.
 
 Implemented milestones:
 
@@ -23,6 +25,7 @@ Planned next (see [`../project/BACKEND_PLAN.md`](../project/BACKEND_PLAN.md)):
 ## Prereqs
 
 - Node.js + npm
+- The Cloudflare CLI `cf` (installed globally or via this project's devDependency)
 - A Cloudflare account is only needed for deploy; local dev can run without one.
 
 ## Install
@@ -41,14 +44,14 @@ cd api
 cp .dev.vars.example .dev.vars
 ```
 
-2. For local manual auth testing, set `CLERK_SECRET_KEY` in `api/.dev.vars` (the value is already expected to be local-only; do not commit it). You can leave Turso/Upstash blank for this milestone.
+2. For local manual auth testing, set `CLERK_SECRET_KEY` in `api/.dev.vars` (local-only; do not commit it). You can leave Turso/Upstash blank for this milestone. `cloudflare.config.ts` declares `CLERK_SECRET_KEY: bindings.secret()`, which is what makes `cf dev` load it from `.dev.vars`.
 3. Start the Worker dev server:
 
 ```bash
 npm run dev
 ```
 
-Wrangler prints a local URL (usually `http://localhost:8787`).
+`cf dev` prints a local URL (usually `http://localhost:8787`).
 
 4. Test endpoints:
 
@@ -98,22 +101,26 @@ Allowed origins come from `ALLOWED_ORIGINS` (comma-separated). Default includes 
 
 ## Config / secrets
 
-Local: `api/.dev.vars` (gitignored). Example: `.dev.vars.example`.
+Local: `api/.dev.vars` (gitignored). Example: `.dev.vars.example`. `cf dev` loads keys declared with `bindings.secret()` in `cloudflare.config.ts`.
 
-Deployed secrets (when needed):
+Deployed secrets (one-time login, then set secrets):
 
 ```bash
 cd api
-npx wrangler secret put CLERK_SECRET_KEY
-npx wrangler secret put TURSO_DATABASE_URL
-npx wrangler secret put TURSO_AUTH_TOKEN
-npx wrangler secret put UPSTASH_REDIS_REST_URL
-npx wrangler secret put UPSTASH_REDIS_REST_TOKEN
+cf auth login
+cf workers secrets update CLERK_SECRET_KEY
+# Later milestones will add:
+# cf workers secrets update TURSO_DATABASE_URL
+# cf workers secrets update TURSO_AUTH_TOKEN
+# cf workers secrets update UPSTASH_REDIS_REST_URL
+# cf workers secrets update UPSTASH_REDIS_REST_TOKEN
 ```
+
+Alternatively, pass `cf deploy --secrets-file <path>` with a gitignored `.env`-format file containing only production secrets.
 
 ### Clerk (alpha)
 
-Server-side verification uses `CLERK_SECRET_KEY` (Clerk Backend API secret key) from `api/.dev.vars` locally / Wrangler secrets in deploy.
+Server-side verification uses `CLERK_SECRET_KEY` (Clerk Backend API secret key) from `api/.dev.vars` locally / Worker secrets in deploy.
 
 - Keep it server-only; never commit it and never expose it to frontend.
 - This milestone verifies Clerk bearer tokens for `/api/*` and derives `clerk_user_id` from the verified token (`sub`).
@@ -125,7 +132,19 @@ Server-side verification uses `CLERK_SECRET_KEY` (Clerk Backend API secret key) 
 cd api
 npm run typecheck
 npm test
+npm run build
 ```
+
+## Deploy to Cloudflare
+
+```bash
+cd api
+cf auth login
+cf deploy --dry-run   # validate build + bindings without changing traffic
+cf deploy             # build and deploy to <worker-name>.<subdomain>.workers.dev
+```
+
+Set `CLERK_SECRET_KEY` as a Worker secret before the first authenticated request (see Config / secrets above). `APP_ENV` and `ALLOWED_ORIGINS` are plain vars in `cloudflare.config.ts`; add your hosted frontend origin there before connecting it.
 
 ## Manual smoke script (milestone 2 auth)
 
@@ -137,7 +156,7 @@ npm run test:manual-auth
 # or: node scripts/manual-auth-test.mjs
 ```
 
-It automatically gets a Clerk session token (no browser needed), starts `wrangler dev`, and checks:
+It automatically gets a Clerk session token (no browser needed), starts `cf dev`, and checks:
 
 1. `GET /health/live` => `200 ok`
 2. `GET /api/entries` without token => `401 unauthorized`
@@ -160,7 +179,7 @@ Options:
 - `--create-test-user`: create a throwaway test user + active session if no users exist
 - `--no-auto-token`: skip automatic token retrieval
 - `--url <base-url>` (default `http://127.0.0.1:8787`)
-- `--no-start` (don’t start wrangler; use an already running API)
+- `--no-start` (don’t start `cf dev`; use an already running API)
 
 Manual browser token alternative: sign in on the frontend, then run `await window.Clerk.session.getToken()` in the browser console.
 

@@ -4,7 +4,7 @@
  * Manual smoke test for Munjuttu API milestone 2 (Clerk auth).
  *
  * What it does:
- * 1. Starts `wrangler dev` for the API (unless --no-start)
+ * 1. Starts `cf dev` for the API (unless --no-start)
  * 2. Checks /health/live
  * 3. Checks /api/entries without token => expects 401
  * 4. Gets a Clerk session token (via Clerk Backend API, unless --token is given)
@@ -61,7 +61,7 @@ function log(step, msg) {
 function fail(msg) {
   console.error(`\nFAIL: ${msg}`);
   if (devOutput.trim()) {
-    console.error("\n--- wrangler dev output (tail) ---");
+    console.error("\n--- cf dev output (tail) ---");
     console.error(devOutput.split("\n").slice(-60).join("\n"));
   }
   process.exitCode = 1;
@@ -114,7 +114,7 @@ async function getClerkSecretKey() {
     const vars = parseDevVars(await readFile(new URL("../.dev.vars", import.meta.url), "utf8"));
     if (vars.CLERK_SECRET_KEY) return vars.CLERK_SECRET_KEY;
     if (vars.CLERK_SECERT_KEY) {
-      console.warn("Warning: api/.dev.vars has CLERK_SECERT_KEY (typo); wrangler expects CLERK_SECRET_KEY.");
+      console.warn("Warning: api/.dev.vars has CLERK_SECERT_KEY (typo); cf dev expects CLERK_SECRET_KEY.");
       return vars.CLERK_SECERT_KEY;
     }
   } catch {
@@ -182,22 +182,22 @@ function printManualTokenInstructions() {
   console.log("  node scripts/manual-auth-test.mjs --token '<token>'");
 }
 
-async function resolveWranglerBin() {
+async function resolveCfBin() {
   const apiDir = new URL("..", import.meta.url);
-  const binPath = new URL("node_modules/.bin/wrangler", apiDir);
+  const binPath = new URL("node_modules/.bin/cf", apiDir);
   try {
     await stat(binPath);
-    return { cmd: binPath.pathname, args: ["dev", "--port", port, "--ip", "127.0.0.1"] };
+    return { cmd: binPath.pathname, args: ["dev", "--", "--host", "127.0.0.1", "--port", port] };
   } catch {
-    return { cmd: "npx", args: ["wrangler", "dev", "--port", port, "--ip", "127.0.0.1"] };
+    return { cmd: "cf", args: ["dev", "--", "--host", "127.0.0.1", "--port", port] };
   }
 }
 
-async function startWranglerDev() {
-  log("start", `Starting wrangler dev on port ${port}...`);
-  const { cmd, args: wranglerArgs } = await resolveWranglerBin();
-  // detached puts wrangler + workerd in their own process group so we can clean up the whole tree.
-  devProc = spawn(cmd, wranglerArgs, {
+async function startCfDev() {
+  log("start", `Starting cf dev on port ${port}...`);
+  const { cmd, args: cfArgs } = await resolveCfBin();
+  // detached puts cf + dev server in their own process group so we can clean up the whole tree.
+  devProc = spawn(cmd, cfArgs, {
     cwd: new URL("..", import.meta.url),
     stdio: ["ignore", "pipe", "pipe"],
     detached: process.platform !== "win32",
@@ -216,14 +216,14 @@ async function startWranglerDev() {
   devProc.on("exit", (code) => {
     if (!process.exitCode && code !== 0 && code !== null) {
       // Only noisy if we didn't already finish.
-      devOutput += `\n[wrangler exited with code ${code}]`;
+      devOutput += `\n[cf exited with code ${code}]`;
     }
   });
 }
 
-async function stopWranglerDev() {
+async function stopCfDev() {
   if (!devProc || devProc.killed) return;
-  log("stop", "Stopping wrangler dev...");
+  log("stop", "Stopping cf dev...");
   const killGroup = (signal) => {
     try {
       if (process.platform !== "win32" && devProc.pid) process.kill(-devProc.pid, signal);
@@ -271,7 +271,7 @@ async function main() {
     console.log(`Clerk session token: ${token}`);
   }
 
-  if (!noStart) await startWranglerDev();
+  if (!noStart) await startCfDev();
   try {
     log("1", "Waiting for /health/live");
     await waitForHealth();
@@ -313,7 +313,7 @@ async function main() {
 
     console.log("\nPASS (health + unauthenticated 401 + authenticated 501).");
   } finally {
-    if (!noStart) await stopWranglerDev();
+    if (!noStart) await stopCfDev();
   }
 }
 

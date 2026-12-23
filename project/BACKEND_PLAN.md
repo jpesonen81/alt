@@ -8,7 +8,7 @@
 ## Confirmed decisions
 
 - **Location/runtime:** `api/` in this repo, deployed as a Cloudflare Worker.
-- **Framework:** Hono + TypeScript, with Wrangler for local dev/deploy.
+- **Framework:** Hono + TypeScript, with `cf` CLI / Vite + Cloudflare Vite plugin for local dev/deploy (`cloudflare.config.ts`).
 - **API style:** Stateless HTTP JSON API.
 - **Entry updates:** `PATCH /api/entries/:id` with partial-update semantics.
 - **Auth:** Clerk verifies Munjuttu user identity; Worker verifies Clerk session/JWT server-side and derives `clerk_user_id`. Never trust client-supplied owner/user IDs.
@@ -42,7 +42,8 @@ api/
     db/
       schema.sql             # entries + attachments schema/indexes
   test/                      # vitest + Worker/Miniflare route tests
-  wrangler.toml
+  cloudflare.config.ts
+  vite.config.mts
   package.json
   tsconfig.json
   .dev.vars.example
@@ -52,7 +53,7 @@ Frontend integration (after API exists): add a small API client that obtains a C
 
 ## Runtime configuration
 
-Configure secrets/bindings in Worker environment (`wrangler`/Cloudflare dashboard), not in frontend code.
+Configure secrets/bindings in Worker environment (`cf workers secrets update` / Cloudflare dashboard), not in frontend code.
 
 Required for initial entry API:
 
@@ -227,7 +228,7 @@ Planned constraints:
 
 ## Implementation milestones
 
-1. **Scaffold `api/`** - Hono + Wrangler + TypeScript, env validation, CORS/error/request-id middleware, health routes.
+1. **Scaffold `api/`** - Hono + `cf` CLI + TypeScript, env validation, CORS/error/request-id middleware, health routes.
 2. **Auth middleware** - Clerk server verification, derive `clerk_user_id`, reject missing/invalid auth.
 3. **Turso data layer** - schema SQL/migration bootstrap, client, entry repository with owner-scoped queries.
 4. **Entries CRUD** - `GET/POST/GET/:id/PATCH/:id/DELETE/:id` with validation and ownership checks.
@@ -238,7 +239,7 @@ Planned constraints:
 
 ## Acceptance checks (before media)
 
-- Worker runs locally with Wrangler and deploys to Cloudflare.
+- Worker runs locally with `cf dev` and deploys with `cf deploy`.
 - Clerk-authenticated user can create, list, view, patch, and delete only their own entries.
 - Entries persist in Turso across restarts/deploys.
 - Redis is used for rate limiting, idempotency, and/or recent-list caching.

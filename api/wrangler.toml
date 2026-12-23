@@ -1,8 +1,0 @@
-name = "munjuttu-api"
-main = "src/index.ts"
-compatibility_date = "2026-03-01"
-
-# Dev defaults. Real secrets go in .dev.vars (local) or `wrangler secret put` (deployed).
-[vars]
-APP_ENV = "development"
-ALLOWED_ORIGINS = "http://localhost:5173,http://127.0.0.1:5173"
