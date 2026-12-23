@@ -57,5 +57,6 @@ Clerk authenticates **application users only**. It does not replace the operator
 - [`render/README.md`](./render/README.md) - Render static sites and web/container services; retain as a frontend option and possible future container host.
 - [`frontend/`](./frontend/) - Current static login-to-welcome prototype; SolidJS + TypeScript are selected for the implementation, and Clerk is not integrated yet.
 - [`project/REQUIREMENTS.md`](./project/REQUIREMENTS.md) - detailed draft requirements and open decisions.
+- [`project/BACKEND_PLAN.md`](./project/BACKEND_PLAN.md) - backend implementation plan (Cloudflare Worker `api/`, Hono + TS, Clerk/Turso/Redis; worker-proxied media uploads deferred).
 
 Fly.io was evaluated and rejected as too restricted for this project; its research directory has been removed. Koyeb is also not a current deployment choice; an existing GitHub-SSO account can be checked later if needed.

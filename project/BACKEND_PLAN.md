@@ -1,0 +1,246 @@
+# Munjuttu Backend Plan (Cloudflare Worker)
+
+> Status: draft implementation plan
+> Date: 2026-12-23
+>
+> This plan covers the first serverless API for Munjuttu. It follows [`REQUIREMENTS.md`](./REQUIREMENTS.md) and the root architecture in [`../README.md`](../README.md). Unresolved product decisions remain marked **TBD**.
+
+## Confirmed decisions
+
+- **Location/runtime:** `api/` in this repo, deployed as a Cloudflare Worker.
+- **Framework:** Hono + TypeScript, with Wrangler for local dev/deploy.
+- **API style:** Stateless HTTP JSON API.
+- **Entry updates:** `PATCH /api/entries/:id` with partial-update semantics.
+- **Auth:** Clerk verifies Munjuttu user identity; Worker verifies Clerk session/JWT server-side and derives `clerk_user_id`. Never trust client-supplied owner/user IDs.
+- **Durable data:** Turso is the source of truth for entries and attachment metadata.
+- **Ephemeral data:** Upstash Redis for rate limits, idempotency, and short-lived cache (non-authoritative).
+- **Media uploads:** **Deferred for implementation**. Documented now for later: uploads will be **worker-proxied** (browser -> Worker -> Upstash Blob), private by default, with Turso storing attachment metadata/ownership.
+
+## Proposed `api/` structure
+
+```text
+api/
+  src/
+    index.ts                 # Hono app, CORS, error handling, route mounting
+    routes/
+      health.ts              # GET /health/live, GET /health/ready
+      entries.ts             # /api/entries*
+      attachments.ts           # later: /api/entries/:id/attachments*, /api/attachments/:id*
+    middleware/
+      auth.ts                # Clerk verification -> c.set("userId", clerkUserId)
+      rateLimit.ts           # Upstash rate limits for write/sensitive routes
+      requestContext.ts      # request id, timing, safe structured logging
+    lib/
+      env.ts                 # typed env/config validation (fail fast)
+      clerk.ts               # verify Clerk token/session, extract clerk_user_id
+      turso.ts               # Turso/libSQL client + query helpers
+      redis.ts               # Upstash Redis client (cache/idempotency/rate limit)
+      blob.ts                # later: Upstash Blob client/helpers
+      ids.ts                 # id generation (ULID/UUID) + ISO-8601 timestamps
+      validation.ts          # input schemas and size/format limits
+      errors.ts              # AppError -> HTTP JSON response mapping
+    db/
+      schema.sql             # entries + attachments schema/indexes
+  test/                      # vitest + Worker/Miniflare route tests
+  wrangler.toml
+  package.json
+  tsconfig.json
+  .dev.vars.example
+```
+
+Frontend integration (after API exists): add a small API client that obtains a Clerk token (for example `session.getToken()`) and sends `Authorization: Bearer <token>` to the Worker.
+
+## Runtime configuration
+
+Configure secrets/bindings in Worker environment (`wrangler`/Cloudflare dashboard), not in frontend code.
+
+Required for initial entry API:
+
+- `APP_ENV`
+- `ALLOWED_ORIGINS` (deployed frontend origin + local dev origins)
+- Clerk server verification config/secret required by the chosen Clerk backend verification method (for example `CLERK_SECRET_KEY` and/or issuer/JWKS settings)
+- `TURSO_DATABASE_URL`
+- `TURSO_AUTH_TOKEN`
+- `UPSTASH_REDIS_REST_URL`
+- `UPSTASH_REDIS_REST_TOKEN`
+
+Required later for attachments:
+
+- Upstash Blob token/credentials required by the selected SDK/upload method
+
+TBD but should be configurable:
+
+- Rate-limit thresholds
+- Idempotency TTL
+- Cache TTL
+- Max title/body lengths
+- Allowed media MIME types
+- Max image/video/audio size (and duration policy if enforced)
+
+## Common API behavior
+
+- **Authentication:** All `/api/*` routes require `Authorization: Bearer <Clerk token>`. Verify server-side and derive `clerk_user_id` from the verified identity only. Missing/invalid auth => `401`.
+- **Authorization/ownership:** Every data access is scoped by both record id and `clerk_user_id`. Cross-user access => `403` (per requirements); missing record => `404`.
+- **No client-owned identity:** Ignore/reject any client-supplied owner/user id for protected resources.
+- **CORS:** Allow only configured origins; handle `OPTIONS` preflight.
+- **Response format:** JSON responses. Errors use a stable shape, e.g. `{ "error": { "code": "validation_error", "message": "...", "details": ... } }`.
+- **Validation:** Reject malformed or oversized payloads. Initial rule: non-empty `title` and `body`; `mood` optional. Exact limits TBD.
+- **Logging:** Structured logs with request id, route, status, latency, and safe user identifier handling. Do not log secrets, auth tokens, cookies, or entry bodies.
+- **Security:** Parameterized SQL only; no provider secrets in browser; no internal provider/stack details in responses.
+
+## Endpoint plan
+
+### Health
+
+- `GET /health/live`
+  - Liveness only. Returns `200` with `{ "status": "ok" }`.
+- `GET /health/ready`
+  - Checks required config is present.
+  - Performs lightweight Turso readiness check.
+  - Redis may be reported as degraded, but Redis outage should not block core Turso-backed operations (cache/idempotency/rate-limit behavior follows failure policy below). Exact readiness semantics remain **TBD**.
+
+### Entries (initial implementation)
+
+Turso schema (source of truth):
+
+```sql
+CREATE TABLE IF NOT EXISTS entries (
+  id TEXT PRIMARY KEY,
+  clerk_user_id TEXT NOT NULL,
+  title TEXT NOT NULL,
+  body TEXT NOT NULL,
+  mood TEXT,
+  created_at TEXT NOT NULL,
+  updated_at TEXT NOT NULL
+);
+
+CREATE INDEX IF NOT EXISTS idx_entries_user_created_at
+  ON entries (clerk_user_id, created_at DESC);
+```
+
+#### `GET /api/entries`
+
+- Auth required.
+- Returns current user's entries in descending `created_at` order.
+- Query params: `limit` (small fixed/default cap) and optional `cursor` (future-friendly; fixed limit is acceptable for POC).
+- Redis cache key (best-effort): `cache:entries:{clerkUserId}:v1:{limit}:{cursor|first}` with short TTL (30-60s, TBD).
+- Cache miss: query Turso, then set cache.
+- Response: `{ "items": [ ... ], "nextCursor": null | string }`.
+
+#### `POST /api/entries`
+
+- Auth required + write rate limit.
+- Requires `Idempotency-Key` header.
+- Redis idempotency record: `idem:{clerkUserId}:{key}` containing request hash + stored response, TTL TBD (e.g. 24h).
+  - Same key + same payload => replay stored response.
+  - Same key + different payload => `409`.
+- Validate `title`, `body`, optional `mood`.
+- Generate `id`, `created_at`, `updated_at` (ISO-8601 UTC).
+- Insert into Turso.
+- Best-effort invalidate recent-list cache for the user.
+- Response: `201` with created entry.
+
+#### `GET /api/entries/:id`
+
+- Auth required.
+- Fetch by `id AND clerk_user_id`.
+- Response: `200` with entry, or `404`.
+
+#### `PATCH /api/entries/:id`
+
+- Auth required + write rate limit.
+- Partial update body accepts any of `title`, `body`, `mood`.
+- Validate only provided fields; reject empty patch and reject blank `title`/`body`.
+- Update row and set `updated_at`.
+- Best-effort invalidate recent-list cache for the user.
+- Response: `200` with updated entry.
+
+#### `DELETE /api/entries/:id`
+
+- Auth required + write rate limit.
+- Delete by `id AND clerk_user_id`.
+- Best-effort invalidate recent-list cache for the user.
+- When attachments exist later: remove or schedule removal of owned Blob objects and metadata.
+- Response: `204`.
+
+## Redis role (ephemeral / best-effort)
+
+Redis is not authoritative for diary records.
+
+- **Rate limiting:** per-user + route-group counters, e.g. `rl:{clerkUserId}:{group}`. Exceeded => `429` with clear retry signal.
+- **Idempotency:** create-entry request dedupe record with TTL.
+- **Cache:** recent entry list only, short TTL, invalidate on create/patch/delete.
+
+Failure policy:
+
+- **Cache failures:** fall back to Turso; core reads/writes continue.
+- **Idempotency storage failure on create:** return an explicit error rather than risking duplicate writes (preferred default).
+- **Rate-limit backend failure:** policy TBD; document chosen behavior. Default recommendation is fail-closed for writes with a clear error, because the Worker is stateless and cannot safely provide global in-memory limiting.
+
+## Attachments/media plan (deferred implementation)
+
+Do not implement attachment routes/upload flow in the initial backend milestone. Implement entry CRUD, auth, Turso, and Redis controls first.
+
+### Planned later design (worker-proxied, private)
+
+When implemented, media handling will use worker-proxied uploads:
+
+- Browser sends file/upload request to Worker (authenticated).
+- Worker validates request, enforces ownership/rate limits, and proxies bytes to Upstash Blob using server-side credentials.
+- Worker stores attachment metadata in Turso.
+- Worker serves/authorizes private reads; no public unauthenticated media access.
+
+Planned Turso metadata table:
+
+```sql
+CREATE TABLE IF NOT EXISTS attachments (
+  id TEXT PRIMARY KEY,
+  clerk_user_id TEXT NOT NULL,
+  entry_id TEXT NOT NULL,
+  blob_key TEXT NOT NULL,
+  file_name TEXT NOT NULL,
+  media_type TEXT NOT NULL,
+  byte_size INTEGER NOT NULL,
+  created_at TEXT NOT NULL,
+  FOREIGN KEY (entry_id) REFERENCES entries(id) ON DELETE CASCADE
+);
+
+CREATE INDEX IF NOT EXISTS idx_attachments_entry ON attachments (entry_id);
+CREATE INDEX IF NOT EXISTS idx_attachments_user ON attachments (clerk_user_id);
+```
+
+Planned endpoints:
+
+- `POST /api/entries/:id/attachments` - auth + entry ownership + rate limit; validate MIME allowlist (image/video/audio), filename, and size limits (**TBD**); stream/proxy upload to private Blob; insert Turso metadata; return `201`.
+- `GET /api/entries/:id/attachments` - list owned attachment metadata for an owned entry.
+- `GET /api/attachments/:id` (or `/content`) - auth + ownership; return private content via Worker-proxied Blob read or an authorized private access mechanism supported by the SDK; set safe content type.
+- `DELETE /api/attachments/:id` - auth + ownership; delete Blob object and Turso metadata with compensating error handling.
+
+Planned constraints:
+
+- Blob objects private by default.
+- Blob keys generated server-side and namespaced by user/entry/attachment.
+- Strict MIME allowlist and max size/duration policy (**TBD**).
+- No client-chosen blob keys or owner IDs.
+- Entry deletion removes or schedules removal of associated Blob objects.
+- Worker-proxy upload/download must account for Worker request/response limits; large video/audio may require chunking or an alternate delivery mechanism later if limits are hit (document if encountered).
+
+## Implementation milestones
+
+1. **Scaffold `api/`** - Hono + Wrangler + TypeScript, env validation, CORS/error/request-id middleware, health routes.
+2. **Auth middleware** - Clerk server verification, derive `clerk_user_id`, reject missing/invalid auth.
+3. **Turso data layer** - schema SQL/migration bootstrap, client, entry repository with owner-scoped queries.
+4. **Entries CRUD** - `GET/POST/GET/:id/PATCH/:id/DELETE/:id` with validation and ownership checks.
+5. **Redis controls** - rate limiting, create idempotency, recent-list cache/invalidation.
+6. **Tests** - unit tests (validation, keys, ownership, idempotency) and Worker route tests with mocked dependencies; credential-gated integration smoke tests.
+7. **Frontend API wiring** - replace demo-only local flow with Clerk-token-backed entry CRUD calls.
+8. **Deferred: attachments** - worker-proxied private upload/list/download/delete, Blob/Turso consistency, cleanup, and tests.
+
+## Acceptance checks (before media)
+
+- Worker runs locally with Wrangler and deploys to Cloudflare.
+- Clerk-authenticated user can create, list, view, patch, and delete only their own entries.
+- Entries persist in Turso across restarts/deploys.
+- Redis is used for rate limiting, idempotency, and/or recent-list caching.
+- Replaying the same create request with the same idempotency key does not create a duplicate entry.
+- API responses/logs do not expose secrets, tokens, or internal provider errors.

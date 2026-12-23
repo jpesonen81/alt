@@ -9,14 +9,14 @@ Munjuttu is a private diary/journal application. The current goal is a small end
 ## Current architecture direction
 
 - **Frontend:** SolidJS + TypeScript; deploy as a static site, with Render Static Site as the initial hosting option and Cloudflare static hosting still possible.
-- **API:** Cloudflare Workers for stateless HTTP endpoints.
+- **API:** Cloudflare Workers for stateless HTTP endpoints. The planned implementation is `api/` using Hono + TypeScript + Wrangler (see [`project/BACKEND_PLAN.md`](./project/BACKEND_PLAN.md)).
 - **Authentication:** Clerk for application-user sign-in and identity.
 - **Structured data:** Turso is the source of truth for entries and attachment metadata.
 - **Ephemeral data:** Upstash Redis for rate limits, idempotency, and short-lived caching.
-- **Media:** Upstash Blob for images, video, and audio; private by default.
+- **Media:** Upstash Blob for images, video, and audio; private by default. Upload implementation is deferred, but the planned design is worker-proxied uploads/download authorization through the API (no direct public media access).
 - **Future realtime:** WebSockets or SSE are expected later, not a first-phase requirement. Add a containerized component if the eventual realtime workload calls for it; do not make that a blocker for the initial Worker API.
 
-This is the working plan and may change with user direction. The root [`README.md`](./README.md) is the high-level architecture overview.
+This is the working plan and may change with user direction. The root [`README.md`](./README.md) is the high-level architecture overview and [`project/BACKEND_PLAN.md`](./project/BACKEND_PLAN.md) is the backend implementation plan.
 
 ## Identity and credentials
 
@@ -35,7 +35,7 @@ This is the working plan and may change with user direction. The root [`README.m
 
 ## Working conventions
 
-- Treat [`project/REQUIREMENTS.md`](./project/REQUIREMENTS.md) as the current detailed specification; resolve its TBD decisions with the user rather than silently making major product choices.
+- Treat [`project/REQUIREMENTS.md`](./project/REQUIREMENTS.md) as the current detailed specification and [`project/BACKEND_PLAN.md`](./project/BACKEND_PLAN.md) as the backend implementation plan; resolve TBD decisions with the user rather than silently making major product choices.
 - Keep provider-specific pricing and free-tier claims sourced and date-stamped in the relevant provider notes.
 - Make changes surgical and preserve the current demo behavior unless the user asks to change it.
 - When adding real authentication or uploads, test ownership boundaries and ensure credentials never reach the client.
