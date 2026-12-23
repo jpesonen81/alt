@@ -127,6 +127,36 @@ npm run typecheck
 npm test
 ```
 
+## Manual smoke script (milestone 2 auth)
+
+A small script is included to exercise the manual checks:
+
+```bash
+cd api
+node scripts/manual-auth-test.mjs
+```
+
+It starts `wrangler dev` (local), checks `/health/live`, checks `/api/entries` without a token (expects `401`), then prints instructions for the authenticated step.
+
+To include the authenticated check (expects `501` after auth passes), pass a Clerk session token from the same Clerk app:
+
+```bash
+cd api
+CLERK_TEST_TOKEN='<token-from-browser-console>' node scripts/manual-auth-test.mjs
+```
+
+Get the token by signing in on the frontend and running in browser console:
+
+```js
+await window.Clerk.session.getToken()
+```
+
+Options:
+
+- `--token <token>` (same as `CLERK_TEST_TOKEN`)
+- `--url <base-url>` (default `http://127.0.0.1:8787`)
+- `--no-start` (don’t start wrangler; use an already running API)
+
 ## Notes
 
 - No provider secrets are hardcoded.
