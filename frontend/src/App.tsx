@@ -1,5 +1,23 @@
-import { Show, createEffect, createSignal, onCleanup, onMount } from "solid-js";
+import {
+  For,
+  Match,
+  Show,
+  Switch,
+  batch,
+  createEffect,
+  createMemo,
+  createResource,
+  createSignal,
+  on,
+  onCleanup,
+  onMount,
+} from "solid-js";
+import { createStore } from "solid-js/store";
 import type { Clerk as ClerkInstance } from "@clerk/clerk-js";
+import { ApiError, createApiClient } from "./lib/api";
+import type { ApiClient, Entry, PublicPost, Visibility } from "./lib/api";
+import { createMockApiClient } from "./lib/mockApi";
+import PublicPostView from "./PublicPostView";
 
 type ClerkUser = {
   primaryEmailAddress?: { emailAddress: string } | null;
@@ -7,7 +25,47 @@ type ClerkUser = {
   username?: string | null;
 };
 
+type ClerkUIConstructor = NonNullable<
+  NonNullable<Parameters<ClerkInstance["load"]>[0]>["ui"]
+>["ClerkUI"];
+
+declare global {
+  interface Window {
+    __internal_ClerkUICtor?: ClerkUIConstructor;
+  }
+}
+
+type Route = { kind: "home" } | { kind: "post"; id: string };
+type EntryForm = { title: string; body: string; mood: string; visibility: Visibility };
+
 const publishableKey = import.meta.env.VITE_CLERK_PUBLISHABLE_KEY?.trim();
+const apiBaseUrl = import.meta.env.VITE_API_BASE_URL?.trim();
+const useRealApi = Boolean(apiBaseUrl);
+const clerkEnabled = Boolean(publishableKey);
+
+function parseRoute(pathname: string): Route {
+  const match = /^\/p\/([^/]+)\/?$/.exec(pathname);
+  if (match) {
+    try {
+      return { kind: "post", id: decodeURIComponent(match[1]) };
+    } catch {
+      return { kind: "home" };
+    }
+  }
+  return { kind: "home" };
+}
+
+function loadClerkUI(domain: string): Promise<void> {
+  return new Promise((resolve, reject) => {
+    const script = document.createElement("script");
+    script.async = true;
+    script.crossOrigin = "anonymous";
+    script.src = `https://${domain}/npm/@clerk/ui@1/dist/ui.browser.js`;
+    script.addEventListener("load", () => resolve(), { once: true });
+    script.addEventListener("error", () => reject(new Error("Failed to load the Clerk UI bundle.")), { once: true });
+    document.head.append(script);
+  });
+}
 
 function displayName(user: ClerkUser | null | undefined): string {
   return (
@@ -18,7 +76,35 @@ function displayName(user: ClerkUser | null | undefined): string {
   );
 }
 
+function apiErrorMessage(error: ApiError): string {
+  switch (error.code) {
+    case "not_implemented":
+      return "The API is reachable, but this route is not implemented yet (501).";
+    case "unauthorized":
+      return "Your session is missing or expired. Sign out and sign in again.";
+    case "rate_limited":
+      return "Too many requests. Wait a moment and try again.";
+    case "network_error":
+      return "Could not reach the API. Check VITE_API_BASE_URL and network access.";
+    default:
+      return "That request could not be completed right now. Please try again.";
+  }
+}
+
+function asApiError(value: unknown): ApiError | null {
+  if (!value) return null;
+  return value instanceof ApiError
+    ? value
+    : new ApiError(0, "network_error", "Could not reach the API.");
+}
+
+function formatEntryDate(value: string): string {
+  const date = new Date(value);
+  return Number.isNaN(date.getTime()) ? value : date.toLocaleDateString();
+}
+
 export default function App() {
+  const [route, setRoute] = createSignal<Route>(parseRoute(window.location.pathname));
   const [email, setEmail] = createSignal("");
   const [password, setPassword] = createSignal("");
   const [demoSignedIn, setDemoSignedIn] = createSignal(false);
@@ -27,31 +113,131 @@ export default function App() {
   const [clerkError, setClerkError] = createSignal<string | null>(null);
   const [clerkLoading, setClerkLoading] = createSignal(Boolean(publishableKey));
   const [status, setStatus] = createSignal<string | null>(null);
+  const [api, setApi] = createSignal<ApiClient>(
+    useRealApi
+      ? createApiClient({ baseUrl: apiBaseUrl, getToken: async () => null })
+      : createMockApiClient(),
+  );
+
+  // Derived state
+  const signedIn = createMemo(() => (clerkEnabled ? Boolean(clerkUser()) : demoSignedIn()));
+  const userName = createMemo(() => displayName(clerkUser()));
+  const currentPostId = createMemo(() => {
+    const current = route();
+    return current.kind === "post" ? current.id : null;
+  });
+
+  // Entry list is a Solid resource: loads automatically when signed in,
+  // clears on sign-out, and exposes loading/error state.
+  const [entriesResource, { refetch: reloadEntries }] = createResource(
+    () => (signedIn() ? api() : null),
+    (client) => client.listEntries(),
+  );
+  const entries = createMemo(() => entriesResource()?.items ?? []);
+  const entriesError = createMemo(() => asApiError(entriesResource.error));
+
+  const loadEntries = async () => {
+    try {
+      await reloadEntries();
+    } catch {
+      // Error is already exposed through entriesResource.error.
+    }
+  };
+
+  // Form state via Solid stores
+  const [newEntry, setNewEntry] = createStore<EntryForm>({
+    title: "",
+    body: "",
+    mood: "",
+    visibility: "private",
+  });
+  const [editEntry, setEditEntry] = createStore<EntryForm>({
+    title: "",
+    body: "",
+    mood: "",
+    visibility: "private",
+  });
+
+  const [saving, setSaving] = createSignal(false);
+  const [saveError, setSaveError] = createSignal<string | null>(null);
+  const [editingId, setEditingId] = createSignal<string | null>(null);
+  const [flashback, setFlashback] = createSignal<Entry | null>(null);
+  const [discover, setDiscover] = createSignal<PublicPost | null>(null);
+  const [flashbackLoading, setFlashbackLoading] = createSignal(false);
+  const [discoverLoading, setDiscoverLoading] = createSignal(false);
+  const randomLoading = createMemo(() =>
+    flashbackLoading() ? "flashback" : discoverLoading() ? "discover" : null,
+  );
+  const [randomNote, setRandomNote] = createSignal<string | null>(null);
+  const [shareNote, setShareNote] = createSignal<string | null>(null);
+  const [deleteError, setDeleteError] = createSignal<string | null>(null);
 
   let welcomeTitle: HTMLHeadingElement | undefined;
   let signInMount: HTMLDivElement | undefined;
   let signInMounted = false;
+  let unsubscribe: (() => void) | undefined;
 
-  const clerkEnabled = Boolean(publishableKey);
-  const signedIn = () => (clerkEnabled ? Boolean(clerkUser()) : demoSignedIn());
+  const navigate = (path: string) => {
+    if (window.location.pathname !== path) {
+      window.history.pushState({}, "", path);
+    }
+    batch(() => {
+      setRoute(parseRoute(path));
+      setShareNote(null);
+    });
+    window.scrollTo(0, 0);
+  };
+
+  const onPopState = () => setRoute(parseRoute(window.location.pathname));
+
+  onMount(() => {
+    window.addEventListener("popstate", onPopState);
+    onCleanup(() => window.removeEventListener("popstate", onPopState));
+  });
 
   onMount(async () => {
     if (!publishableKey) return;
 
     try {
+      const encodedDomain = publishableKey.split("_")[2];
+      if (!encodedDomain) {
+        throw new Error("The Clerk publishable key is malformed.");
+      }
+
+      const clerkDomain = atob(encodedDomain).slice(0, -1);
+      await loadClerkUI(clerkDomain);
+      if (!window.__internal_ClerkUICtor) {
+        throw new Error("The Clerk UI bundle loaded without its component constructor.");
+      }
+
       const { Clerk } = await import("@clerk/clerk-js");
       const instance = new Clerk(publishableKey);
-      await instance.load();
+      const loadOptions = {
+        appearance: {
+          variables: {
+            colorPrimary: "#237032",
+            colorText: "#242a24",
+            colorBackground: "#fffefa",
+          },
+        },
+        ui: { ClerkUI: window.__internal_ClerkUICtor },
+      };
+      await instance.load(loadOptions);
       setClerk(instance);
+      if (useRealApi) {
+        setApi(
+          createApiClient({
+            baseUrl: apiBaseUrl,
+            // Contract: Worker verifies this Clerk session token and derives clerk_user_id.
+            getToken: async () => (await instance.session?.getToken()) ?? null,
+          }),
+        );
+      }
       setClerkUser(instance.user ?? null);
       setClerkError(null);
 
-      const unsubscribe = instance.addListener?.(({ user }) => {
+      unsubscribe = instance.addListener?.(({ user }) => {
         setClerkUser(user ?? null);
-      });
-
-      onCleanup(() => {
-        if (typeof unsubscribe === "function") unsubscribe();
       });
     } catch (error) {
       const message = error instanceof Error ? error.message : "Clerk could not be initialized.";
@@ -61,43 +247,45 @@ export default function App() {
     }
   });
 
-  createEffect(() => {
-    const instance = clerk();
-    const node = signInMount;
-    if (!instance || !node || !instance.mountSignIn) return;
+  createEffect(
+    on([clerk, clerkUser], ([instance, user]) => {
+      const node = signInMount;
+      if (!instance || !node || !instance.mountSignIn) return;
 
-    if (clerkUser()) {
-      if (signInMounted && instance.unmountSignIn) {
-        instance.unmountSignIn(node);
-        signInMounted = false;
+      if (user) {
+        if (signInMounted && instance.unmountSignIn) {
+          instance.unmountSignIn(node);
+          signInMounted = false;
+        }
+        return;
       }
-      return;
-    }
 
-    if (!signInMounted) {
-      node.innerHTML = "";
-      instance.mountSignIn(node, {
-        // Draft wiring: Clerk handles auth UI/flow. Backend API must still verify
-        // the Clerk session/JWT and derive user identity server-side.
-        appearance: {
-          variables: {
-            colorPrimary: "#526b55",
-            colorText: "#242a24",
-            colorBackground: "#fffefa",
+      if (!signInMounted) {
+        node.innerHTML = "";
+        instance.mountSignIn(node, {
+          // Draft wiring: Clerk handles auth UI/flow. Backend API must still verify
+          // the Clerk session/JWT and derive user identity server-side.
+          appearance: {
+            variables: {
+              colorPrimary: "#237032",
+              colorText: "#242a24",
+              colorBackground: "#fffefa",
+            },
           },
-        },
-      });
-      signInMounted = true;
-    }
-  });
+        });
+        signInMounted = true;
+      }
+    }),
+  );
 
-  createEffect(() => {
-    if (signedIn()) {
-      queueMicrotask(() => welcomeTitle?.focus());
-    }
-  });
+  createEffect(
+    on(signedIn, (isSignedIn) => {
+      if (isSignedIn) queueMicrotask(() => welcomeTitle?.focus());
+    }),
+  );
 
   onCleanup(() => {
+    unsubscribe?.();
     const instance = clerk();
     if (instance?.unmountSignIn && signInMount && signInMounted) {
       instance.unmountSignIn(signInMount);
@@ -111,12 +299,155 @@ export default function App() {
 
     // Demo-only fallback used when VITE_CLERK_PUBLISHABLE_KEY is not configured.
     // It does not authenticate, store, or send credentials.
-    setStatus("Demo sign-in only. Configure Clerk to enable real authentication.");
-    setDemoSignedIn(true);
+    batch(() => {
+      setStatus("Demo sign-in only. Configure Clerk to enable real authentication.");
+      setDemoSignedIn(true);
+    });
+  };
+
+  const handleCreate = async (event: SubmitEvent) => {
+    event.preventDefault();
+    const form = event.currentTarget as HTMLFormElement;
+    if (!form.reportValidity()) return;
+
+    setSaving(true);
+    setSaveError(null);
+    setShareNote(null);
+    try {
+      await api().createEntry({
+        title: newEntry.title.trim(),
+        body: newEntry.body.trim(),
+        mood: newEntry.mood.trim() || null,
+        visibility: newEntry.visibility,
+      });
+      setNewEntry({ title: "", body: "", mood: "", visibility: "private" });
+      await loadEntries();
+    } catch (error) {
+      setSaveError(apiErrorMessage(asApiError(error) ?? new ApiError(0, "network_error", "Network error")));
+    } finally {
+      setSaving(false);
+    }
+  };
+
+  const startEdit = (entry: Entry) => {
+    batch(() => {
+      setEditingId(entry.id);
+      setEditEntry({
+        title: entry.title,
+        body: entry.body,
+        mood: entry.mood ?? "",
+        visibility: entry.visibility,
+      });
+      setSaveError(null);
+      setShareNote(null);
+    });
+  };
+
+  const cancelEdit = () => {
+    batch(() => {
+      setEditingId(null);
+      setSaveError(null);
+    });
+  };
+
+  const handleUpdate = async (event: SubmitEvent) => {
+    event.preventDefault();
+    const form = event.currentTarget as HTMLFormElement;
+    if (!form.reportValidity()) return;
+    const id = editingId();
+    if (!id) return;
+
+    setSaving(true);
+    setSaveError(null);
+    try {
+      await api().updateEntry(id, {
+        title: editEntry.title.trim(),
+        body: editEntry.body.trim(),
+        mood: editEntry.mood.trim() || null,
+        visibility: editEntry.visibility,
+      });
+      setEditingId(null);
+      await loadEntries();
+    } catch (error) {
+      setSaveError(apiErrorMessage(asApiError(error) ?? new ApiError(0, "network_error", "Network error")));
+    } finally {
+      setSaving(false);
+    }
+  };
+
+  const handleDelete = async (entry: Entry) => {
+    if (!window.confirm(`Delete "${entry.title}"? This cannot be undone.`)) return;
+    batch(() => {
+      setShareNote(null);
+      setDeleteError(null);
+    });
+    try {
+      await api().deleteEntry(entry.id);
+      batch(() => {
+        if (flashback()?.id === entry.id) setFlashback(null);
+        if (discover()?.id === entry.id) setDiscover(null);
+      });
+      await loadEntries();
+    } catch (error) {
+      setDeleteError(
+        apiErrorMessage(asApiError(error) ?? new ApiError(0, "network_error", "Network error")),
+      );
+    }
+  };
+
+  const handleFlashback = async () => {
+    batch(() => {
+      setFlashbackLoading(true);
+      setRandomNote(null);
+    });
+    try {
+      const picked = await api().getRandomPersonalPost();
+      setFlashback(picked);
+      if (!picked) setRandomNote("No entries yet. Write your first one to get a memory.");
+    } catch (error) {
+      setRandomNote(apiErrorMessage(asApiError(error) ?? new ApiError(0, "network_error", "Network error")));
+    } finally {
+      setFlashbackLoading(false);
+    }
+  };
+
+  const handleDiscover = async () => {
+    batch(() => {
+      setDiscoverLoading(true);
+      setRandomNote(null);
+    });
+    try {
+      const picked = await api().getRandomPublicPost();
+      setDiscover(picked);
+      if (!picked) setRandomNote("No public posts yet. Publish an entry to be the first.");
+    } catch (error) {
+      setRandomNote(apiErrorMessage(asApiError(error) ?? new ApiError(0, "network_error", "Network error")));
+    } finally {
+      setDiscoverLoading(false);
+    }
+  };
+
+  const copyShareLink = async (entry: Entry) => {
+    const url = `${window.location.origin}/p/${encodeURIComponent(entry.id)}`;
+    setShareNote(null);
+    try {
+      await navigator.clipboard?.writeText(url);
+      setShareNote("Share link copied to clipboard.");
+    } catch {
+      setShareNote(`Share link: ${url}`);
+    }
   };
 
   const handleSignOut = async () => {
-    setStatus(null);
+    batch(() => {
+      setStatus(null);
+      setShareNote(null);
+      setRandomNote(null);
+      setDeleteError(null);
+      setFlashback(null);
+      setDiscover(null);
+      cancelEdit();
+    });
     const instance = clerk();
     if (instance?.signOut && clerkUser()) {
       await instance.signOut();
@@ -124,131 +455,426 @@ export default function App() {
       return;
     }
 
-    setDemoSignedIn(false);
-    setEmail("");
-    setPassword("");
+    batch(() => {
+      setDemoSignedIn(false);
+      setEmail("");
+      setPassword("");
+    });
     queueMicrotask(() => document.getElementById("email")?.focus());
   };
 
   return (
-    <main class="page-shell">
-      <header class="wordmark" aria-label="munjuttu home">
-        <span class="wordmark-mark" aria-hidden="true">
-          m
-        </span>
-        <span>munjuttu</span>
-      </header>
+    <Show
+      when={currentPostId()}
+      fallback={
+        <main class="page-shell">
+          <header class="wordmark" aria-label="munjuttu home">
+            <span class="wordmark-mark" aria-hidden="true">
+              m
+            </span>
+            <span>munjuttu</span>
+          </header>
 
-      <Show when={!signedIn()}>
-        <section class="auth-card" aria-labelledby="login-title">
-          <div class="eyebrow">
-            <span class="eyebrow-dot" />
-            A little space for you
-          </div>
-          <h1 id="login-title">Welcome back.</h1>
-          <p class="intro">Pick up where your thoughts left off.</p>
+          <Show
+            when={signedIn()}
+            fallback={
+              <section class="auth-card" aria-labelledby="login-title">
+                <div class="eyebrow">
+                  <span class="eyebrow-dot" />
+                  A little space for you
+                </div>
+                <h1 id="login-title">Welcome back.</h1>
+                <p class="intro">Pick up where your thoughts left off.</p>
 
-          <Show when={clerkEnabled}>
-            <Show
-              when={!clerkLoading()}
-              fallback={<p class="status-note" role="status">Loading sign-in…</p>}
-            >
-              <Show
-                when={!clerkError()}
-                fallback={
-                  <p class="error-note" role="alert">
-                    Clerk could not be loaded. Check the publishable key and network access.
-                    <br />
-                    <span>{clerkError()}</span>
+                <Show when={clerkEnabled}>
+                  <Show
+                    when={!clerkLoading()}
+                    fallback={<p class="status-note" role="status">Loading sign-in…</p>}
+                  >
+                    <Show
+                      when={!clerkError()}
+                      fallback={
+                        <p class="error-note" role="alert">
+                          Clerk could not be loaded. Check the publishable key and network access.
+                          <br />
+                          <span>{clerkError()}</span>
+                        </p>
+                      }
+                    >
+                      <div class="clerk-mount" ref={signInMount} aria-label="Clerk sign in" />
+                      <p class="prototype-note">
+                        Clerk draft: this UI mounts Clerk sign-in when <code>VITE_CLERK_PUBLISHABLE_KEY</code> is set.
+                        The API must verify Clerk tokens and derive the user ID server-side.
+                      </p>
+                    </Show>
+                  </Show>
+                </Show>
+
+                <Show when={!clerkEnabled}>
+                  <form class="auth-form" onSubmit={handleDemoSubmit}>
+                    <label for="email">Email address</label>
+                    <input
+                      id="email"
+                      name="email"
+                      type="email"
+                      autocomplete="username"
+                      placeholder="you@example.com"
+                      required
+                      value={email()}
+                      onInput={(e) => setEmail(e.currentTarget.value)}
+                    />
+
+                    <div class="password-label">
+                      <label for="password">Password</label>
+                      <span class="quiet-note">Your account stays yours</span>
+                    </div>
+                    <input
+                      id="password"
+                      name="password"
+                      type="password"
+                      autocomplete="current-password"
+                      placeholder="Enter your password"
+                      required
+                      value={password()}
+                      onInput={(e) => setPassword(e.currentTarget.value)}
+                    />
+
+                    <button class="primary-button" type="submit">
+                      Sign in <span aria-hidden="true">→</span>
+                    </button>
+                  </form>
+
+                  <p class="prototype-note">
+                    Frontend preview: any valid email and non-empty password will continue.
+                    Set <code>VITE_CLERK_PUBLISHABLE_KEY</code> to mount Clerk sign-in instead.
                   </p>
-                }
-              >
-                <div class="clerk-mount" ref={signInMount} aria-label="Clerk sign in" />
-                <p class="prototype-note">
-                  Clerk draft: this UI mounts Clerk sign-in when <code>VITE_CLERK_PUBLISHABLE_KEY</code> is set.
-                  The API must verify Clerk tokens and derive the user ID server-side.
-                </p>
-              </Show>
-            </Show>
-          </Show>
-
-          <Show when={!clerkEnabled}>
-            <form class="auth-form" onSubmit={handleDemoSubmit}>
-              <label for="email">Email address</label>
-              <input
-                id="email"
-                name="email"
-                type="email"
-                autocomplete="username"
-                placeholder="you@example.com"
-                required
-                value={email()}
-                onInput={(e) => setEmail(e.currentTarget.value)}
-              />
-
-              <div class="password-label">
-                <label for="password">Password</label>
-                <span class="quiet-note">Your account stays yours</span>
+                  <p class="signup-prompt">
+                    New to munjuttu? <a href="#email">Create an account</a>
+                  </p>
+                </Show>
+              </section>
+          }
+          >
+            <section class="auth-card welcome-card" aria-labelledby="welcome-title" aria-live="polite">
+              <div class="welcome-icon" aria-hidden="true">
+                ✦
               </div>
-              <input
-                id="password"
-                name="password"
-                type="password"
-                autocomplete="current-password"
-                placeholder="Enter your password"
-                required
-                value={password()}
-                onInput={(e) => setPassword(e.currentTarget.value)}
-              />
+              <div class="eyebrow">
+                <span class="eyebrow-dot" />
+                Your space is ready
+              </div>
+              <h1 id="welcome-title" ref={welcomeTitle} tabIndex={-1}>
+                Welcome{clerkUser() ? `, ${userName()}` : " world"}!
+              </h1>
+              <p class="intro">
+                {clerkUser()
+                  ? useRealApi
+                    ? "You’re signed in with Clerk. Entries load from the Worker API using your verified session."
+                    : "You’re signed in with Clerk. Entries are kept in this browser while the API is mocked."
+                  : "A fresh page is waiting for you."}
+              </p>
 
-              <button class="primary-button" type="submit">
-                Sign in <span aria-hidden="true">→</span>
+              <Show when={status()}>
+                <p class="status-note" role="status">{status()}</p>
+              </Show>
+
+              <section class="api-panel" aria-label="Your entries">
+                <div class="api-panel-head">
+                  <h2>Your entries</h2>
+                  <button
+                    class="link-button"
+                    type="button"
+                    onClick={loadEntries}
+                    disabled={entriesResource.loading}
+                  >
+                    {entriesResource.loading ? "Loading…" : "Refresh"}
+                  </button>
+                </div>
+
+                <Show when={!useRealApi}>
+                  <p class="prototype-note">
+                    Mock API: entries are stored in this browser only until the Worker API is wired up.
+                  </p>
+                </Show>
+
+                <div class="random-bar" aria-label="Discover and revisit">
+                  <button
+                    class="secondary-button compact-button"
+                    type="button"
+                    onClick={handleFlashback}
+                    disabled={randomLoading() !== null}
+                  >
+                    {randomLoading() === "flashback" ? "Finding…" : "Flashback"}
+                  </button>
+                  <button
+                    class="secondary-button compact-button"
+                    type="button"
+                    onClick={handleDiscover}
+                    disabled={randomLoading() !== null}
+                  >
+                    {randomLoading() === "discover" ? "Finding…" : "Discover"}
+                  </button>
+                </div>
+
+                <Show when={randomNote()}>
+                  <p class="status-note" role="status">{randomNote()}</p>
+                </Show>
+
+                <Show when={flashback()}>
+                  {(entry) => (
+                    <article class="random-card" aria-label="Random personal entry">
+                      <div class="random-card-head">
+                        <span class="eyebrow">A memory from you</span>
+                        <button class="link-button" type="button" onClick={() => setFlashback(null)}>
+                          Close
+                        </button>
+                      </div>
+                      <h3>{entry().title}</h3>
+                      <p class="random-text">{entry().body}</p>
+                      <div class="entry-item-foot">
+                        <time class="quiet-note" datetime={entry().created_at}>
+                          {formatEntryDate(entry().created_at)}
+                        </time>
+                        <Show when={entry().mood}>
+                          <span class="entry-mood">{entry().mood}</span>
+                        </Show>
+                      </div>
+                    </article>
+                  )}
+                </Show>
+
+                <Show when={discover()}>
+                  {(post) => (
+                    <article class="random-card discover-card" aria-label="Random public post">
+                      <div class="random-card-head">
+                        <span class="eyebrow">A shared thought</span>
+                        <button class="link-button" type="button" onClick={() => setDiscover(null)}>
+                          Close
+                        </button>
+                      </div>
+                      <h3>{post().title}</h3>
+                      <p class="random-text">{post().body}</p>
+                      <div class="entry-item-foot">
+                        <time class="quiet-note" datetime={post().published_at}>
+                          {formatEntryDate(post().published_at)}
+                        </time>
+                        <Show when={post().mood}>
+                          <span class="entry-mood">{post().mood}</span>
+                        </Show>
+                      </div>
+                      <button
+                        class="link-button"
+                        type="button"
+                        onClick={() => navigate(`/p/${encodeURIComponent(post().id)}`)}
+                      >
+                        Open post →
+                      </button>
+                    </article>
+                  )}
+                </Show>
+
+                <Show when={shareNote()}>
+                  <p class="status-note" role="status">{shareNote()}</p>
+                </Show>
+
+                <Show when={deleteError()}>
+                  {(message) => <p class="error-note" role="alert">{message()}</p>}
+                </Show>
+
+                <Switch
+                  fallback={
+                    <p class="status-note">
+                      {entriesResource.loading ? "Loading entries…" : "No entries yet. Write your first one below."}
+                    </p>
+                  }
+                >
+                  <Match when={entriesError()}>
+                    {(error) => <p class="error-note" role="alert">{apiErrorMessage(error())}</p>}
+                  </Match>
+                  <Match when={entries().length > 0}>
+                    <ul class="entry-list">
+                      <For each={entries()}>
+                        {(entry) => (
+                          <li class="entry-item">
+                            <Show
+                              when={editingId() === entry.id}
+                              fallback={
+                                <>
+                                  <div class="entry-item-head">
+                                    <span class="entry-title">{entry.title}</span>
+                                    <time class="quiet-note" datetime={entry.created_at}>
+                                      {formatEntryDate(entry.created_at)}
+                                    </time>
+                                  </div>
+                                  <p class="entry-preview">{entry.body}</p>
+                                  <div class="entry-item-foot">
+                                    <div class="entry-badges">
+                                      <span class={`visibility-badge ${entry.visibility}`}>
+                                        {entry.visibility === "public" ? "Public" : "Private"}
+                                      </span>
+                                      <Show when={entry.mood}>
+                                        <span class="entry-mood">{entry.mood}</span>
+                                      </Show>
+                                    </div>
+                                    <div class="entry-actions">
+                                      <Show when={entry.visibility === "public"}>
+                                        <button
+                                          class="link-button"
+                                          type="button"
+                                          onClick={() => copyShareLink(entry)}
+                                        >
+                                          Share
+                                        </button>
+                                        <button
+                                          class="link-button"
+                                          type="button"
+                                          onClick={() => navigate(`/p/${encodeURIComponent(entry.id)}`)}
+                                        >
+                                          View
+                                        </button>
+                                      </Show>
+                                      <button class="link-button" type="button" onClick={() => startEdit(entry)}>
+                                        Edit
+                                      </button>
+                                      <button
+                                        class="link-button danger-link"
+                                        type="button"
+                                        onClick={() => handleDelete(entry)}
+                                      >
+                                        Delete
+                                      </button>
+                                    </div>
+                                  </div>
+                                </>
+                              }
+                            >
+                              <form class="entry-form inline-form" onSubmit={handleUpdate}>
+                                <h3>Edit entry</h3>
+                                <label for={`edit-title-${entry.id}`}>Title</label>
+                                <input
+                                  id={`edit-title-${entry.id}`}
+                                  type="text"
+                                  required
+                                  maxlength={200}
+                                  value={editEntry.title}
+                                  onInput={(e) => setEditEntry("title", e.currentTarget.value)}
+                                />
+                                <label for={`edit-body-${entry.id}`}>Body</label>
+                                <textarea
+                                  id={`edit-body-${entry.id}`}
+                                  required
+                                  rows={4}
+                                  maxlength={50000}
+                                  value={editEntry.body}
+                                  onInput={(e) => setEditEntry("body", e.currentTarget.value)}
+                                />
+                                <label for={`edit-mood-${entry.id}`}>Mood (optional)</label>
+                                <input
+                                  id={`edit-mood-${entry.id}`}
+                                  type="text"
+                                  maxlength={40}
+                                  value={editEntry.mood}
+                                  onInput={(e) => setEditEntry("mood", e.currentTarget.value)}
+                                />
+                                <label for={`edit-visibility-${entry.id}`}>Visibility</label>
+                                <select
+                                  id={`edit-visibility-${entry.id}`}
+                                  value={editEntry.visibility}
+                                  onChange={(e) => setEditEntry("visibility", e.currentTarget.value as Visibility)}
+                                >
+                                  <option value="private">Private — only you</option>
+                                  <option value="public">Public — shareable and discoverable</option>
+                                </select>
+                                <Show when={saveError()}>
+                                  <p class="error-note" role="alert">{saveError()}</p>
+                                </Show>
+                                <div class="entry-actions">
+                                  <button class="primary-button compact-button" type="submit" disabled={saving()}>
+                                    {saving() ? "Saving…" : "Save changes"}
+                                  </button>
+                                  <button class="link-button" type="button" onClick={cancelEdit}>
+                                    Cancel
+                                  </button>
+                                </div>
+                              </form>
+                            </Show>
+                          </li>
+                        )}
+                      </For>
+                    </ul>
+                  </Match>
+                </Switch>
+
+                <form class="entry-form" onSubmit={handleCreate} aria-label="New entry">
+                  <h3>New entry</h3>
+                  <label for="entry-title">Title</label>
+                  <input
+                    id="entry-title"
+                    name="title"
+                    type="text"
+                    required
+                    maxlength={200}
+                    placeholder="A small moment"
+                    value={newEntry.title}
+                    onInput={(e) => setNewEntry("title", e.currentTarget.value)}
+                  />
+                  <label for="entry-body">Body</label>
+                  <textarea
+                    id="entry-body"
+                    name="body"
+                    required
+                    rows={4}
+                    maxlength={50000}
+                    placeholder="What would you like to remember?"
+                    value={newEntry.body}
+                    onInput={(e) => setNewEntry("body", e.currentTarget.value)}
+                  />
+                  <label for="entry-mood">Mood (optional)</label>
+                  <input
+                    id="entry-mood"
+                    name="mood"
+                    type="text"
+                    maxlength={40}
+                    placeholder="calm, grateful, reflective…"
+                    value={newEntry.mood}
+                    onInput={(e) => setNewEntry("mood", e.currentTarget.value)}
+                  />
+                  <label for="entry-visibility">Visibility</label>
+                  <select
+                    id="entry-visibility"
+                    name="visibility"
+                    value={newEntry.visibility}
+                    onChange={(e) => setNewEntry("visibility", e.currentTarget.value as Visibility)}
+                  >
+                    <option value="private">Private — only you</option>
+                    <option value="public">Public — shareable and discoverable</option>
+                  </select>
+                  <p class="quiet-note">
+                    Public entries can be read by anyone with the link and can appear in Discover.
+                  </p>
+                  <Show when={saveError()}>
+                    <p class="error-note" role="alert">{saveError()}</p>
+                  </Show>
+                  <button class="primary-button" type="submit" disabled={saving()}>
+                    {saving() ? "Saving…" : "Save entry"}
+                  </button>
+                </form>
+              </section>
+
+              <button class="secondary-button" type="button" onClick={handleSignOut}>
+                {clerkUser() ? "Sign out" : "Back to sign in"}
               </button>
-            </form>
-
-            <p class="prototype-note">
-              Frontend preview: any valid email and non-empty password will continue.
-              Set <code>VITE_CLERK_PUBLISHABLE_KEY</code> to mount Clerk sign-in instead.
-            </p>
-            <p class="signup-prompt">
-              New to munjuttu? <a href="#email">Create an account</a>
-            </p>
-          </Show>
-        </section>
-      </Show>
-
-      <Show when={signedIn()}>
-        <section class="auth-card welcome-card" aria-labelledby="welcome-title" aria-live="polite">
-          <div class="welcome-icon" aria-hidden="true">
-            ✦
-          </div>
-          <div class="eyebrow">
-            <span class="eyebrow-dot" />
-            Your space is ready
-          </div>
-          <h1 id="welcome-title" ref={welcomeTitle} tabIndex={-1}>
-            Welcome{clerkUser() ? `, ${displayName(clerkUser())}` : " world"}!
-          </h1>
-          <p class="intro">
-            {clerkUser()
-              ? "You’re signed in with Clerk. Diary data should load through an API that verifies your Clerk session."
-              : "A fresh page is waiting for you."}
-          </p>
-
-          <Show when={status()}>
-            <p class="status-note" role="status">{status()}</p>
+            </section>
           </Show>
 
-          <button class="secondary-button" type="button" onClick={handleSignOut}>
-            {clerkUser() ? "Sign out" : "Back to sign in"}
-          </button>
-        </section>
-      </Show>
-
-      <footer class="page-footer">
-        <span>Private by nature.</span>
-        <span>Take your time.</span>
-      </footer>
-    </main>
+          <footer class="page-footer">
+            <span>Private by nature.</span>
+            <span>Take your time.</span>
+          </footer>
+        </main>
+      }
+    >
+      {(id) => <PublicPostView api={api()} id={id()} onHome={() => navigate("/")} />}
+    </Show>
   );
 }

@@ -1,6 +1,9 @@
 /* @refresh reload */
 import { render } from "solid-js/web";
 import App from "./App";
+import "open-props/style";
+import "open-props/normalize";
+import "open-props/durations";
 import "./styles.css";
 
 const root = document.getElementById("root");

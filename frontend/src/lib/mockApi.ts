@@ -1,0 +1,358 @@
+/**
+ * Browser-local mock implementation of the Munjuttu ApiClient.
+ *
+ * Used while the Worker API is deferred. It keeps the same request/response
+ * shapes and error codes as src/lib/api.ts, stores entries in localStorage
+ * (with an in-memory fallback), and never touches Clerk tokens or secrets.
+ *
+ * Public posts are sanitized projections of entries with visibility="public";
+ * private entries are never returned by the public endpoints.
+ */
+
+import { ApiError } from "./api";
+import type {
+  ApiClient,
+  ApiErrorCode,
+  CreateEntryInput,
+  Entry,
+  EntryListResponse,
+  HealthResponse,
+  ListEntriesOptions,
+  PatchEntryInput,
+  PublicPost,
+  Visibility,
+} from "./api";
+
+export type MockApiOptions = {
+  storageKey?: string;
+  latencyMs?: number;
+  seed?: boolean;
+  /** Optional error injection for exercising UI error states. */
+  forceError?: ApiErrorCode;
+};
+
+export type MockApiClient = ApiClient & {
+  /** Remove all entries and restore seed data (when enabled). */
+  reset: () => void;
+  /** Remove all entries. */
+  clear: () => void;
+};
+
+const DEFAULT_STORAGE_KEY = "munjuttu.mock.entries.v1";
+const DEFAULT_LATENCY_MS = 120;
+
+const ERROR_STATUS: Partial<Record<ApiErrorCode, number>> = {
+  bad_request: 400,
+  unauthorized: 401,
+  forbidden: 403,
+  not_found: 404,
+  conflict: 409,
+  rate_limited: 429,
+  method_not_allowed: 405,
+  internal_error: 500,
+  not_implemented: 501,
+  network_error: 0,
+};
+
+function nowIso(): string {
+  return new Date().toISOString();
+}
+
+function newId(): string {
+  return globalThis.crypto?.randomUUID?.() ?? `entry-${Date.now()}-${Math.random().toString(36).slice(2)}`;
+}
+
+function hoursAgo(hours: number): string {
+  return new Date(Date.now() - hours * 60 * 60 * 1000).toISOString();
+}
+
+function seedEntries(): Entry[] {
+  return [
+    {
+      id: newId(),
+      title: "A quiet morning",
+      body: "Coffee by the window, rain tapping on the glass. Nothing urgent today, and for once that felt like enough.",
+      mood: "calm",
+      visibility: "private",
+      published_at: null,
+      created_at: hoursAgo(72),
+      updated_at: hoursAgo(72),
+    },
+    {
+      id: newId(),
+      title: "Walk after work",
+      body: "Took the long way home. The light was low and the air smelled like wet leaves. Remembered to call Mum.",
+      mood: "grateful",
+      visibility: "private",
+      published_at: null,
+      created_at: hoursAgo(26),
+      updated_at: hoursAgo(25),
+    },
+    {
+      id: newId(),
+      title: "Small note to self",
+      body: "Not every thought needs to become a plan. Some are just worth writing down and keeping.",
+      mood: "reflective",
+      visibility: "public",
+      published_at: hoursAgo(2),
+      created_at: hoursAgo(3),
+      updated_at: hoursAgo(3),
+    },
+  ];
+}
+
+function normalizeEntry(raw: unknown): Entry | null {
+  if (typeof raw !== "object" || raw === null) return null;
+  const item = raw as Partial<Entry>;
+  if (
+    typeof item.id !== "string" ||
+    typeof item.title !== "string" ||
+    typeof item.body !== "string" ||
+    typeof item.created_at !== "string" ||
+    typeof item.updated_at !== "string"
+  ) {
+    return null;
+  }
+
+  const visibility: Visibility = item.visibility === "public" ? "public" : "private";
+  return {
+    id: item.id,
+    title: item.title,
+    body: item.body,
+    mood: typeof item.mood === "string" ? item.mood : null,
+    visibility,
+    published_at: visibility === "public"
+      ? (typeof item.published_at === "string" ? item.published_at : item.updated_at)
+      : null,
+    created_at: item.created_at,
+    updated_at: item.updated_at,
+  };
+}
+
+function readStorage(key: string): Entry[] | null {
+  try {
+    const raw = globalThis.localStorage?.getItem(key);
+    if (!raw) return null;
+    const parsed: unknown = JSON.parse(raw);
+    if (!Array.isArray(parsed)) return null;
+    return parsed.map(normalizeEntry).filter((item): item is Entry => item !== null);
+  } catch {
+    return null;
+  }
+}
+
+function writeStorage(key: string, entries: Entry[]): void {
+  try {
+    globalThis.localStorage?.setItem(key, JSON.stringify(entries));
+  } catch {
+    // Storage unavailable or full: keep the in-memory copy only.
+  }
+}
+
+function sortEntries(entries: Entry[]): Entry[] {
+  return [...entries].sort((a, b) =>
+    b.created_at.localeCompare(a.created_at) || b.id.localeCompare(a.id),
+  );
+}
+
+function toPublicPost(entry: Entry): PublicPost {
+  // Explicit allowlist: never expose private fields, timestamps other than
+  // published_at, owner IDs, or storage keys.
+  return {
+    id: entry.id,
+    title: entry.title,
+    body: entry.body,
+    mood: entry.mood,
+    published_at: entry.published_at ?? entry.updated_at,
+  };
+}
+
+function withVisibility(entry: Entry, visibility: Visibility | undefined): Pick<Entry, "visibility" | "published_at"> {
+  if (visibility === "public") {
+    return { visibility: "public", published_at: entry.published_at ?? nowIso() };
+  }
+  return { visibility: "private", published_at: null };
+}
+
+function pickDifferent<T extends { id: string }>(items: T[], lastId: string | null): T | null {
+  if (items.length === 0) return null;
+  const candidates = items.length > 1 && lastId ? items.filter((item) => item.id !== lastId) : items;
+  const pool = candidates.length > 0 ? candidates : items;
+  return pool[Math.floor(Math.random() * pool.length)] ?? null;
+}
+
+export function createMockApiClient(options: MockApiOptions = {}): MockApiClient {
+  const storageKey = options.storageKey ?? DEFAULT_STORAGE_KEY;
+  const latencyMs = options.latencyMs ?? DEFAULT_LATENCY_MS;
+  const seed = options.seed ?? true;
+
+  let entries: Entry[] = readStorage(storageKey) ?? (seed ? seedEntries() : []);
+  if (readStorage(storageKey) === null) writeStorage(storageKey, entries);
+
+  const idempotency = new Map<string, Entry>();
+  let lastPersonalId: string | null = null;
+  let lastPublicId: string | null = null;
+
+  async function wait(): Promise<void> {
+    if (latencyMs > 0) {
+      await new Promise((resolve) => setTimeout(resolve, latencyMs));
+    }
+    if (options.forceError) {
+      throw new ApiError(
+        ERROR_STATUS[options.forceError] ?? 500,
+        options.forceError,
+        `Mock error: ${options.forceError}`,
+      );
+    }
+  }
+
+  function save(): void {
+    entries = sortEntries(entries);
+    writeStorage(storageKey, entries);
+  }
+
+  function findEntry(id: string): Entry | undefined {
+    return entries.find((entry) => entry.id === id);
+  }
+
+  function validateText(value: string, field: string): void {
+    if (!value.trim()) {
+      throw new ApiError(400, "bad_request", `${field} cannot be blank.`);
+    }
+  }
+
+  const client: MockApiClient = {
+    healthLive: async () => {
+      await wait();
+      return { status: "ok", service: "munjuttu-frontend-mock", now: nowIso() };
+    },
+
+    healthReady: async () => {
+      await wait();
+      return { status: "ok", ready: true, service: "munjuttu-frontend-mock", now: nowIso() };
+    },
+
+    listEntries: async (listOptions: ListEntriesOptions = {}): Promise<EntryListResponse> => {
+      await wait();
+      const sorted = sortEntries(entries);
+      const offset = listOptions.cursor ? Number.parseInt(listOptions.cursor, 10) : 0;
+      const start = Number.isFinite(offset) && offset > 0 ? offset : 0;
+      const limit = listOptions.limit && listOptions.limit > 0 ? listOptions.limit : 50;
+      const page = sorted.slice(start, start + limit);
+      const next = start + limit < sorted.length ? String(start + limit) : null;
+      return { items: page, nextCursor: next };
+    },
+
+    getEntry: async (id) => {
+      await wait();
+      const entry = findEntry(id);
+      if (!entry) throw new ApiError(404, "not_found", "Entry not found.");
+      return entry;
+    },
+
+    getRandomPersonalPost: async () => {
+      await wait();
+      const picked = pickDifferent(sortEntries(entries), lastPersonalId);
+      lastPersonalId = picked?.id ?? null;
+      return picked;
+    },
+
+    getRandomPublicPost: async () => {
+      await wait();
+      const publicPosts = sortEntries(entries)
+        .filter((entry) => entry.visibility === "public")
+        .map(toPublicPost);
+      const picked = pickDifferent(publicPosts, lastPublicId);
+      lastPublicId = picked?.id ?? null;
+      return picked;
+    },
+
+    getPublicPost: async (id) => {
+      await wait();
+      const entry = findEntry(id);
+      if (!entry || entry.visibility !== "public") {
+        throw new ApiError(404, "not_found", "Post not found.");
+      }
+      return toPublicPost(entry);
+    },
+
+    createEntry: async (input: CreateEntryInput, idempotencyKey?: string) => {
+      await wait();
+      validateText(input.title, "title");
+      validateText(input.body, "body");
+
+      if (idempotencyKey) {
+        const existing = idempotency.get(idempotencyKey);
+        if (existing) return existing;
+      }
+
+      const timestamp = nowIso();
+      const base: Entry = {
+        id: newId(),
+        title: input.title.trim(),
+        body: input.body.trim(),
+        mood: input.mood?.trim() || null,
+        visibility: "private",
+        published_at: null,
+        created_at: timestamp,
+        updated_at: timestamp,
+      };
+      const entry: Entry = { ...base, ...withVisibility(base, input.visibility) };
+      entries = [entry, ...entries];
+      save();
+      if (idempotencyKey) idempotency.set(idempotencyKey, entry);
+      return entry;
+    },
+
+    updateEntry: async (id: string, patch: PatchEntryInput) => {
+      await wait();
+      const entry = findEntry(id);
+      if (!entry) throw new ApiError(404, "not_found", "Entry not found.");
+
+      const next: Entry = { ...entry };
+      if (patch.title !== undefined) {
+        validateText(patch.title, "title");
+        next.title = patch.title.trim();
+      }
+      if (patch.body !== undefined) {
+        validateText(patch.body, "body");
+        next.body = patch.body.trim();
+      }
+      if (patch.mood !== undefined) {
+        next.mood = patch.mood?.trim() || null;
+      }
+      if (patch.visibility !== undefined) {
+        Object.assign(next, withVisibility(next, patch.visibility));
+      }
+      next.updated_at = nowIso();
+      entries = entries.map((item) => (item.id === id ? next : item));
+      save();
+      return next;
+    },
+
+    deleteEntry: async (id) => {
+      await wait();
+      if (!findEntry(id)) throw new ApiError(404, "not_found", "Entry not found.");
+      entries = entries.filter((item) => item.id !== id);
+      save();
+    },
+
+    reset: () => {
+      entries = seed ? seedEntries() : [];
+      idempotency.clear();
+      lastPersonalId = null;
+      lastPublicId = null;
+      save();
+    },
+
+    clear: () => {
+      entries = [];
+      idempotency.clear();
+      lastPersonalId = null;
+      lastPublicId = null;
+      save();
+    },
+  };
+
+  return client;
+}
