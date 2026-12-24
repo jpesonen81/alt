@@ -47,7 +47,7 @@ export async function upsertSeedEntries(
   let attachmentCount = 0;
 
   for (const user of users) {
-    const ownerPrincipalId = await ensureClerkPrincipal(store.db, user.clerkUserId);
+    const ownerPrincipalId = (await ensureClerkPrincipal(store.db, user.clerkUserId)).id;
     const fixtures = fixturesForUser(user.index);
     for (const [offset, fixture] of fixtures.entries()) {
       const entryIndex = offset + 1;

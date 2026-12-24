@@ -11,7 +11,7 @@ import { hashToken, isGuestToken } from "../lib/guestToken";
 import { isMissingSchemaError } from "../lib/schemaErrors";
 import type { AppVariables } from "./requestContext";
 
-export type AuthKind = "clerk" | "guest";
+export type AuthKind = "linked" | "street" | "clerk" | "guest";
 
 export type AuthVariables = AppVariables & {
   principalId: string;
@@ -50,7 +50,7 @@ export const requireAuth = (): MiddlewareHandler<{
         throw new AppError(401, "unauthorized", "Invalid or expired authentication token.");
       }
       c.set("principalId", session.principalId);
-      c.set("authKind", "guest");
+      c.set("authKind", session.principal.kind === "linked" || session.principal.kind === "clerk" ? "linked" : "street");
       await next();
       return;
     }
@@ -58,7 +58,8 @@ export const requireAuth = (): MiddlewareHandler<{
     const auth = await verifyClerkRequestToken(c.req.header("Authorization"), env);
     let principalId: string;
     try {
-      principalId = await withDb(env, (db) => ensureClerkPrincipal(db, auth.clerkUserId));
+      const principal = await withDb(env, (db) => ensureClerkPrincipal(db, auth.clerkUserId));
+      principalId = principal.id;
     } catch (error) {
       if (isMissingSchemaError(error)) {
         throw new AppError(
@@ -70,7 +71,7 @@ export const requireAuth = (): MiddlewareHandler<{
       throw error;
     }
     c.set("principalId", principalId);
-    c.set("authKind", "clerk");
+    c.set("authKind", "linked");
     c.set("clerkUserId", auth.clerkUserId);
     if (auth.sessionId) c.set("clerkSessionId", auth.sessionId);
     await next();

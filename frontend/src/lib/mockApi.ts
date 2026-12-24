@@ -11,6 +11,7 @@
 
 import { ApiError } from "./api";
 import type {
+  AccountProfile,
   ApiClient,
   ApiErrorCode,
   CreateEntryInput,
@@ -21,9 +22,11 @@ import type {
   ListEntriesOptions,
   PatchEntryInput,
   PublicPost,
+  StreetRandomSession,
   Visibility,
 } from "./api";
 import { MAX_IMAGE_BYTES, MAX_IMAGES_PER_ENTRY } from "./image";
+import { isValidUsername, normalizeUsername } from "./username";
 
 export type MockApiOptions = {
   storageKey?: string;
@@ -285,8 +288,41 @@ export function createMockApiClient(options: MockApiOptions = {}): MockApiClient
   if (readStorage(storageKey) === null) writeStorage(storageKey, entries);
 
   const idempotency = new Map<string, Entry>();
+  const streetPasswords = new Map<string, string>();
   let lastPersonalId: string | null = null;
   let lastPublicId: string | null = null;
+  let mockAccount: AccountProfile = {
+    username: null,
+    kind: "linked",
+    accountExpiresAt: null,
+    needsUsername: true,
+  };
+
+  function mintStreetSession(): StreetRandomSession {
+    let username = `misty-mink-${10 + Math.floor(Math.random() * 90)}`;
+    let attempt = 0;
+    while (streetPasswords.has(username) && attempt < 8) {
+      attempt += 1;
+      username = `misty-mink-${10 + Math.floor(Math.random() * 90)}`;
+    }
+    const password = `ok-${newId().replaceAll("-", "").slice(0, 12)}`;
+    const accountExpiresAt = new Date(Date.now() + 7 * 24 * 60 * 60 * 1000).toISOString();
+    streetPasswords.set(username, password);
+    mockAccount = {
+      username,
+      kind: "street",
+      accountExpiresAt,
+      needsUsername: false,
+    };
+    return {
+      token: `mnj_anon_${newId()}`,
+      sessionId: newId(),
+      expiresAt: new Date(Date.now() + 24 * 60 * 60 * 1000).toISOString(),
+      username,
+      password,
+      accountExpiresAt,
+    };
+  }
 
   async function wait(): Promise<void> {
     if (latencyMs > 0) {
@@ -329,7 +365,62 @@ export function createMockApiClient(options: MockApiOptions = {}): MockApiClient
 
     createGuestSession: async () => {
       await wait();
-      throw new ApiError(501, "not_implemented", "Guest sessions need the Worker API.");
+      return mintStreetSession();
+    },
+
+    createStreetRandomSession: async () => {
+      await wait();
+      return mintStreetSession();
+    },
+
+    loginStreetSession: async (username, password) => {
+      await wait();
+      const name = normalizeUsername(username);
+      const stored = streetPasswords.get(name);
+      if (!stored || stored !== password) {
+        throw new ApiError(401, "unauthorized", "invalid username or password");
+      }
+      const accountExpiresAt = mockAccount.username === name
+        ? mockAccount.accountExpiresAt ?? new Date(Date.now() + 7 * 24 * 60 * 60 * 1000).toISOString()
+        : new Date(Date.now() + 7 * 24 * 60 * 60 * 1000).toISOString();
+      mockAccount = {
+        username: name,
+        kind: "street",
+        accountExpiresAt,
+        needsUsername: false,
+      };
+      return {
+        token: `mnj_anon_${newId()}`,
+        sessionId: newId(),
+        expiresAt: new Date(Date.now() + 24 * 60 * 60 * 1000).toISOString(),
+        username: name,
+        accountExpiresAt,
+      };
+    },
+
+    getAccount: async () => {
+      await wait();
+      return mockAccount;
+    },
+
+    claimUsername: async (username) => {
+      await wait();
+      const name = normalizeUsername(username);
+      if (!isValidUsername(name)) {
+        throw new ApiError(400, "validation_error", "Choose a username of 3–32 letters, numbers, or hyphens.");
+      }
+      if (mockAccount.username) {
+        throw new ApiError(409, "conflict", "This account already has a username.");
+      }
+      if (streetPasswords.has(name)) {
+        throw new ApiError(409, "conflict", "That name is taken.");
+      }
+      mockAccount = {
+        ...mockAccount,
+        username: name,
+        needsUsername: false,
+      };
+      return mockAccount;
     },
 
     revokeCurrentSession: async () => {
@@ -512,6 +603,8 @@ export function createMockApiClient(options: MockApiOptions = {}): MockApiClient
     reset: () => {
       entries = seed ? seedEntries() : [];
       idempotency.clear();
+      streetPasswords.clear();
+      mockAccount = { username: null, kind: "linked", accountExpiresAt: null, needsUsername: true };
       lastPersonalId = null;
       lastPublicId = null;
       void clearImages();
@@ -521,6 +614,8 @@ export function createMockApiClient(options: MockApiOptions = {}): MockApiClient
     clear: () => {
       entries = [];
       idempotency.clear();
+      streetPasswords.clear();
+      mockAccount = { username: null, kind: "linked", accountExpiresAt: null, needsUsername: true };
       lastPersonalId = null;
       lastPublicId = null;
       void clearImages();

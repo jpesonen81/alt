@@ -4,7 +4,7 @@
 
 Product direction is in [`accounts.md`](./accounts.md) and [`identity.md`](./identity.md). Iterative plan is below.
 
-Uncommitted on `feat/mobile-pt2`: principal/session plumbing, unnamed guest HTTP, `payload` on principals, empty `relationships` table. Live Turso still needs `db:migrate`. That guest button is a **stepping stone**, not the street product (no unique name, no week clock, no export). Clerk principals still use the Clerk user id as `principals.id`; that should die in A or B.
+Phase A landed (principals, sessions, unnamed guest HTTP). Phase B is in the working tree on `feat/fast-advancements`: unique `principals.username`, `password_credentials`, `kind=street|linked`, Random creds + street login, linked claim with a handle/name/email recommendation, week clock shown not enforced. New linked owners use a random UUID; existing Clerk principal ids stay. Live Turso still needs `db:migrate` for `20261224185132_street_names`. Export and street death stay C/D.
 
 Offline/PWA, invites, friends-only reads, queries, and memos stay later. Clerk email stays until a seed story exists without it.
 
@@ -94,9 +94,9 @@ Clerk via `identities`, Worker sessions, guest HTTP for testing, `payload`, empt
 
 **Gate:** Clerk diary still works; guest can write on migrated Turso; tests green.
 
-### B. Street names (replaces guest)
+### B. Street names (replaces guest) — in the working tree
 
-Unique `username`, password hash table, `kind=street|linked`, nullable `expires_at` stamped at street create, Random creds + username/password login. Stop using Clerk user id as `principals.id` if A still did. Show remaining week in the UI but **do not delete yet**. Rate-limit create/login before this is on the public frontend.
+Unique `username` on `principals` (not a names table), password hash table, `kind=street|linked`, nullable `expires_at` stamped at street create, Random creds + username/password login. New linked owners use a UUID. Show remaining week in the UI but **do not delete yet**. Rate-limit create/login before this is on the public frontend. Linked users claim a recommended name from GitHub handle, real name, or email.
 
 **Gate:** `bakaneko`/`owuowu` works; wrong password fails generically; GitHub cannot steal a living name.
 

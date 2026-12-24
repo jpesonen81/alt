@@ -29,6 +29,16 @@ type GuestSessionResponse = {
   token: string;
   sessionId: string;
   expiresAt: string;
+  username?: string;
+  password?: string;
+  accountExpiresAt?: string;
+};
+
+type AccountProfile = {
+  username: string | null;
+  kind: "street" | "linked";
+  accountExpiresAt: string | null;
+  needsUsername: boolean;
 };
 
 type EntryResponse = {
@@ -92,6 +102,8 @@ describe("guest sessions", () => {
     expect(session.token.startsWith(GUEST_TOKEN_PREFIX)).toBe(true);
     expect(session.sessionId).toEqual(expect.any(String));
     expect(Date.parse(session.expiresAt)).toBeGreaterThan(Date.now());
+    expect(session.username).toMatch(/^[a-z][a-z0-9_-]{2,31}$/);
+    expect(session.password).toEqual(expect.any(String));
     expect(session).not.toHaveProperty("principalId");
     expect(JSON.stringify(session)).not.toContain("clerkUserId");
   });
@@ -167,5 +179,97 @@ describe("guest sessions", () => {
     expect(response.status).toBe(429);
     expect(((await response.json()) as ErrorResponse).error.code).toBe("rate_limited");
     vi.unstubAllGlobals();
+  });
+});
+
+describe("street names", () => {
+  it("lets bakaneko sign in with the shown password and rejects a wrong password generically", async () => {
+    const minted = await createGuest();
+    const ok = await guestRequest("POST", "/api/sessions/street", undefined, {
+      username: minted.username,
+      password: minted.password,
+    });
+    expect(ok.status).toBe(201);
+    const session = (await ok.json()) as GuestSessionResponse;
+    expect(session.token.startsWith(GUEST_TOKEN_PREFIX)).toBe(true);
+    expect(session).not.toHaveProperty("password");
+    expect(session).not.toHaveProperty("principalId");
+
+    const listed = await guestRequest("GET", "/api/entries", session.token);
+    expect(listed.status).toBe(200);
+
+    const wrong = await guestRequest("POST", "/api/sessions/street", undefined, {
+      username: minted.username,
+      password: "owuowu-nope",
+    });
+    expect(wrong.status).toBe(401);
+    expect(((await wrong.json()) as ErrorResponse).error).toEqual({
+      code: "unauthorized",
+      message: "invalid username or password",
+    });
+
+    const missing = await guestRequest("POST", "/api/sessions/street", undefined, {
+      username: "no-such-user",
+      password: "owuowu",
+    });
+    expect(missing.status).toBe(401);
+    expect(((await missing.json()) as ErrorResponse).error.message).toBe("invalid username or password");
+  });
+
+  it("shows remaining week on /api/me without an owner id", async () => {
+    const session = await createGuest();
+    const me = await guestRequest("GET", "/api/me", session.token);
+    expect(me.status).toBe(200);
+    const profile = (await me.json()) as AccountProfile;
+    expect(profile).toMatchObject({
+      username: session.username,
+      kind: "street",
+      needsUsername: false,
+    });
+    expect(Date.parse(profile.accountExpiresAt ?? "")).toBeGreaterThan(Date.now());
+    expect(JSON.stringify(profile)).not.toContain("principal");
+    expect(JSON.stringify(profile)).not.toContain("clerkUserId");
+  });
+
+  it("lets a linked Clerk user claim a recommended name and refuses a living street name", async () => {
+    const street = await createGuest();
+    const me = await guestRequest("GET", "/api/me", "token_user_linked");
+    expect(me.status).toBe(200);
+    expect((await me.json()) as AccountProfile).toMatchObject({
+      username: null,
+      kind: "linked",
+      needsUsername: true,
+      accountExpiresAt: null,
+    });
+
+    const stolen = await guestRequest("PUT", "/api/me/username", "token_user_linked", {
+      username: street.username,
+    });
+    expect(stolen.status).toBe(409);
+    expect(((await stolen.json()) as ErrorResponse).error.code).toBe("conflict");
+
+    const claimed = await guestRequest("PUT", "/api/me/username", "token_user_linked", {
+      username: "adalovelace",
+    });
+    expect(claimed.status).toBe(200);
+    expect((await claimed.json()) as AccountProfile).toMatchObject({
+      username: "adalovelace",
+      kind: "linked",
+      needsUsername: false,
+    });
+  });
+
+  it("does not use the Clerk user id as a new principal id", async () => {
+    const listed = await guestRequest("GET", "/api/entries", "token_fresh_clerk");
+    expect(listed.status).toBe(200);
+    const owners = await client.execute({
+      sql: "SELECT principal_id FROM identities WHERE provider = ? AND subject = ?",
+      args: ["clerk", "fresh_clerk"],
+    });
+    expect(owners.rows).toHaveLength(1);
+    expect(owners.rows[0]?.principal_id).not.toBe("fresh_clerk");
+    expect(String(owners.rows[0]?.principal_id)).toMatch(
+      /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i,
+    );
   });
 });

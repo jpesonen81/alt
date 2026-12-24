@@ -4,6 +4,8 @@ export type GuestSession = {
   token: string;
   sessionId: string;
   expiresAt: string;
+  username?: string;
+  accountExpiresAt?: string;
 };
 
 function isGuestSession(value: unknown): value is GuestSession {
@@ -20,7 +22,7 @@ function isGuestSession(value: unknown): value is GuestSession {
 }
 
 export function guestSessionIdentity(session: GuestSession): string {
-  return `guest:${session.sessionId}`;
+  return `street:${session.sessionId}`;
 }
 
 export function loadGuestSession(): GuestSession | null {

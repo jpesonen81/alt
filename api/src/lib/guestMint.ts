@@ -5,6 +5,9 @@ import { logApi } from "./log";
 import { traceDependency } from "./trace";
 
 export const GUEST_MINT_LIMIT = 10;
+export const STREET_MINT_LIMIT = 10;
+export const STREET_LOGIN_IP_LIMIT = 20;
+export const STREET_LOGIN_USERNAME_LIMIT = 10;
 export const GUEST_MINT_WINDOW_SECONDS = 60 * 60;
 const REDIS_TIMEOUT_MS = 5_000;
 
@@ -15,33 +18,86 @@ export function guestClientIp(headers: { get(name: string): string | null }): st
   return forwarded ?? "";
 }
 
+export const streetClientIp = guestClientIp;
+
 export async function assertGuestMintAllowed(
   envBindings: EnvBindings,
   clientIp: string,
 ): Promise<void> {
+  return assertStreetMintAllowed(envBindings, clientIp);
+}
+
+export async function assertStreetMintAllowed(
+  envBindings: EnvBindings,
+  clientIp: string,
+): Promise<void> {
+  await assertLimit(envBindings, `street-mint:${await hashToken(clientIp || "unknown")}`, STREET_MINT_LIMIT, {
+    unavailable: "Street accounts are temporarily unavailable.",
+    limited: "Too many street accounts. Try again later.",
+    span: "redis.street_mint",
+    log: "street_mint_limit_failed",
+  });
+}
+
+export async function assertStreetLoginAllowed(
+  envBindings: EnvBindings,
+  clientIp: string,
+  username: string,
+): Promise<void> {
+  const env = getEnv(envBindings);
+  if (!hasRedisConfig(env) && env.APP_ENV === "test") return;
+  await assertLimit(envBindings, `street-login-ip:${await hashToken(clientIp || "unknown")}`, STREET_LOGIN_IP_LIMIT, {
+    unavailable: "Street login is temporarily unavailable.",
+    limited: "Too many sign-in attempts. Try again later.",
+    span: "redis.street_login",
+    log: "street_login_limit_failed",
+  });
+  await assertLimit(
+    envBindings,
+    `street-login-name:${await hashToken(username || "unknown")}`,
+    STREET_LOGIN_USERNAME_LIMIT,
+    {
+      unavailable: "Street login is temporarily unavailable.",
+      limited: "Too many sign-in attempts. Try again later.",
+      span: "redis.street_login",
+      log: "street_login_limit_failed",
+    },
+  );
+}
+
+async function assertLimit(
+  envBindings: EnvBindings,
+  key: string,
+  limit: number,
+  copy: { unavailable: string; limited: string; span: string; log: string },
+): Promise<void> {
   const env = getEnv(envBindings);
   if (!hasRedisConfig(env)) {
     if (env.APP_ENV === "test") return;
-    throw new AppError(503, "internal_error", "Guest sessions are temporarily unavailable.");
+    throw new AppError(503, "internal_error", copy.unavailable);
   }
 
-  const count = await incrementGuestMint(env, clientIp);
+  const count = await incrementLimit(env, key, copy.span, copy.log);
   if (count === undefined) {
-    throw new AppError(503, "internal_error", "Guest sessions are temporarily unavailable.");
+    throw new AppError(503, "internal_error", copy.unavailable);
   }
-  if (count > GUEST_MINT_LIMIT) {
-    throw new AppError(429, "rate_limited", "Too many guest sessions. Try again later.");
+  if (count > limit) {
+    throw new AppError(429, "rate_limited", copy.limited);
   }
 }
 
-async function incrementGuestMint(env: AppEnv, clientIp: string): Promise<number | undefined> {
+async function incrementLimit(
+  env: AppEnv,
+  key: string,
+  span: string,
+  log: string,
+): Promise<number | undefined> {
   const baseUrl = env.UPSTASH_REDIS_REST_URL?.replace(/\/$/, "");
   const token = env.UPSTASH_REDIS_REST_TOKEN;
   if (!baseUrl || !token) return undefined;
 
-  const key = `guest-mint:${await hashToken(clientIp || "unknown")}`;
   try {
-    const response = await traceDependency("redis.guest_mint", "http.client", () =>
+    const response = await traceDependency(span, "http.client", () =>
       fetch(`${baseUrl}/pipeline`, {
         method: "POST",
         headers: {
@@ -56,14 +112,14 @@ async function incrementGuestMint(env: AppEnv, clientIp: string): Promise<number
       }),
     );
     if (!response.ok) {
-      logApi("warn", "guest_mint_limit_failed", { status: response.status });
+      logApi("warn", log, { status: response.status });
       return undefined;
     }
     const body = (await response.json()) as Array<{ result?: unknown }>;
     const count = body[0]?.result;
     return typeof count === "number" ? count : undefined;
   } catch (error) {
-    logApi("warn", "guest_mint_limit_failed", {
+    logApi("warn", log, {
       errorName: error instanceof Error ? error.name : "Error",
     });
     return undefined;

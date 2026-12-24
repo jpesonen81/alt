@@ -19,16 +19,28 @@ The repo overview is [`../README.md`](../README.md). The Worker contract is [`..
 - Redis carries realtime Pub/Sub. Turso remains authoritative for entry content.
 - The live testing database already had `entries`, `attachments`, `visibility`, and `published_at` before versioned migrations. On 2026-12-24 that database was baselined. Existing diary rows were left in place.
 
-`schema.sql` and `db:baseline` still describe the initial tables that use `clerk_user_id`. After [`drizzle/20261224161549_principals/`](./drizzle/20261224161549_principals/), entries and attachments store `owner_principal_id`, and Turso also has `principals`, `identities`, and `sessions`. That migration backfills a Clerk principal for each existing `clerk_user_id`. [`drizzle/20261224162142_payload/`](./drizzle/20261224162142_payload/) adds a nullable `payload` TEXT column on `principals` for arbitrary JSON about the user. SQLite TEXT has no length cap. `payload` is storage only; it is not in the Worker HTTP contract. [`drizzle/20261224163040_relationships/`](./drizzle/20261224163040_relationships/) adds the friend-grant edge table (`from_principal_id` listed `to_principal_id`, `kind = 'friend'`). Do not store friend IDs in `payload`. Apply pending versions with `npm run db:migrate` from this directory. The live testing database was baselined on the initial schema; it still needs the later versions before guest login can write.
+`schema.sql` and `db:baseline` still describe the initial tables that use `clerk_user_id`. After [`drizzle/20261224161549_principals/`](./drizzle/20261224161549_principals/), entries and attachments store `owner_principal_id`, and Turso also has `principals`, `identities`, and `sessions`. That migration backfills a Clerk principal for each existing `clerk_user_id`. [`drizzle/20261224162142_payload/`](./drizzle/20261224162142_payload/) adds a nullable `payload` TEXT column on `principals` for arbitrary JSON about the user. SQLite TEXT has no length cap. `payload` is storage only; it is not in the Worker HTTP contract. [`drizzle/20261224163040_relationships/`](./drizzle/20261224163040_relationships/) adds the friend-grant edge table (`from_principal_id` listed `to_principal_id`, `kind = 'friend'`). Do not store friend IDs in `payload`. [`drizzle/20261224185132_street_names/`](./drizzle/20261224185132_street_names/) adds living usernames as a nullable UNIQUE column on `principals`, street `expires_at`, migrates `kind` to `street`|`linked`, and creates `password_credentials`. Usernames are not a separate names table. Apply pending versions with `npm run db:migrate` from this directory. The live testing database was baselined on the initial schema; it still needs the later versions before street login can write.
 
-Current owner schema (after the principals and payload migrations):
+Current owner schema (after the street-names migration):
 
 ```sql
 CREATE TABLE principals (
   id TEXT PRIMARY KEY,
-  kind TEXT NOT NULL, -- 'clerk' | 'guest'
+  kind TEXT NOT NULL, -- 'street' | 'linked'
+  username TEXT,
   created_at TEXT NOT NULL,
+  expires_at TEXT,
   payload TEXT
+);
+
+CREATE UNIQUE INDEX idx_principals_username ON principals (username);
+
+CREATE TABLE password_credentials (
+  principal_id TEXT PRIMARY KEY REFERENCES principals(id),
+  salt TEXT NOT NULL,
+  hash TEXT NOT NULL,
+  iterations INTEGER NOT NULL,
+  created_at TEXT NOT NULL
 );
 
 CREATE TABLE entries (

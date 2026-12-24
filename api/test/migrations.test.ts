@@ -19,7 +19,14 @@ const INIT_MIGRATION = "20261224103330_init";
 const PRINCIPALS_MIGRATION = "20261224161549_principals";
 const PAYLOAD_MIGRATION = "20261224162142_payload";
 const RELATIONSHIPS_MIGRATION = "20261224163040_relationships";
-const ALL_MIGRATIONS = [INIT_MIGRATION, PRINCIPALS_MIGRATION, PAYLOAD_MIGRATION, RELATIONSHIPS_MIGRATION];
+const STREET_NAMES_MIGRATION = "20261224185132_street_names";
+const ALL_MIGRATIONS = [
+  INIT_MIGRATION,
+  PRINCIPALS_MIGRATION,
+  PAYLOAD_MIGRATION,
+  RELATIONSHIPS_MIGRATION,
+  STREET_NAMES_MIGRATION,
+];
 
 const schemaSql = readFileSync(
   join(dirname(fileURLToPath(import.meta.url)), "../../turso/schema.sql"),
@@ -54,11 +61,14 @@ describe("Turso migrations", () => {
     await expect(tableExists(client, "identities")).resolves.toBe(true);
     await expect(tableExists(client, "sessions")).resolves.toBe(true);
     await expect(tableExists(client, "relationships")).resolves.toBe(true);
+    await expect(tableExists(client, "password_credentials")).resolves.toBe(true);
     await expect(tableExists(client, MIGRATIONS_TABLE)).resolves.toBe(true);
 
     const rows = await journalRows(client);
     expect(rows).toHaveLength(ALL_MIGRATIONS.length);
     await expect(tableColumns(client, "principals")).resolves.toContain("payload");
+    await expect(tableColumns(client, "principals")).resolves.toContain("username");
+    await expect(tableColumns(client, "principals")).resolves.toContain("expires_at");
     for (const table of ["identities", "sessions", "entries", "attachments"]) {
       await expect(tableColumns(client, table)).resolves.not.toContain("payload");
     }
@@ -91,7 +101,12 @@ describe("Turso migrations", () => {
 
     const status = await baselineDatabase(client);
     expect(status.applied).toEqual([INIT_MIGRATION]);
-    expect(status.pending).toEqual([PRINCIPALS_MIGRATION, PAYLOAD_MIGRATION, RELATIONSHIPS_MIGRATION]);
+    expect(status.pending).toEqual([
+      PRINCIPALS_MIGRATION,
+      PAYLOAD_MIGRATION,
+      RELATIONSHIPS_MIGRATION,
+      STREET_NAMES_MIGRATION,
+    ]);
 
     const kept = await client.execute("SELECT id, title, body FROM entries");
     expect(kept.rows).toEqual([
@@ -112,7 +127,7 @@ describe("Turso migrations", () => {
     expect(columns).toContain("owner_principal_id");
     expect(columns).not.toContain("clerk_user_id");
     const owners = await client.execute("SELECT id, kind FROM principals");
-    expect(owners.rows).toEqual([expect.objectContaining({ id: "user_1", kind: "clerk" })]);
+    expect(owners.rows).toEqual([expect.objectContaining({ id: "user_1", kind: "linked" })]);
   });
 
   it("refuses to migrate a populated database that has no journal", async () => {
@@ -324,7 +339,7 @@ describe("Turso migrations", () => {
 
     await expect(getMigrationStatus(client)).resolves.toMatchObject({
       applied: [INIT_MIGRATION],
-      pending: [PRINCIPALS_MIGRATION, PAYLOAD_MIGRATION, RELATIONSHIPS_MIGRATION],
+      pending: [PRINCIPALS_MIGRATION, PAYLOAD_MIGRATION, RELATIONSHIPS_MIGRATION, STREET_NAMES_MIGRATION],
     });
 
     await expect(migrateDatabase(client)).resolves.toMatchObject({
@@ -349,6 +364,9 @@ describe("Turso migrations", () => {
       expect.objectContaining({
         name: RELATIONSHIPS_MIGRATION,
       }),
+      expect.objectContaining({
+        name: STREET_NAMES_MIGRATION,
+      }),
     ]);
     const kept = await client.execute("SELECT COUNT(*) AS count FROM entries");
     expect(Number(kept.rows[0]?.count)).toBe(1);
@@ -356,6 +374,8 @@ describe("Turso migrations", () => {
     expect(entryColumns).toContain("owner_principal_id");
     expect(entryColumns).not.toContain("payload");
     await expect(tableColumns(client, "principals")).resolves.toContain("payload");
+    await expect(tableColumns(client, "principals")).resolves.toContain("username");
     await expect(tableExists(client, "relationships")).resolves.toBe(true);
+    await expect(tableExists(client, "password_credentials")).resolves.toBe(true);
   });
 });

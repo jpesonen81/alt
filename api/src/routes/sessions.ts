@@ -1,23 +1,85 @@
 import { Hono } from "hono";
 import { withDb } from "../db";
-import { createGuestSession, revokeSessionByTokenHash } from "../db/principals";
+import {
+  createStreetRandomSession,
+  loginStreetSession,
+  revokeSessionByTokenHash,
+  INVALID_STREET_LOGIN,
+} from "../db/principals";
 import { getEnv, type EnvBindings } from "../lib/env";
 import { AppError } from "../lib/errors";
 import { getBearerToken } from "../lib/clerk";
-import { assertGuestMintAllowed, guestClientIp } from "../lib/guestMint";
+import { assertStreetLoginAllowed, assertStreetMintAllowed, streetClientIp } from "../lib/guestMint";
 import { hashToken, isGuestToken } from "../lib/guestToken";
 import { isMissingSchemaError } from "../lib/schemaErrors";
+import { isValidUsername, normalizeUsername } from "../lib/username";
 import type { AuthVariables } from "../middleware/auth";
 
 export const sessionRoutes = new Hono<{ Bindings: EnvBindings; Variables: AuthVariables }>();
 
-sessionRoutes.post("/guest", async (c) => {
-  const env = getEnv(c.env);
-  await assertGuestMintAllowed(env, guestClientIp({
+const STREET_UNAVAILABLE = "Street accounts are not available yet.";
+
+function requestIp(c: { req: { header(name: string): string | undefined } }): string {
+  return streetClientIp({
     get: (name) => c.req.header(name) ?? null,
-  }));
+  });
+}
+
+sessionRoutes.post("/street/random", (c) => mintStreet(c));
+sessionRoutes.post("/guest", (c) => mintStreet(c));
+
+async function mintStreet(c: {
+  env: EnvBindings;
+  req: { header(name: string): string | undefined };
+  json: (body: unknown, status?: 201) => Response;
+}): Promise<Response> {
+  const env = getEnv(c.env);
+  await assertStreetMintAllowed(env, requestIp(c));
   try {
-    const created = await withDb(env, (db) => createGuestSession(db));
+    const created = await withDb(env, (db) => createStreetRandomSession(db));
+    return c.json(
+      {
+        token: created.token,
+        sessionId: created.sessionId,
+        expiresAt: created.expiresAt,
+        username: created.username,
+        password: created.password,
+        accountExpiresAt: created.accountExpiresAt,
+      },
+      201,
+    );
+  } catch (error) {
+    if (isMissingSchemaError(error)) {
+      throw new AppError(503, "internal_error", STREET_UNAVAILABLE);
+    }
+    throw error;
+  }
+}
+
+sessionRoutes.post("/street", async (c) => {
+  const env = getEnv(c.env);
+  let body: unknown;
+  try {
+    body = await c.req.json();
+  } catch {
+    throw new AppError(400, "bad_request", "Request body must be valid JSON.");
+  }
+  if (typeof body !== "object" || body === null || Array.isArray(body)) {
+    throw new AppError(400, "bad_request", "Request body must be a JSON object.");
+  }
+  const record = body as Record<string, unknown>;
+  const username = typeof record.username === "string" ? normalizeUsername(record.username) : "";
+  const password = typeof record.password === "string" ? record.password : "";
+  await assertStreetLoginAllowed(env, requestIp(c), username || "invalid");
+  if (!username || !password || !isValidUsername(username)) {
+    throw new AppError(401, "unauthorized", INVALID_STREET_LOGIN);
+  }
+
+  try {
+    const created = await withDb(env, (db) => loginStreetSession(db, username, password));
+    if (!created) {
+      throw new AppError(401, "unauthorized", INVALID_STREET_LOGIN);
+    }
     return c.json(
       {
         token: created.token,
@@ -27,15 +89,16 @@ sessionRoutes.post("/guest", async (c) => {
       201,
     );
   } catch (error) {
+    if (error instanceof AppError) throw error;
     if (isMissingSchemaError(error)) {
-      throw new AppError(503, "internal_error", "Guest sessions are not available yet.");
+      throw new AppError(503, "internal_error", STREET_UNAVAILABLE);
     }
     throw error;
   }
 });
 
 sessionRoutes.delete("/current", async (c) => {
-  if (c.get("authKind") !== "guest") {
+  if (c.get("authKind") === "linked" || c.get("authKind") === "clerk") {
     return c.body(null, 204);
   }
 
@@ -47,6 +110,16 @@ sessionRoutes.delete("/current", async (c) => {
   const tokenHash = await hashToken(token);
   await withDb(getEnv(c.env), (db) => revokeSessionByTokenHash(db, tokenHash));
   return c.body(null, 204);
+});
+
+sessionRoutes.all("/street/random", (c) => {
+  c.header("Allow", "POST");
+  throw new AppError(405, "method_not_allowed", `Method ${c.req.method} is not supported for random street sessions.`);
+});
+
+sessionRoutes.all("/street", (c) => {
+  c.header("Allow", "POST");
+  throw new AppError(405, "method_not_allowed", `Method ${c.req.method} is not supported for street sessions.`);
 });
 
 sessionRoutes.all("/guest", (c) => {

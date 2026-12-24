@@ -18,6 +18,7 @@ import {
   createEntryForUser,
   type CreateEntryInput,
 } from "../src/db/entries";
+import { identities, principals } from "../src/db/schema";
 import { resetTestBlobStore } from "../src/lib/blob";
 
 const ENV = {
@@ -70,6 +71,18 @@ beforeEach(async () => {
   vi.mocked(verifyToken).mockImplementation(async (token) => ({
     sub: String(token).replace(/^token_/, ""),
   }) as never);
+
+  const now = "2026-01-01T00:00:00.000Z";
+  for (const id of ["user_1", "user_2"]) {
+    await db.insert(principals).values({ id, kind: "linked", createdAt: now });
+    await db.insert(identities).values({
+      id: `identity_${id}`,
+      principalId: id,
+      provider: "clerk",
+      subject: id,
+      createdAt: now,
+    });
+  }
 });
 
 afterEach(() => {
