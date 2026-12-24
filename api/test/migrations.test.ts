@@ -123,6 +123,58 @@ describe("Turso migrations", () => {
     expect(kept.rows[0]?.title).toBe("Kept title");
   });
 
+  it("refuses to baseline matching columns that are missing the attachment foreign key", async () => {
+    await client.executeMultiple(`
+      CREATE TABLE entries (
+        id TEXT PRIMARY KEY,
+        clerk_user_id TEXT NOT NULL,
+        title TEXT NOT NULL,
+        body TEXT NOT NULL,
+        mood TEXT,
+        visibility TEXT NOT NULL DEFAULT 'private',
+        published_at TEXT,
+        created_at TEXT NOT NULL,
+        updated_at TEXT NOT NULL
+      );
+      CREATE INDEX idx_entries_user_created_at
+        ON entries (clerk_user_id, created_at DESC);
+      CREATE INDEX idx_entries_visibility_published_at
+        ON entries (visibility, published_at DESC);
+      CREATE TABLE attachments (
+        id TEXT PRIMARY KEY,
+        clerk_user_id TEXT NOT NULL,
+        entry_id TEXT NOT NULL,
+        blob_key TEXT NOT NULL,
+        file_name TEXT NOT NULL,
+        media_type TEXT NOT NULL,
+        byte_size INTEGER NOT NULL,
+        created_at TEXT NOT NULL
+      );
+      CREATE INDEX idx_attachments_entry ON attachments (entry_id);
+      CREATE INDEX idx_attachments_user ON attachments (clerk_user_id);
+    `);
+
+    await expect(baselineDatabase(client)).rejects.toThrow(/ON DELETE CASCADE/);
+    await expect(tableExists(client, MIGRATIONS_TABLE)).resolves.toBe(false);
+  });
+
+  it("refuses to baseline matching columns that are missing a required index", async () => {
+    await client.executeMultiple(schemaSql);
+    await client.execute("DROP INDEX idx_entries_user_created_at");
+
+    await expect(baselineDatabase(client)).rejects.toThrow(/idx_entries_user_created_at/);
+    await expect(tableExists(client, MIGRATIONS_TABLE)).resolves.toBe(false);
+  });
+
+  it("refuses to confirm a journaled database whose attachments table is missing", async () => {
+    await migrateDatabase(client);
+    await client.execute("DROP TABLE attachments");
+
+    await expect(baselineDatabase(client)).rejects.toThrow(/attachments table is missing/);
+    await expect(tableExists(client, "attachments")).resolves.toBe(false);
+    await expect(journalRows(client)).resolves.toHaveLength(1);
+  });
+
   it("refuses to baseline a database that is missing visibility", async () => {
     await client.execute(`
       CREATE TABLE entries (

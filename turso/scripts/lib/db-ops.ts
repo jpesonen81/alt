@@ -23,28 +23,79 @@ function parseDevVars(content: string): Record<string, string> {
 export const MIGRATIONS_TABLE = "__drizzle_migrations";
 export const MIGRATIONS_FOLDER = join(dirname(fileURLToPath(import.meta.url)), "../../drizzle");
 
-const REQUIRED_ENTRY_COLUMNS = [
-  "id",
-  "clerk_user_id",
-  "title",
-  "body",
-  "mood",
-  "visibility",
-  "published_at",
-  "created_at",
-  "updated_at",
-] as const;
+type ExpectedColumn = {
+  name: string;
+  type: string;
+  notnull: boolean;
+  dflt: string | null;
+  pk: boolean;
+};
 
-const REQUIRED_ATTACHMENT_COLUMNS = [
-  "id",
-  "clerk_user_id",
-  "entry_id",
-  "blob_key",
-  "file_name",
-  "media_type",
-  "byte_size",
-  "created_at",
-] as const;
+type TableColumn = {
+  name: string;
+  type: string;
+  notnull: boolean;
+  dflt: string | null;
+  pk: boolean;
+};
+
+type ExpectedIndex = {
+  name: string;
+  table: string;
+  columns: Array<{ name: string; desc: boolean }>;
+};
+
+const EXPECTED_ENTRY_COLUMNS: ExpectedColumn[] = [
+  { name: "id", type: "TEXT", notnull: true, dflt: null, pk: true },
+  { name: "clerk_user_id", type: "TEXT", notnull: true, dflt: null, pk: false },
+  { name: "title", type: "TEXT", notnull: true, dflt: null, pk: false },
+  { name: "body", type: "TEXT", notnull: true, dflt: null, pk: false },
+  { name: "mood", type: "TEXT", notnull: false, dflt: null, pk: false },
+  { name: "visibility", type: "TEXT", notnull: true, dflt: "'private'", pk: false },
+  { name: "published_at", type: "TEXT", notnull: false, dflt: null, pk: false },
+  { name: "created_at", type: "TEXT", notnull: true, dflt: null, pk: false },
+  { name: "updated_at", type: "TEXT", notnull: true, dflt: null, pk: false },
+];
+
+const EXPECTED_ATTACHMENT_COLUMNS: ExpectedColumn[] = [
+  { name: "id", type: "TEXT", notnull: true, dflt: null, pk: true },
+  { name: "clerk_user_id", type: "TEXT", notnull: true, dflt: null, pk: false },
+  { name: "entry_id", type: "TEXT", notnull: true, dflt: null, pk: false },
+  { name: "blob_key", type: "TEXT", notnull: true, dflt: null, pk: false },
+  { name: "file_name", type: "TEXT", notnull: true, dflt: null, pk: false },
+  { name: "media_type", type: "TEXT", notnull: true, dflt: null, pk: false },
+  { name: "byte_size", type: "INTEGER", notnull: true, dflt: null, pk: false },
+  { name: "created_at", type: "TEXT", notnull: true, dflt: null, pk: false },
+];
+
+const REQUIRED_INDEXES: ExpectedIndex[] = [
+  {
+    name: "idx_attachments_entry",
+    table: "attachments",
+    columns: [{ name: "entry_id", desc: false }],
+  },
+  {
+    name: "idx_attachments_user",
+    table: "attachments",
+    columns: [{ name: "clerk_user_id", desc: false }],
+  },
+  {
+    name: "idx_entries_user_created_at",
+    table: "entries",
+    columns: [
+      { name: "clerk_user_id", desc: false },
+      { name: "created_at", desc: true },
+    ],
+  },
+  {
+    name: "idx_entries_visibility_published_at",
+    table: "entries",
+    columns: [
+      { name: "visibility", desc: false },
+      { name: "published_at", desc: true },
+    ],
+  },
+];
 
 export type MigrationFile = {
   name: string;
@@ -156,8 +207,18 @@ export async function tableExists(client: Client, name: string): Promise<boolean
 }
 
 export async function tableColumns(client: Client, name: string): Promise<string[]> {
+  return (await tableInfo(client, name)).map((column) => column.name);
+}
+
+async function tableInfo(client: Client, name: string): Promise<TableColumn[]> {
   const result = await client.execute(`PRAGMA table_info(${quoteIdent(name)})`);
-  return result.rows.map((row) => String(row.name));
+  return result.rows.map((row) => ({
+    name: String(row.name),
+    type: String(row.type ?? "").toUpperCase(),
+    notnull: Number(row.notnull) === 1,
+    dflt: row.dflt_value == null ? null : String(row.dflt_value),
+    pk: Number(row.pk) > 0,
+  }));
 }
 
 export async function journalRows(client: Client): Promise<JournalRow[]> {
@@ -221,22 +282,106 @@ export async function assertBaselineSchema(client: Client): Promise<void> {
     throw new Error("Cannot baseline: attachments table is missing. The current schema is incomplete.");
   }
 
-  const entryColumns = new Set(await tableColumns(client, "entries"));
-  const missingEntries = REQUIRED_ENTRY_COLUMNS.filter((column) => !entryColumns.has(column));
-  if (missingEntries.length > 0) {
+  await assertTableColumns(client, "entries", EXPECTED_ENTRY_COLUMNS);
+  await assertTableColumns(client, "attachments", EXPECTED_ATTACHMENT_COLUMNS);
+  await assertAttachmentForeignKey(client);
+  await assertRequiredIndexes(client);
+}
+
+async function assertTableColumns(
+  client: Client,
+  table: string,
+  expectedColumns: ExpectedColumn[],
+): Promise<void> {
+  const actual = await tableInfo(client, table);
+  const byName = new Map(actual.map((column) => [column.name, column]));
+  const missing = expectedColumns
+    .filter((column) => !byName.has(column.name))
+    .map((column) => column.name);
+  if (missing.length > 0) {
     throw new Error(
-      `Cannot baseline: entries is missing ${missingEntries.join(", ")}. Repair the schema before baselining.`,
+      `Cannot baseline: ${table} is missing ${missing.join(", ")}. Repair the schema before baselining.`,
     );
   }
 
-  const attachmentColumns = new Set(await tableColumns(client, "attachments"));
-  const missingAttachments = REQUIRED_ATTACHMENT_COLUMNS.filter(
-    (column) => !attachmentColumns.has(column),
+  for (const expected of expectedColumns) {
+    const column = byName.get(expected.name);
+    if (!column) continue;
+    if (column.type !== expected.type) {
+      throw new Error(
+        `Cannot baseline: ${table}.${expected.name} has type ${column.type || "(none)"}, expected ${expected.type}. Repair the schema before baselining.`,
+      );
+    }
+    if (column.pk !== expected.pk) {
+      throw new Error(
+        `Cannot baseline: ${table}.${expected.name} primary key does not match the initial migration. Repair the schema before baselining.`,
+      );
+    }
+    // schema.sql and the live testing database declare TEXT PRIMARY KEY without
+    // NOT NULL. SQLite still reports those primary keys as nullable.
+    if (!expected.pk && column.notnull !== expected.notnull) {
+      throw new Error(
+        `Cannot baseline: ${table}.${expected.name} nullability does not match the initial migration. Repair the schema before baselining.`,
+      );
+    }
+    if (column.dflt !== expected.dflt) {
+      throw new Error(
+        `Cannot baseline: ${table}.${expected.name} default does not match the initial migration. Repair the schema before baselining.`,
+      );
+    }
+  }
+}
+
+async function assertAttachmentForeignKey(client: Client): Promise<void> {
+  const result = await client.execute(`PRAGMA foreign_key_list(${quoteIdent("attachments")})`);
+  const match = result.rows.find(
+    (row) =>
+      String(row.from) === "entry_id" &&
+      String(row.table) === "entries" &&
+      String(row.to) === "id" &&
+      String(row.on_delete).toUpperCase() === "CASCADE",
   );
-  if (missingAttachments.length > 0) {
+  if (!match) {
     throw new Error(
-      `Cannot baseline: attachments is missing ${missingAttachments.join(", ")}. Repair the schema before baselining.`,
+      "Cannot baseline: attachments is missing FOREIGN KEY (entry_id) REFERENCES entries(id) ON DELETE CASCADE. Repair the schema before baselining.",
     );
+  }
+}
+
+async function assertRequiredIndexes(client: Client): Promise<void> {
+  for (const expected of REQUIRED_INDEXES) {
+    const indexes = await client.execute(`PRAGMA index_list(${quoteIdent(expected.table)})`);
+    const listed = indexes.rows.find((row) => String(row.name) === expected.name);
+    if (!listed) {
+      throw new Error(
+        `Cannot baseline: index ${expected.name} is missing. Repair the schema before baselining.`,
+      );
+    }
+    if (Number(listed.unique) !== 0 || Number(listed.partial) !== 0) {
+      throw new Error(
+        `Cannot baseline: index ${expected.name} does not match the initial migration. Repair the schema before baselining.`,
+      );
+    }
+
+    const info = await client.execute(`PRAGMA index_xinfo(${quoteIdent(expected.name)})`);
+    const columns = info.rows
+      .filter((row) => Number(row.key) === 1)
+      .map((row) => ({
+        name: String(row.name),
+        desc: Number(row.desc) === 1,
+      }));
+    const matches =
+      columns.length === expected.columns.length &&
+      columns.every(
+        (column, index) =>
+          column.name === expected.columns[index]?.name &&
+          column.desc === expected.columns[index]?.desc,
+      );
+    if (!matches) {
+      throw new Error(
+        `Cannot baseline: index ${expected.name} columns do not match the initial migration. Repair the schema before baselining.`,
+      );
+    }
   }
 }
 
@@ -252,6 +397,7 @@ export async function baselineDatabase(
 
   const existing = await journalRows(client);
   if (existing.some((row) => isApplied(initial, [row]))) {
+    await assertBaselineSchema(client);
     return getMigrationStatus(client, migrationsFolder);
   }
   if (existing.length > 0) {

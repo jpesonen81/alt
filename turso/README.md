@@ -142,7 +142,7 @@ A brand-new empty database uses `db:migrate` only.
 
 Existing diary rows stay. Baseline only writes the journal row for the initial migration.
 
-Baseline first checks that `entries` has the current columns, including `visibility` and `published_at`, and that `attachments` exists with its current columns. If the schema is older or incomplete, it stops and does not invent a repair.
+Baseline first checks that `entries` and `attachments` match the initial migration: column types, nullability, defaults, primary keys, the attachments `entry_id` foreign key with `ON DELETE CASCADE`, and the indexes `idx_attachments_entry`, `idx_attachments_user`, `idx_entries_user_created_at`, and `idx_entries_visibility_published_at`. The same check runs when the initial migration is already recorded. If the schema is older, incomplete, or damaged, it stops and does not invent a repair.
 
 The live testing database already received [`migrate-visibility.sql`](./migrate-visibility.sql) on 2026-12-24. That ALTER is historical. It is not replayed.
 
