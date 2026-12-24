@@ -6,6 +6,13 @@ Keep this file current as project decisions are made. Update it when the applica
 
 Munjuttu is a private diary/journal application. The current goal is a small end-to-end proof of concept, with diary entries and media owned by authenticated users.
 
+## Current API implementation status
+
+- Milestones 1–4 are implemented: Worker scaffold, Clerk authentication, Drizzle/Turso data layer, and Entries CRUD.
+- Entries CRUD supports list, create, get, partial update, and delete with validation and owner scoping. Redis rate limiting, create idempotency, and recent-list caching are deferred to milestone 5.
+- The entry list currently defaults to 20 items with a maximum of 100; cursor pagination is not implemented.
+- Cross-user entry access returns `403` and missing entries return `404`. Entry content and mutations are owner-scoped; a minimal owner-ID existence check is used only to distinguish those errors.
+
 ## Current architecture direction
 
 - **Frontend:** SolidJS + TypeScript; deploy as a static site, with Render Static Site as the initial hosting option and Cloudflare static hosting still possible.

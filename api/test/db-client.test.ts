@@ -74,4 +74,14 @@ describe("database client lifecycle", () => {
     await expect(checkTursoConnection(ENV)).resolves.toBe(false);
     expect(client.close).toHaveBeenCalledOnce();
   });
+
+  it("normalizes a Turso URL without a scheme", async () => {
+    mockClient();
+
+    await withDb({ ...ENV, TURSO_DATABASE_URL: "example.turso.io" }, async () => undefined);
+    expect(createClient).toHaveBeenCalledWith({
+      url: "libsql://example.turso.io",
+      authToken: "token",
+    });
+  });
 });

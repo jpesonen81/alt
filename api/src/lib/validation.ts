@@ -1,0 +1,90 @@
+import { AppError } from "./errors";
+
+export type EntryCreateInput = {
+  title: string;
+  body: string;
+  mood?: string | null;
+};
+
+export type EntryUpdateInput = Partial<EntryCreateInput>;
+
+export const DEFAULT_ENTRY_LIST_LIMIT = 20;
+export const MAX_ENTRY_LIST_LIMIT = 100;
+
+const ENTRY_FIELDS: readonly string[] = ["title", "body", "mood"];
+
+function validationError(message: string, field?: string): AppError {
+  return new AppError(400, "validation_error", message, field ? { field } : undefined);
+}
+
+function expectObject(value: unknown): Record<string, unknown> {
+  if (typeof value !== "object" || value === null || Array.isArray(value)) {
+    throw validationError("Request body must be a JSON object.");
+  }
+  return value as Record<string, unknown>;
+}
+
+function assertAllowedFields(input: Record<string, unknown>): void {
+  const unexpected = Object.keys(input).filter((key) => !ENTRY_FIELDS.includes(key));
+  if (unexpected.length > 0) {
+    throw validationError(`Unexpected field${unexpected.length === 1 ? "" : "s"}: ${unexpected.join(", ")}.`);
+  }
+}
+
+function hasOwn(input: Record<string, unknown>, key: string): boolean {
+  return Object.prototype.hasOwnProperty.call(input, key);
+}
+
+function requiredText(value: unknown, field: "title" | "body"): string {
+  if (typeof value !== "string" || value.trim() === "") {
+    throw validationError(`${field} must be a non-empty string.`, field);
+  }
+  return value;
+}
+
+function optionalMood(value: unknown): string | null {
+  if (value === null) return null;
+  if (typeof value !== "string") {
+    throw validationError("mood must be a string or null.", "mood");
+  }
+  return value;
+}
+
+export function parseEntryCreateInput(value: unknown): EntryCreateInput {
+  const input = expectObject(value);
+  assertAllowedFields(input);
+
+  const result: EntryCreateInput = {
+    title: requiredText(input.title, "title"),
+    body: requiredText(input.body, "body"),
+  };
+  if (hasOwn(input, "mood")) result.mood = optionalMood(input.mood);
+  return result;
+}
+
+export function parseEntryUpdateInput(value: unknown): EntryUpdateInput {
+  const input = expectObject(value);
+  assertAllowedFields(input);
+  if (Object.keys(input).length === 0) {
+    throw validationError("At least one of title, body, or mood is required.");
+  }
+
+  const result: EntryUpdateInput = {};
+  if (hasOwn(input, "title")) result.title = requiredText(input.title, "title");
+  if (hasOwn(input, "body")) result.body = requiredText(input.body, "body");
+  if (hasOwn(input, "mood")) result.mood = optionalMood(input.mood);
+  return result;
+}
+
+export function parseEntryListLimit(raw: string | undefined): number {
+  if (raw === undefined) return DEFAULT_ENTRY_LIST_LIMIT;
+  if (!/^\d+$/.test(raw)) {
+    throw validationError("limit must be a positive integer.", "limit");
+  }
+
+  const limit = Number(raw);
+  if (limit < 1 || limit > MAX_ENTRY_LIST_LIMIT) {
+    throw validationError(`limit must be between 1 and ${MAX_ENTRY_LIST_LIMIT}.`, "limit");
+  }
+  return limit;
+}

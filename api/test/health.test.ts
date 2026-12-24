@@ -6,10 +6,11 @@ vi.mock("@clerk/backend", () => ({
 }));
 vi.mock("../src/db", () => ({
   checkTursoConnection: vi.fn(),
+  withDb: vi.fn(),
 }));
 
 import { verifyToken } from "@clerk/backend";
-import { checkTursoConnection } from "../src/db";
+import { checkTursoConnection, withDb } from "../src/db";
 
 const ENV = {
   APP_ENV: "test",
@@ -76,6 +77,11 @@ describe("health routes", () => {
 });
 
 describe("auth middleware", () => {
+  beforeEach(() => {
+    vi.mocked(withDb).mockReset();
+    vi.mocked(withDb).mockImplementation(async () => [] as never);
+  });
+
   it("rejects missing bearer token on /api/*", async () => {
     const res = await app.request("http://localhost/api/entries", {}, ENV);
     expect(res.status).toBe(401);
@@ -95,18 +101,17 @@ describe("auth middleware", () => {
     expect(body.error.code).toBe("unauthorized");
   });
 
-  it("allows verified Clerk token and reaches protected route handler", async () => {
+  it("allows verified Clerk token and reaches the entries route", async () => {
     vi.mocked(verifyToken).mockResolvedValueOnce({ sub: "user_123", sid: "sess_123" } as never);
     const res = await app.request(
       "http://localhost/api/entries",
       { headers: { Authorization: "Bearer good-token" } },
       ENV,
     );
-    // Auth passed; entry CRUD not implemented yet.
-    expect(res.status).toBe(501);
-    const body = (await res.json()) as { error: { code: string; message: string } };
-    expect(body.error.code).toBe("not_implemented");
-    expect(body.error.message).toContain("Authenticated API route not implemented yet");
+    expect(res.status).toBe(200);
+    const body = (await res.json()) as { items: unknown[]; nextCursor: null };
+    expect(body.items).toEqual([]);
+    expect(body.nextCursor).toBeNull();
     expect(verifyToken).toHaveBeenCalledWith("good-token", { secretKey: "sk_test_dummy" });
   });
 

@@ -3,6 +3,10 @@ import { drizzle } from "drizzle-orm/libsql/web";
 import type { AppEnv } from "../lib/env";
 import { databaseSchema } from "./schema";
 
+function normalizeTursoUrl(url: string): string {
+  return /^[a-z][a-z0-9+.-]*:\/\//i.test(url) ? url : `libsql://${url}`;
+}
+
 export function createDb(env: AppEnv) {
   const url = env.TURSO_DATABASE_URL;
   const authToken = env.TURSO_AUTH_TOKEN;
@@ -11,7 +15,7 @@ export function createDb(env: AppEnv) {
     throw new Error("Turso is not configured: TURSO_DATABASE_URL and TURSO_AUTH_TOKEN are required.");
   }
 
-  const client = createClient({ url, authToken });
+  const client = createClient({ url: normalizeTursoUrl(url), authToken });
   return drizzle(client, { schema: databaseSchema });
 }
 

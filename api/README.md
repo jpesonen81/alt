@@ -9,17 +9,24 @@ Implemented milestones:
 - **Milestone 1 (scaffold):** app structure, request-id logging, CORS, JSON errors, health endpoints.
 - **Milestone 2 (auth):** Clerk server-side token verification for all `/api/*` routes. The Worker verifies `Authorization: Bearer <token>` with Clerk and derives `clerkUserId` from the verified token (`sub`). Missing/invalid token => `401`.
 - **Milestone 3 (data layer):** Drizzle schema, edge-safe `@libsql/client` connection, owner-scoped entry queries, and Turso connectivity readiness.
+- **Milestone 4 (entries CRUD):** authenticated list, create, get, partial update, and delete routes with validation and ownership checks.
 
 Current endpoints:
 
 - `GET /health/live` - liveness check
 - `GET /health/ready` - config and dependency readiness; Turso must be configured and reachable for `ready: true`
 - `GET /` - small JSON index
-- `ALL /api/*` - **auth required**; currently returns `501 not_implemented` after successful auth (entry CRUD is next)
+- `GET /api/entries` - list the current user's entries (default limit 20, maximum 100)
+- `POST /api/entries` - create an entry
+- `GET /api/entries/:id` - get an owned entry
+- `PATCH /api/entries/:id` - partially update an owned entry
+- `DELETE /api/entries/:id` - delete an owned entry
+- `ALL /api/*` - **auth required**; unimplemented routes return `501 not_implemented`
+
+Single-entry responses return the entry object. List responses use `{ "items": [...], "nextCursor": null }`; cursor pagination is not implemented. Validation failures use the `validation_error` code.
 
 Planned next (see [`../project/BACKEND_PLAN.md`](../project/BACKEND_PLAN.md)):
 
-- Entry CRUD (`/api/entries`) using the Drizzle data layer
 - Upstash Redis rate limiting, idempotency, recent-list cache
 - Deferred later: worker-proxied private media uploads to Upstash Blob
 
@@ -67,7 +74,7 @@ Expected:
 - `/health/live` => `200` with `{ "status": "ok" ... }`
 - `/health/ready` => `503` when Turso is not configured or is unreachable, with JSON showing which checks are configured
 - `/api/entries` without token => `401` unauthorized
-- `/api/entries` with a valid Clerk token => `501` JSON error (`not_implemented`) after auth passes (until entry routes are built)
+- `/api/entries` with a valid Clerk token => `200` when Turso is configured; `500 internal_error` when Turso is unavailable
 
 ### Manual Clerk auth test (milestone 2)
 
@@ -88,7 +95,7 @@ Use the same Clerk app as the frontend (`pk_test_c3RlYWR5LWJsdWVqYXktOTM3Ny5jbGV
    curl -i http://localhost:8787/api/entries \
      -H "Authorization: Bearer $TOKEN"
    ```
-4. Expected: `501 not_implemented` (auth succeeded; entry CRUD not built yet). A missing/invalid token returns `401`.
+4. Expected: `200` with Turso configured, or `500 internal_error` when Turso is unavailable (auth succeeded). A missing/invalid token returns `401`.
 
 ### CORS/preflight check
 
@@ -161,7 +168,7 @@ It automatically gets a Clerk session token (no browser needed), starts `cf dev`
 
 1. `GET /health/live` => `200 ok`
 2. `GET /api/entries` without token => `401 unauthorized`
-3. `GET /api/entries` with the token => `501 not_implemented` (auth passed)
+3. `GET /api/entries` with the token => `200` with Turso configured, or `500 internal_error` when Turso is unavailable (auth passed)
 
 **How the token is obtained:** using `CLERK_SECRET_KEY` from env or `api/.dev.vars`, the script calls Clerk Backend API (`users.getUserList` → `sessions.getSessionList` / `sessions.createSession` → `sessions.getToken`). It never prints the secret key, and only prints the token with `--print-token`.
 
@@ -187,6 +194,6 @@ Manual browser token alternative: sign in on the frontend, then run `await windo
 ## Notes
 
 - No provider secrets are hardcoded.
-- Redis and Blob are not called yet; Turso is used by the data layer and readiness check.
+- Redis and Blob are not called yet; Turso is used by Entries CRUD, the data layer, and readiness checks.
 - `src/db/schema.sql` contains the Turso schema; `src/db/schema.ts` mirrors it in Drizzle, and `src/db/entries.ts` provides owner-scoped queries. Attachments remain deferred for worker-proxied private uploads.
 - Responses/errors are JSON; internal stack traces are not returned to clients.

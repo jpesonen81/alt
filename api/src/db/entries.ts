@@ -41,6 +41,18 @@ export async function getEntryForUser(
   return entry;
 }
 
+export async function getEntryOwnerId(
+  db: EntryDatabase,
+  id: string,
+): Promise<string | undefined> {
+  const [entry] = await db
+    .select({ clerkUserId: entries.clerkUserId })
+    .from(entries)
+    .where(eq(entries.id, id))
+    .limit(1);
+  return entry?.clerkUserId;
+}
+
 export async function createEntryForUser(
   db: EntryDatabase,
   clerkUserId: string,

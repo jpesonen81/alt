@@ -4,6 +4,12 @@
 >
 > This document defines the initial proof of concept. It is intentionally implementation-neutral except for the selected POC hosting and data architecture. Unresolved product decisions are marked with **TBD**.
 
+## Current implementation status
+
+- Entries CRUD is implemented with Clerk authentication and owner-scoped Turso/Drizzle queries.
+- Redis rate limiting, create idempotency, and recent-list caching are deferred to the Redis milestone; the related cache-invalidation and idempotency behavior is not yet active.
+- The current list endpoint defaults to 20 items with a maximum of 100 and rejects cursor pagination. Exact title/body limits remain **TBD**.
+
 ## 1. Goal
 
 Build and deploy **Munjuttu**, a small private diary/journal application, to prove:
@@ -102,13 +108,13 @@ The application shall allow the user to open a single entry by ID and receive on
 
 The application shall allow the user to update title, body, and optional mood.
 
-The updated entry shall have a new `updated_at` timestamp. The request shall invalidate or refresh any cached recent-entry list.
+The updated entry shall have a new `updated_at` timestamp. When the Redis milestone is implemented, the request shall invalidate or refresh any cached recent-entry list.
 
 ### FR-5: Delete an entry
 
 The application shall allow the user to permanently delete an entry.
 
-Deletion shall require confirmation in the UI and shall invalidate or refresh the cached recent-entry list.
+Deletion shall require confirmation in the UI. When the Redis milestone is implemented, deletion shall invalidate or refresh the cached recent-entry list.
 
 ### FR-6: Authentication
 

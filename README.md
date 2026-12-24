@@ -41,6 +41,10 @@ This is a working plan, not an irreversible provider commitment. The API should 
 
 Initial diary operations: create, list, view, update, and delete entries. Attachments should support images, videos, and audio. Upload size/duration limits, MIME allowlist, and cleanup rules still need decisions.
 
+## Current API status
+
+Entries CRUD is implemented with Clerk authentication and owner-scoped Turso/Drizzle queries. Redis rate limiting, idempotency, and recent-list caching are deferred to the Redis milestone. The current list endpoint uses a default limit of 20 (maximum 100) and does not implement cursor pagination.
+
 ## Realtime and future growth
 
 The first version only needs ordinary request/response HTTP. WebSockets or SSE for live updates are a future requirement, not a blocker for starting with Workers. If the eventual realtime or long-lived workload is awkward on the chosen Worker setup, add or move that specific component to a container; the rest of the application need not move with it.
