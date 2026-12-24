@@ -447,6 +447,15 @@ export default function App() {
     },
   );
 
+  createEffect(
+    () => [signedIn(), route()] as const,
+    ([isSignedIn, currentRoute]) => {
+      if (!isSignedIn) return;
+      if (currentRoute.kind !== "sign-in" && currentRoute.kind !== "sign-up") return;
+      applyLocation("/", { replace: true, scroll: false });
+    },
+  );
+
   const refreshPublicPost = async (postId: string, action?: string) => {
     if (discover()?.id === postId) {
       if (action === "unpublished") {
