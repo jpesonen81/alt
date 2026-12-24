@@ -2,6 +2,7 @@
  * Static frontend client for the Munjuttu Worker API.
  *
  * Contract sources: api/src/index.ts, api/src/routes/health.ts,
+ * api/src/routes/entries.ts, api/src/routes/posts.ts,
  * api/src/middleware/cors.ts, api/src/lib/errors.ts, project/BACKEND_PLAN.md.
  *
  * The frontend never sends a user/owner ID: the Worker derives clerk_user_id
@@ -37,14 +38,26 @@ type WorkerEntry = {
   title: string;
   body: string;
   mood: string | null;
+  visibility?: Visibility;
+  publishedAt?: string | null;
   createdAt: string;
   updatedAt: string;
+};
+
+type WorkerPublicPost = {
+  id: string;
+  title: string;
+  body: string;
+  mood: string | null;
+  publishedAt: string;
+  author_label?: string | null;
 };
 
 type WorkerEntryWrite = {
   title?: string;
   body?: string;
   mood?: string | null;
+  visibility?: Visibility;
 };
 
 export type EntryListResponse = {
@@ -166,10 +179,21 @@ function toEntry(raw: WorkerEntry): Entry {
     title: raw.title,
     body: raw.body,
     mood: raw.mood ?? null,
-    visibility: "private",
-    published_at: null,
+    visibility: raw.visibility === "public" ? "public" : "private",
+    published_at: raw.publishedAt ?? null,
     created_at: raw.createdAt,
     updated_at: raw.updatedAt,
+  };
+}
+
+function toPublicPost(raw: WorkerPublicPost): PublicPost {
+  return {
+    id: raw.id,
+    title: raw.title,
+    body: raw.body,
+    mood: raw.mood ?? null,
+    published_at: raw.publishedAt,
+    ...(raw.author_label === undefined ? {} : { author_label: raw.author_label }),
   };
 }
 
@@ -178,6 +202,7 @@ function toWorkerWrite(input: CreateEntryInput | PatchEntryInput): WorkerEntryWr
   if (input.title !== undefined) body.title = input.title;
   if (input.body !== undefined) body.body = input.body;
   if (input.mood !== undefined) body.mood = input.mood;
+  if (input.visibility !== undefined) body.visibility = input.visibility;
   return body;
 }
 
@@ -276,11 +301,13 @@ export function createApiClient(config: ApiClientConfig): ApiClient {
       return picked ? toEntry(picked) : null;
     },
 
-    getRandomPublicPost: async () => null,
-
-    getPublicPost: async () => {
-      throw new ApiError(404, "not_found", "This post is no longer public or does not exist.");
+    getRandomPublicPost: async () => {
+      const data = await request<WorkerPublicPost | null>("GET", "/api/posts/random", { auth: false });
+      return data ? toPublicPost(data) : null;
     },
+
+    getPublicPost: async (id) =>
+      toPublicPost(await request<WorkerPublicPost>("GET", `/api/posts/${encodeURIComponent(id)}`, { auth: false })),
 
     createEntry: async (input, idempotencyKey = newRequestId()) =>
       toEntry(await request<WorkerEntry>("POST", "/api/entries", {

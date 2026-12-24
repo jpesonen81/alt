@@ -119,6 +119,8 @@ entryRoutes.post("/", async (c) => {
       title: input.title,
       body: input.body,
       ...(input.mood === undefined ? {} : { mood: input.mood }),
+      visibility: input.visibility ?? "private",
+      publishedAt: input.visibility === "public" ? now : null,
       createdAt: now,
       updatedAt: now,
     }),
@@ -137,8 +139,18 @@ entryRoutes.patch("/:id", async (c) => {
   const input = parseEntryUpdateInput(await parseJsonBody(c.req.raw));
   const updatedAt = isoTimestamp();
   const entry = await withDb(getEnv(c.env), async (db) => {
+    const current = await getEntryOrThrow(db, c.req.param("id"), c.get("clerkUserId"));
+    const visibility = input.visibility ?? current.visibility;
+    const publishedAt =
+      input.visibility === undefined
+        ? current.publishedAt
+        : visibility === "public"
+          ? (current.publishedAt ?? updatedAt)
+          : null;
     const updated = await updateEntryForUser(db, c.req.param("id"), c.get("clerkUserId"), {
       ...input,
+      visibility,
+      publishedAt,
       updatedAt,
     });
     if (updated) return updated;

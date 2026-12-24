@@ -1,5 +1,6 @@
 -- Munjuttu initial schema (Turso/libSQL). Apply manually for now.
 -- Source of truth for application data. Do NOT store secrets/session tokens.
+-- Existing databases created before visibility need src/db/migrate-visibility.sql.
 
 CREATE TABLE IF NOT EXISTS entries (
   id TEXT PRIMARY KEY,
@@ -7,12 +8,17 @@ CREATE TABLE IF NOT EXISTS entries (
   title TEXT NOT NULL,
   body TEXT NOT NULL,
   mood TEXT,
+  visibility TEXT NOT NULL DEFAULT 'private', -- 'private' | 'public'
+  published_at TEXT, -- ISO-8601 UTC; set while visibility is public
   created_at TEXT NOT NULL, -- ISO-8601 UTC
   updated_at TEXT NOT NULL  -- ISO-8601 UTC
 );
 
 CREATE INDEX IF NOT EXISTS idx_entries_user_created_at
   ON entries (clerk_user_id, created_at DESC);
+
+CREATE INDEX IF NOT EXISTS idx_entries_visibility_published_at
+  ON entries (visibility, published_at DESC);
 
 -- Deferred implementation (planned; worker-proxied private media uploads).
 CREATE TABLE IF NOT EXISTS attachments (

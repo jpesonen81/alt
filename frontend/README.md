@@ -13,7 +13,7 @@ Munjuttu is a quiet, private diary: fast to write in, easy to revisit, and expli
 3. **Small, honest POC.** A few polished flows over many half-finished features.
 4. **Clear boundaries.** A public post is a sanitized projection of an entry, never the raw private record.
 
-**MVP (chosen 2026-12-23): diary plus opt-in sharing.** The UI implements entry CRUD, visibility, shareable `/p/:id` links, Flashback, and Discover. The Cloudflare testing deploy talks to the Worker for private entry CRUD. Sharing stays on the mock until the Worker implements it (see [API](#api)).
+**MVP (chosen 2026-12-23): diary plus opt-in sharing.** The UI implements entry CRUD, visibility, shareable `/p/:id` links, Flashback, and Discover. The Cloudflare testing deploy talks to the Worker for private entry CRUD, visibility, and public post reads (see [API](#api)).
 
 ## Current behavior
 
@@ -23,7 +23,7 @@ Munjuttu is a quiet, private diary: fast to write in, easy to revisit, and expli
 - **Flashback** picks a random personal entry. **Discover** picks a random public post.
 - **Without `VITE_CLERK_PUBLISHABLE_KEY`:** a valid email and non-empty password opens the local diary. Nothing is authenticated or sent.
 - **With `VITE_CLERK_PUBLISHABLE_KEY`:** Clerk's hosted sign-in (`@clerk/clerk-js`) opens the same diary. With `VITE_API_BASE_URL` set, protected requests send `Authorization: Bearer <Clerk token>`.
-- **Cloudflare testing deploy:** `https://munjuttu-frontend.munjuttu.workers.dev` uses Clerk and the Worker at `https://munjuttu-api.munjuttu.workers.dev`. Clerk login works there. GitHub sign-in was confirmed, and a signed-in session can list private entries from the Worker.
+- **Cloudflare testing deploy:** `https://munjuttu-frontend.munjuttu.workers.dev` uses Clerk and the Worker at `https://munjuttu-api.munjuttu.workers.dev`. Clerk login works there. GitHub sign-in was confirmed, and a signed-in session can list private entries from the Worker. Public visibility, Discover, and `/p/:id` are live on that deploy.
 
 ## Screens
 
@@ -82,7 +82,8 @@ Client routes:
 - `GET /health/live`, `GET /health/ready`
 - `GET /api/entries`, `GET /api/entries/:id`
 - `POST /api/entries`, `PATCH /api/entries/:id`, `DELETE /api/entries/:id`
-- Mock-only: `GET /api/entries/random`, `GET /api/posts/random`, `GET /api/posts/:id`
+- `GET /api/posts/random`, `GET /api/posts/:id` (unauthenticated public reads)
+- Mock-only: `GET /api/entries/random`
 
 Errors use `{ "error": { "code", "message", "details" } }` and surface as `ApiError`.
 
@@ -92,9 +93,9 @@ The Cloudflare testing deploy sets `VITE_API_BASE_URL` to `https://munjuttu-api.
 
 The Worker client maps the live API:
 
-- Create and patch send only `title`, `body`, and `mood`.
-- Responses use camelCase timestamps. The client maps them to the UI `Entry` shape and drops `clerkUserId`.
-- Entries from the Worker are private. Public, Discover, and `/p/:id` are mock-only until the Worker implements them.
+- Create and patch send `title`, `body`, `mood`, and `visibility`.
+- Responses use camelCase fields including `visibility` and `publishedAt`. The client maps them to the UI `Entry` shape and drops `clerkUserId`.
+- Public posts come from unauthenticated `GET /api/posts/:id` and `GET /api/posts/random`. Those responses are a `PublicPost` allowlist.
 - Flashback picks from `GET /api/entries`.
 - `Idempotency-Key` is sent and ignored by the Worker.
 - List defaults to 20 items (max 100). The client does not send `cursor`.
@@ -163,11 +164,10 @@ Later product ideas, not in this UI: "on this day", mood filters, calendar, expo
 
 ## Open decisions
 
-1. **Sharing semantics for the Worker.** The mock uses a visibility flag plus a sanitized `PublicPost`. Confirm that before implementing it in `api/`.
-2. **Discover eligibility.** Exclude the viewer's own posts? Any report/moderation control in the POC?
-3. **Author label.** Anonymous alias, first name, or none. The UI renders `author_label` when present; the mock omits it.
-4. **Delete.** Hard delete with confirmation is what the UI does now. Soft delete with undo is undecided.
-5. **Seed data.** Demo mode starts with three seeded entries. An empty diary plus "Load sample entries" is an alternative.
+1. **Discover eligibility.** Exclude the viewer's own posts? Any report/moderation control in the POC? The Worker currently returns any public post.
+2. **Author label.** Anonymous alias, first name, or none. The UI renders `author_label` when present; the mock and Worker omit it.
+3. **Delete.** Hard delete with confirmation is what the UI does now. Soft delete with undo is undecided.
+4. **Seed data.** Demo mode starts with three seeded entries. An empty diary plus "Load sample entries" is an alternative.
 
 ## Files
 

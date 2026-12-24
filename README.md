@@ -11,12 +11,18 @@ Browser
   |      https://munjuttu-frontend.munjuttu.workers.dev
   |
   +--> Cloudflare Worker API
-          https://munjuttu-api.munjuttu.workers.dev
+  |       https://munjuttu-api.munjuttu.workers.dev
+  |       |
+  |       +--> Clerk: application sign-in and user identity
+  |       +--> Turso: durable entries and attachment metadata
+  |       +--> Upstash Redis: cache, rate limits, idempotency (deferred)
+  |       +--> Upstash Blob: image, video, and audio objects (deferred)
+  |
+  +--> Go WebSocket gateway (`ws-service/`, Render Docker; not deployed yet)
           |
-          +--> Clerk: application sign-in and user identity
-          +--> Turso: durable entries and attachment metadata
-          +--> Upstash Redis: cache, rate limits, idempotency (deferred)
-          +--> Upstash Blob: image, video, and audio objects (deferred)
+          +--> Clerk JWT verification
+          +--> Upstash Redis Pub/Sub (`realtime:events`)
+          +--> Turso connectivity check
 ```
 
 ### Service responsibilities
@@ -25,6 +31,7 @@ Browser
 | --- | --- | --- |
 | Application identity and sessions | Clerk | User sign-in; supplies the verified user ID used for data ownership |
 | Application API | Cloudflare Workers | Stateless HTTP endpoints for diary operations and later media authorization/upload coordination |
+| Realtime gateway | Go WebSocket service in `ws-service/` | Authenticated `/ws` connections and Redis Pub/Sub fan-out; planned Render Docker host |
 | Frontend | SolidJS + TypeScript, static deployment | Cloudflare Workers Static Assets for the testing deploy; Render Static Site remains an open alternative |
 | Durable structured data | Turso + Drizzle ORM | Source of truth for entries and attachment metadata, accessed through type-safe queries |
 | Ephemeral/supporting data | Upstash Redis | Rate limits, idempotency, and short-lived list cache; not wired yet |
@@ -50,15 +57,15 @@ The Cloudflare testing deploy is live:
 - Frontend: `https://munjuttu-frontend.munjuttu.workers.dev`
 - API: `https://munjuttu-api.munjuttu.workers.dev`
 
-Clerk login works on that frontend. GitHub sign-in was confirmed, and a signed-in session can list private entries from the Worker. The Worker implements authenticated entry CRUD with Clerk verification and owner-scoped Turso/Drizzle queries. Redis rate limiting, idempotency, and recent-list caching are deferred. The current list endpoint uses a default limit of 20 (maximum 100) and does not implement cursor pagination.
+Clerk login works on that frontend. GitHub sign-in was confirmed, and a signed-in session can list private entries from the Worker. The Worker implements authenticated entry CRUD with Clerk verification and owner-scoped Turso/Drizzle queries, including private-by-default visibility. Unauthenticated `GET /api/posts/:id` and `GET /api/posts/random` return sanitized public posts. Redis rate limiting, idempotency, and recent-list caching are deferred. The current list endpoint uses a default limit of 20 (maximum 100) and does not implement cursor pagination.
 
-Local frontend development still uses a browser-local mock when `VITE_API_BASE_URL` is blank. Sharing, `/p/:id`, and Discover work in that mock. The live Worker has no visibility field or public post routes yet.
+Local frontend development still uses a browser-local mock when `VITE_API_BASE_URL` is blank. Sharing, `/p/:id`, and Discover work in that mock and on the Cloudflare testing deploy.
 
 The Clerk development instance offers email code, GitHub, GitLab, and Google. Google OAuth uses Clerk's shared development credentials and can fail in automated or embedded browsers.
 
 ## Realtime and future growth
 
-The first version only needs ordinary request/response HTTP. WebSockets or SSE for live updates are a future requirement, not a blocker for starting with Workers. If the eventual realtime or long-lived workload is awkward on the chosen Worker setup, add or move that specific component to a container; the rest of the application need not move with it.
+The Worker API stays request/response HTTP. Live updates are handled by the containerized Go gateway in [`ws-service/`](./ws-service/): browsers open `/ws?token=<clerk_jwt>`, and publishers (including the Worker) send JSON events to Upstash channel `realtime:events`. The frontend is not connected to that gateway yet.
 
 ## Authentication and account boundaries
 
@@ -73,6 +80,7 @@ Clerk authenticates **application users only**. It does not replace the operator
 - [`frontend/README.md`](./frontend/README.md) - SolidJS + TypeScript diary UI, Clerk sign-in, mock versus Worker client, and Cloudflare static deploy.
 - [`frontend/AGENTS.md`](./frontend/AGENTS.md) - working rules for `frontend/` only.
 - [`api/README.md`](./api/README.md) - Worker API, Clerk verification, Turso, and `cf` deploy.
+- [`ws-service/README.md`](./ws-service/README.md) - Go WebSocket gateway, Redis Pub/Sub fan-out, and Render Docker image.
 - [`project/REQUIREMENTS.md`](./project/REQUIREMENTS.md) - detailed draft requirements and open decisions.
 - [`project/BACKEND_PLAN.md`](./project/BACKEND_PLAN.md) - backend implementation plan (Cloudflare Worker `api/`, Hono + TS, Clerk/Turso/Redis; worker-proxied media uploads deferred).
 

@@ -7,15 +7,18 @@ import {
   MAX_ENTRY_TITLE_LENGTH,
 } from "./entryLimits";
 
+export type EntryVisibility = "private" | "public";
+
 export type EntryCreateInput = {
   title: string;
   body: string;
   mood?: string | null;
+  visibility?: EntryVisibility;
 };
 
 export type EntryUpdateInput = Partial<EntryCreateInput>;
 
-const ENTRY_FIELDS: readonly string[] = ["title", "body", "mood"];
+const ENTRY_FIELDS: readonly string[] = ["title", "body", "mood", "visibility"];
 
 function validationError(message: string, field?: string): AppError {
   return new AppError(400, "validation_error", message, field ? { field } : undefined);
@@ -50,6 +53,11 @@ function requiredText(value: unknown, field: "title" | "body"): string {
   return value;
 }
 
+function optionalVisibility(value: unknown): EntryVisibility {
+  if (value === "private" || value === "public") return value;
+  throw validationError('visibility must be "private" or "public".', "visibility");
+}
+
 function optionalMood(value: unknown): string | null {
   if (value === null) return null;
   if (typeof value !== "string") {
@@ -70,6 +78,7 @@ export function parseEntryCreateInput(value: unknown): EntryCreateInput {
     body: requiredText(input.body, "body"),
   };
   if (hasOwn(input, "mood")) result.mood = optionalMood(input.mood);
+  if (hasOwn(input, "visibility")) result.visibility = optionalVisibility(input.visibility);
   return result;
 }
 
@@ -77,13 +86,14 @@ export function parseEntryUpdateInput(value: unknown): EntryUpdateInput {
   const input = expectObject(value);
   assertAllowedFields(input);
   if (Object.keys(input).length === 0) {
-    throw validationError("At least one of title, body, or mood is required.");
+    throw validationError("At least one of title, body, mood, or visibility is required.");
   }
 
   const result: EntryUpdateInput = {};
   if (hasOwn(input, "title")) result.title = requiredText(input.title, "title");
   if (hasOwn(input, "body")) result.body = requiredText(input.body, "body");
   if (hasOwn(input, "mood")) result.mood = optionalMood(input.mood);
+  if (hasOwn(input, "visibility")) result.visibility = optionalVisibility(input.visibility);
   return result;
 }
 

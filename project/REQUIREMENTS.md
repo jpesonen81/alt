@@ -6,7 +6,7 @@
 
 ## Current implementation status
 
-- Entries CRUD is implemented with Clerk authentication and owner-scoped Turso/Drizzle queries.
+- Entries CRUD is implemented with Clerk authentication and owner-scoped Turso/Drizzle queries. Entries default to private; owners can publish a sanitized public post.
 - Redis rate limiting, create idempotency, and recent-list caching are deferred to the Redis milestone; the related cache-invalidation and idempotency behavior is not yet active.
 - The current list endpoint defaults to 20 items with a maximum of 100 and rejects cursor pagination. Entry writes allow titles up to 100 characters, bodies up to 2,000 characters, and moods up to 50 characters; JSON request bodies are capped at 16 KiB.
 
@@ -35,6 +35,7 @@ The primary success criterion is a working end-to-end flow: create a diary entry
 - Entry detail view
 - Entry editing
 - Entry deletion
+- Opt-in public sharing of an entry, including a shareable public post view
 - Clerk authentication for private application users
 - Turso persistence
 - Upstash Blob media storage
@@ -51,7 +52,7 @@ The primary success criterion is a working end-to-end flow: create a diary entry
 
 ### 2.2 Out of scope for the first POC
 
-- Public sharing or collaborative diaries
+- Collaborative diaries
 - Multi-user teams or organization management
 - Rich text editor and media embedding
 - Full-text search
@@ -78,7 +79,7 @@ The initial POC may use:
 
 Clerk is the selected authentication strategy for the POC.
 
-Every entry is associated with the stable Clerk `user_id`. The POC must not implement cross-user visibility. The provider account used for application deployment is not the application user's identity.
+Every entry is associated with the stable Clerk `user_id`. Private entries stay owner-only. An owner may mark an entry Public; anyone with the post ID can then read the sanitized public projection. The provider account used for application deployment is not the application user's identity.
 
 ## 4. Functional requirements
 
@@ -89,6 +90,7 @@ The application shall allow a user to create a diary entry containing:
 - Title
 - Body
 - Optional mood
+- Visibility, defaulting to private
 - Created timestamp
 - Updated timestamp
 
@@ -106,7 +108,7 @@ The application shall allow the user to open a single entry by ID and receive on
 
 ### FR-4: Update an entry
 
-The application shall allow the user to update title, body, and optional mood.
+The application shall allow the user to update title, body, optional mood, and visibility.
 
 The updated entry shall have a new `updated_at` timestamp. When the Redis milestone is implemented, the request shall invalidate or refresh any cached recent-entry list.
 
@@ -116,9 +118,13 @@ The application shall allow the user to permanently delete an entry.
 
 Deletion shall require confirmation in the UI. When the Redis milestone is implemented, deletion shall invalidate or refresh the cached recent-entry list.
 
+### FR-5.1: Public posts
+
+The application shall let anyone read a Public entry by ID without signing in. Discover may return one random Public post. Public responses shall include only the post ID, title, body, mood, and publication timestamp.
+
 ### FR-6: Authentication
 
-The application shall reject unauthenticated create, read, update, or delete operations.
+The application shall reject unauthenticated create, read, update, or delete operations on private entries. Unauthenticated readers may fetch a public post by ID or a random public post.
 
 The backend shall verify the Clerk session and derive the Clerk user ID. A request shall not be allowed to supply a different user ID that overrides the verified identity.
 
@@ -301,7 +307,7 @@ The Worker API shall:
 - Fail fast when required provider configuration is missing.
 - Use HTTPS for provider endpoints.
 
-WebSockets or SSE are not required for the initial POC. If the eventual realtime requirements do not fit the Worker architecture, a separate containerized service may be introduced later.
+The Worker API remains HTTP request/response. A separate Go WebSocket gateway in `ws-service/` authenticates Clerk clients and fans out Upstash Redis Pub/Sub events. Frontend wiring to that gateway is still pending.
 
 ## 9. Configuration
 

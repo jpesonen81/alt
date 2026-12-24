@@ -7,6 +7,7 @@ import { AppError, errorBody } from "./lib/errors";
 import type { EnvBindings } from "./lib/env";
 import { healthRoutes } from "./routes/health";
 import { entryRoutes } from "./routes/entries";
+import { postRoutes } from "./routes/posts";
 
 export const app = new Hono<{ Bindings: EnvBindings; Variables: AuthVariables }>();
 
@@ -18,15 +19,32 @@ app.get("/", (c) => {
     name: "munjuttu-api",
     status: "ok",
     docs: "See api/README.md",
-    endpoints: ["/health/live", "/health/ready", "/api/entries (auth required)"],
+    endpoints: [
+      "/health/live",
+      "/health/ready",
+      "/api/entries (auth required)",
+      "/api/posts/:id",
+      "/api/posts/random",
+    ],
   });
 });
 
 app.route("/", healthRoutes);
 
-// Clerk auth is enforced for all /api/* routes before any route handler.
-app.use("/api/*", requireClerkAuth());
+function isPublicPostRead(method: string, pathname: string): boolean {
+  return method === "GET" && (pathname === "/api/posts/random" || /^\/api\/posts\/[^/]+$/.test(pathname));
+}
+
+// Public post reads skip Clerk auth. Every other /api/* route still requires a verified session.
+app.use("/api/*", async (c, next) => {
+  if (isPublicPostRead(c.req.method, new URL(c.req.url).pathname)) {
+    await next();
+    return;
+  }
+  return requireClerkAuth()(c, next);
+});
 app.route("/api/entries", entryRoutes);
+app.route("/api/posts", postRoutes);
 
 // Other API routes remain planned.
 app.all("/api/*", (c) => {

@@ -7,9 +7,10 @@ Configuration lives in [`cloudflare.config.ts`](./cloudflare.config.ts); local d
 Implemented milestones:
 
 - **Milestone 1 (scaffold):** app structure, request-id logging, CORS, JSON errors, health endpoints.
-- **Milestone 2 (auth):** Clerk server-side token verification for all `/api/*` routes. The Worker verifies `Authorization: Bearer <token>` with Clerk and derives `clerkUserId` from the verified token (`sub`). Missing/invalid token => `401`.
+- **Milestone 2 (auth):** Clerk server-side token verification for private `/api/*` routes. The Worker verifies `Authorization: Bearer <token>` with Clerk and derives `clerkUserId` from the verified token (`sub`). Missing/invalid token => `401`.
 - **Milestone 3 (data layer):** Drizzle schema, edge-safe `@libsql/client` connection, owner-scoped entry queries, and Turso connectivity readiness.
 - **Milestone 4 (entries CRUD):** authenticated list, create, get, partial update, and delete routes with validation and ownership checks.
+- **Public sharing:** entries store `visibility` and `published_at`. `GET /api/posts/:id` and `GET /api/posts/random` are unauthenticated and return a sanitized public post.
 
 Current endpoints:
 
@@ -21,9 +22,11 @@ Current endpoints:
 - `GET /api/entries/:id` - get an owned entry
 - `PATCH /api/entries/:id` - partially update an owned entry
 - `DELETE /api/entries/:id` - delete an owned entry
-- `ALL /api/*` - **auth required**; unimplemented routes return `501 not_implemented`; unsupported methods on entry resources return `405 method_not_allowed`
+- `GET /api/posts/:id` - unauthenticated read of a public post
+- `GET /api/posts/random` - unauthenticated random public post, or `null` when none exist
+- `ALL /api/*` - private routes are **auth required**; unimplemented routes return `501 not_implemented`; unsupported methods on entry or post resources return `405 method_not_allowed`
 
-Single-entry responses return the entry object. List responses use `{ "items": [...], "nextCursor": null }`; cursor pagination is not implemented. Validation failures use the `validation_error` code. Entry writes allow titles up to 100 characters, bodies up to 2,000 characters, and moods up to 50 characters; JSON request bodies are capped at 16 KiB and oversized bodies return `413 payload_too_large`.
+Single-entry responses return the entry object, including `visibility` and `publishedAt`. New entries default to `private`. Setting `visibility` to `public` sets `publishedAt`; setting it back to `private` clears `publishedAt` and removes the public post. Public post responses contain only `id`, `title`, `body`, `mood`, and `publishedAt`. List responses use `{ "items": [...], "nextCursor": null }`; cursor pagination is not implemented. Validation failures use the `validation_error` code. Entry writes allow titles up to 100 characters, bodies up to 2,000 characters, and moods up to 50 characters; JSON request bodies are capped at 16 KiB and oversized bodies return `413 payload_too_large`. Existing Turso databases created before visibility need [`src/db/migrate-visibility.sql`](./src/db/migrate-visibility.sql).
 
 Planned next (see [`../project/BACKEND_PLAN.md`](../project/BACKEND_PLAN.md)):
 
@@ -132,7 +135,7 @@ Alternatively, pass `cf deploy --secrets-file <path>` with a gitignored `.env`-f
 Server-side verification uses `CLERK_SECRET_KEY` (Clerk Backend API secret key) from `api/.dev.vars` locally / Worker secrets in deploy.
 
 - Keep it server-only; never commit it and never expose it to frontend.
-- This milestone verifies Clerk bearer tokens for `/api/*` and derives `clerk_user_id` from the verified token (`sub`).
+- This milestone verifies Clerk bearer tokens for private `/api/*` routes and derives `clerk_user_id` from the verified token (`sub`). Public post reads do not require a token.
 - Frontend publishable key for the same Clerk dev app: `pk_test_c3RlYWR5LWJsdWVqYXktOTM3Ny5jbGVyay5hY2NvdW50cy5kZXYk` (safe to expose in frontend env).
 
 ## Quality checks

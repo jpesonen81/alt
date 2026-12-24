@@ -1,6 +1,6 @@
 # Munjuttu Backend Plan (Cloudflare Worker)
 
-> Status: draft implementation plan; milestones 1–4 implemented, Redis controls deferred
+> Status: draft implementation plan; milestones 1–5 implemented in code, Redis controls deferred
 > Date: 2026-12-24
 >
 > This plan covers the first serverless API for Munjuttu. It follows [`REQUIREMENTS.md`](./REQUIREMENTS.md) and the root architecture in [`../README.md`](../README.md). Unresolved product decisions remain marked **TBD**.
@@ -26,6 +26,7 @@ api/
     routes/
       health.ts              # GET /health/live, GET /health/ready
       entries.ts             # /api/entries*
+      posts.ts               # GET /api/posts/:id, GET /api/posts/random
       attachments.ts           # later: /api/entries/:id/attachments*, /api/attachments/:id*
     middleware/
       auth.ts                # Clerk verification -> c.set("userId", clerkUserId)
@@ -65,7 +66,7 @@ Required for initial entry API:
 - `TURSO_DATABASE_URL`
 - `TURSO_AUTH_TOKEN`
 
-Required for Redis controls (milestone 5):
+Required for Redis controls (milestone 6):
 
 - `UPSTASH_REDIS_REST_URL`
 - `UPSTASH_REDIS_REST_TOKEN`
@@ -115,12 +116,17 @@ CREATE TABLE IF NOT EXISTS entries (
   title TEXT NOT NULL,
   body TEXT NOT NULL,
   mood TEXT,
+  visibility TEXT NOT NULL DEFAULT 'private',
+  published_at TEXT,
   created_at TEXT NOT NULL,
   updated_at TEXT NOT NULL
 );
 
 CREATE INDEX IF NOT EXISTS idx_entries_user_created_at
   ON entries (clerk_user_id, created_at DESC);
+
+CREATE INDEX IF NOT EXISTS idx_entries_visibility_published_at
+  ON entries (visibility, published_at DESC);
 ```
 
 #### `GET /api/entries`
@@ -129,12 +135,13 @@ CREATE INDEX IF NOT EXISTS idx_entries_user_created_at
 - Returns current user's entries in descending `created_at` order.
 - Query params: `limit` (default 20, maximum 100). `cursor` is rejected until pagination is implemented.
 - Response: `{ "items": [ ... ], "nextCursor": null }`.
-- Redis caching is deferred to milestone 5.
+- Redis caching is deferred to milestone 6.
 
 #### `POST /api/entries`
 
-- Auth required. Redis rate limiting and idempotency are deferred to milestone 5.
-- Validate `title`, `body`, optional `mood`; reject unknown fields, including client-supplied owner IDs.
+- Auth required. Redis rate limiting and idempotency are deferred to milestone 6.
+- Validate `title`, `body`, optional `mood`, and optional `visibility` (`private` or `public`, default `private`); reject unknown fields, including client-supplied owner IDs.
+- When `visibility` is `public`, set `published_at` to the create timestamp.
 - Generate `id` with `crypto.randomUUID()` and `created_at`, `updated_at` (ISO-8601 UTC).
 - Insert into Turso.
 - Response: `201` with the created entry object.
@@ -147,24 +154,38 @@ CREATE INDEX IF NOT EXISTS idx_entries_user_created_at
 
 #### `PATCH /api/entries/:id`
 
-- Auth required. Redis rate limiting is deferred to milestone 5.
-- Partial update body accepts any of `title`, `body`, `mood`.
+- Auth required. Redis rate limiting is deferred to milestone 6.
+- Partial update body accepts any of `title`, `body`, `mood`, `visibility`.
+- Setting `visibility` to `public` sets `published_at` if it is empty. Setting it to `private` clears `published_at`.
 - Validate only provided fields; reject empty patch, unknown fields, and blank `title`/`body`.
 - Update row and set `updated_at`.
 - Response: `200` with the updated entry object; cross-user access => `403`, missing record => `404`.
-- Redis cache invalidation is deferred to milestone 5.
+- Redis cache invalidation is deferred to milestone 6.
 
 #### `DELETE /api/entries/:id`
 
-- Auth required. Redis rate limiting is deferred to milestone 5.
+- Auth required. Redis rate limiting is deferred to milestone 6.
 - Delete by `id AND clerk_user_id`.
 - When attachments exist later: remove or schedule removal of owned Blob objects and metadata.
 - Response: `204`; cross-user access => `403`, missing record => `404`.
-- Redis cache invalidation is deferred to milestone 5.
+- Redis cache invalidation is deferred to milestone 6.
+
+### Public posts
+
+#### `GET /api/posts/:id`
+
+- No auth required.
+- Returns a public entry as `{ id, title, body, mood, publishedAt }`.
+- Private or missing entries return `404`. The response never includes `clerkUserId`, private timestamps, or visibility.
+
+#### `GET /api/posts/random`
+
+- No auth required.
+- Returns one random public post in the same shape, or `null` when none exist.
 
 ## Redis role (ephemeral / best-effort)
 
-Redis controls are deferred to milestone 5 and are not used by the current Entries CRUD routes. Redis is not authoritative for diary records.
+Redis controls are deferred to milestone 6 and are not used by the current Entries CRUD routes. Redis is not authoritative for diary records.
 
 - **Rate limiting:** per-user + route-group counters, e.g. `rl:{clerkUserId}:{group}`. Exceeded => `429` with clear retry signal.
 - **Idempotency:** create-entry request dedupe record with TTL.
@@ -178,7 +199,7 @@ Failure policy:
 
 ## Attachments/media plan (deferred implementation)
 
-Do not implement attachment routes/upload flow in the initial backend milestone. Implement entry CRUD and auth/Turso first; Redis controls are milestone 5.
+Do not implement attachment routes/upload flow in the initial backend milestone. Implement entry CRUD and auth/Turso first; Redis controls are milestone 6.
 
 ### Planned later design (worker-proxied, private)
 
@@ -230,10 +251,11 @@ Planned constraints:
 2. **Auth middleware** - Clerk server verification, derive `clerk_user_id`, reject missing/invalid auth.
 3. **Drizzle + Turso data layer (implemented)** - schema definition (`db/schema.ts`), edge-safe client connection (`db/index.ts`), and owner-scoped queries (`db/entries.ts`).
 4. **Entries CRUD (implemented)** - `GET/POST/GET/:id/PATCH/:id/DELETE/:id` with validation and ownership checks.
-5. **Redis controls (deferred)** - rate limiting, create idempotency, recent-list cache/invalidation.
-6. **Tests** - unit tests (validation, keys, ownership, idempotency) and Worker route tests with mocked dependencies; credential-gated integration smoke tests.
-7. **Frontend API wiring** - replace demo-only local flow with Clerk-token-backed entry CRUD calls.
-8. **Deferred: attachments** - worker-proxied private upload/list/download/delete, Blob/Turso consistency, cleanup, and tests.
+5. **Public sharing (deployed)** - `visibility`/`published_at`, unauthenticated `GET /api/posts/:id` and `GET /api/posts/random`. The live Turso database received `api/src/db/migrate-visibility.sql` on 2026-12-24.
+6. **Redis controls (deferred)** - rate limiting, create idempotency, recent-list cache/invalidation.
+7. **Tests** - unit tests (validation, keys, ownership, idempotency) and Worker route tests with mocked dependencies; credential-gated integration smoke tests.
+8. **Frontend API wiring** - replace demo-only local flow with Clerk-token-backed entry CRUD calls.
+9. **Deferred: attachments** - worker-proxied private upload/list/download/delete, Blob/Turso consistency, cleanup, and tests.
 
 ## Acceptance checks (before media)
 

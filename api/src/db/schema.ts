@@ -9,11 +9,14 @@ export const entries = sqliteTable(
     title: text("title").notNull(),
     body: text("body").notNull(),
     mood: text("mood"),
+    visibility: text("visibility").notNull().default("private"),
+    publishedAt: text("published_at"),
     createdAt: text("created_at").notNull(),
     updatedAt: text("updated_at").notNull(),
   },
   (table) => [
     index("idx_entries_user_created_at").on(table.clerkUserId, sql`${table.createdAt} desc`),
+    index("idx_entries_visibility_published_at").on(table.visibility, sql`${table.publishedAt} desc`),
   ],
 );
 

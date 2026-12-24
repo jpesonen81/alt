@@ -36,8 +36,18 @@ type EntryResponse = {
   title: string;
   body: string;
   mood: string | null;
+  visibility: string;
+  publishedAt: string | null;
   createdAt: string;
   updatedAt: string;
+};
+
+type PublicPostResponse = {
+  id: string;
+  title: string;
+  body: string;
+  mood: string | null;
+  publishedAt: string;
 };
 
 type ErrorResponse = { error: { code: string; message: string } };
@@ -106,6 +116,8 @@ describe("entries routes", () => {
       title: "First",
       body: "Body",
       mood: "calm",
+      visibility: "private",
+      publishedAt: null,
     });
     expect(created.id).toEqual(expect.any(String));
     expect(created.createdAt).toBe(created.updatedAt);
@@ -276,5 +288,95 @@ describe("entries routes", () => {
     const cursor = await apiRequest("GET", "/api/entries?cursor=next", "user_1");
     expect(cursor.status).toBe(400);
     expect(((await cursor.json()) as ErrorResponse).error.code).toBe("validation_error");
+  });
+
+  it("publishes and unpublishes an owned entry", async () => {
+    const createdResponse = await apiRequest("POST", "/api/entries", "user_1", {
+      title: "Shared",
+      body: "Hello",
+      visibility: "public",
+    });
+    expect(createdResponse.status).toBe(201);
+    const created = (await createdResponse.json()) as EntryResponse;
+    expect(created.visibility).toBe("public");
+    expect(created.publishedAt).toEqual(expect.any(String));
+
+    const publicResponse = await app.request(`http://localhost/api/posts/${created.id}`, {}, ENV);
+    expect(publicResponse.status).toBe(200);
+    const publicPost = (await publicResponse.json()) as PublicPostResponse;
+    expect(publicPost).toEqual({
+      id: created.id,
+      title: "Shared",
+      body: "Hello",
+      mood: null,
+      publishedAt: created.publishedAt,
+    });
+    expect(publicPost).not.toHaveProperty("clerkUserId");
+    expect(publicPost).not.toHaveProperty("visibility");
+    expect(publicPost).not.toHaveProperty("createdAt");
+
+    const unpublished = await apiRequest("PATCH", `/api/entries/${created.id}`, "user_1", {
+      visibility: "private",
+    });
+    expect(unpublished.status).toBe(200);
+    expect((await unpublished.json()) as EntryResponse).toMatchObject({
+      visibility: "private",
+      publishedAt: null,
+    });
+
+    const missing = await app.request(`http://localhost/api/posts/${created.id}`, {}, ENV);
+    expect(missing.status).toBe(404);
+  });
+
+  it("rejects invalid visibility values", async () => {
+    const response = await apiRequest("POST", "/api/entries", "user_1", {
+      title: "Title",
+      body: "Body",
+      visibility: "friends",
+    });
+    expect(response.status).toBe(400);
+    expect(((await response.json()) as ErrorResponse).error.code).toBe("validation_error");
+  });
+});
+
+describe("public post routes", () => {
+  it("returns a random public post without authentication", async () => {
+    const empty = await app.request("http://localhost/api/posts/random", {}, ENV);
+    expect(empty.status).toBe(200);
+    expect(await empty.json()).toBeNull();
+
+    const createdResponse = await apiRequest("POST", "/api/entries", "user_1", {
+      title: "Discoverable",
+      body: "A public thought",
+      mood: "calm",
+      visibility: "public",
+    });
+    const created = (await createdResponse.json()) as EntryResponse;
+
+    const randomResponse = await app.request("http://localhost/api/posts/random", {}, ENV);
+    expect(randomResponse.status).toBe(200);
+    expect((await randomResponse.json()) as PublicPostResponse).toMatchObject({
+      id: created.id,
+      title: "Discoverable",
+      body: "A public thought",
+      mood: "calm",
+    });
+  });
+
+  it("hides private entries on the public post route", async () => {
+    const createdResponse = await apiRequest("POST", "/api/entries", "user_1", {
+      title: "Secret",
+      body: "Keep private",
+    });
+    const created = (await createdResponse.json()) as EntryResponse;
+
+    const response = await app.request(`http://localhost/api/posts/${created.id}`, {}, ENV);
+    expect(response.status).toBe(404);
+    expect(((await response.json()) as ErrorResponse).error.code).toBe("not_found");
+  });
+
+  it("still requires auth for private entry reads", async () => {
+    const response = await app.request("http://localhost/api/entries", {}, ENV);
+    expect(response.status).toBe(401);
   });
 });

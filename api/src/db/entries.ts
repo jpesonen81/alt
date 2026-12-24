@@ -1,4 +1,4 @@
-import { and, desc, eq } from "drizzle-orm";
+import { and, desc, eq, sql } from "drizzle-orm";
 import { MAX_ENTRY_LIST_LIMIT } from "../lib/entryLimits";
 import type { LibSQLDatabase } from "drizzle-orm/libsql";
 import {
@@ -13,9 +13,12 @@ export type EntryDatabase = LibSQLDatabase<DatabaseSchema>;
 export type CreateEntryInput = Pick<
   NewEntry,
   "id" | "title" | "body" | "mood" | "createdAt" | "updatedAt"
->;
-export type EntryPatch = Partial<Pick<Entry, "title" | "body" | "mood">> &
+> &
+  Partial<Pick<NewEntry, "visibility" | "publishedAt">>;
+export type EntryPatch = Partial<Pick<Entry, "title" | "body" | "mood" | "visibility" | "publishedAt">> &
   Pick<Entry, "updatedAt">;
+
+export type PublicPostRecord = Pick<Entry, "id" | "title" | "body" | "mood" | "publishedAt" | "updatedAt">;
 
 export function listEntriesForUser(
   db: EntryDatabase,
@@ -66,7 +69,12 @@ export async function createEntryForUser(
 ): Promise<Entry> {
   const [entry] = await db
     .insert(entries)
-    .values({ ...input, clerkUserId })
+    .values({
+      ...input,
+      clerkUserId,
+      visibility: input.visibility ?? "private",
+      publishedAt: input.publishedAt ?? null,
+    })
     .returning();
   return entry;
 }
@@ -81,6 +89,8 @@ export async function updateEntryForUser(
   if (values.title !== undefined) patch.title = values.title;
   if (values.body !== undefined) patch.body = values.body;
   if (values.mood !== undefined) patch.mood = values.mood;
+  if (values.visibility !== undefined) patch.visibility = values.visibility;
+  if (values.publishedAt !== undefined) patch.publishedAt = values.publishedAt;
 
   const [entry] = await db
     .update(entries)
@@ -105,4 +115,37 @@ export async function deleteEntryForUser(
     await tx.delete(attachments).where(eq(attachments.entryId, id));
     return entry;
   });
+}
+
+const publicPostColumns = {
+  id: entries.id,
+  title: entries.title,
+  body: entries.body,
+  mood: entries.mood,
+  publishedAt: entries.publishedAt,
+  updatedAt: entries.updatedAt,
+};
+
+export async function getPublicPost(
+  db: EntryDatabase,
+  id: string,
+): Promise<PublicPostRecord | undefined> {
+  const [post] = await db
+    .select(publicPostColumns)
+    .from(entries)
+    .where(and(eq(entries.id, id), eq(entries.visibility, "public")))
+    .limit(1);
+  return post;
+}
+
+export async function getRandomPublicPost(
+  db: EntryDatabase,
+): Promise<PublicPostRecord | undefined> {
+  const [post] = await db
+    .select(publicPostColumns)
+    .from(entries)
+    .where(eq(entries.visibility, "public"))
+    .orderBy(sql`random()`)
+    .limit(1);
+  return post;
 }

@@ -8,6 +8,8 @@ import {
   createEntryForUser,
   deleteEntryForUser,
   getEntryForUser,
+  getPublicPost,
+  getRandomPublicPost,
   listEntriesForUser,
   updateEntryForUser,
   type CreateEntryInput,
@@ -120,12 +122,35 @@ describe("owner-scoped entry queries", () => {
 
     await expect(db.select().from(attachments)).resolves.toEqual([]);
   });
+
+  it("returns only public posts and omits owner fields", async () => {
+    await createEntryForUser(db, "user_1", {
+      ...entryInput("entry_private", "2026-01-01T00:00:00.000Z"),
+    });
+    await createEntryForUser(db, "user_2", {
+      ...entryInput("entry_public", "2026-01-02T00:00:00.000Z"),
+      visibility: "public",
+      publishedAt: "2026-01-02T00:00:00.000Z",
+    });
+
+    await expect(getPublicPost(db, "entry_private")).resolves.toBeUndefined();
+    await expect(getPublicPost(db, "entry_public")).resolves.toEqual({
+      id: "entry_public",
+      title: "Title entry_public",
+      body: "Body entry_public",
+      mood: null,
+      publishedAt: "2026-01-02T00:00:00.000Z",
+      updatedAt: "2026-01-02T00:00:00.000Z",
+    });
+    await expect(getRandomPublicPost(db)).resolves.toMatchObject({ id: "entry_public" });
+  });
 });
 
 describe("Drizzle schema metadata", () => {
   it("defines the planned indexes and attachment cascade", () => {
     expect(getTableConfig(entries).indexes.map((index) => index.config.name)).toEqual([
       "idx_entries_user_created_at",
+      "idx_entries_visibility_published_at",
     ]);
 
     const attachmentConfig = getTableConfig(attachments);
