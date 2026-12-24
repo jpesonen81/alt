@@ -11,6 +11,7 @@ import { healthRoutes } from "./routes/health";
 import { entryRoutes } from "./routes/entries";
 import { postRoutes } from "./routes/posts";
 import { sessionRoutes } from "./routes/sessions";
+import { meRoutes } from "./routes/me";
 
 export const app = new Hono<{ Bindings: EnvBindings; Variables: AuthVariables }>();
 
@@ -26,7 +27,9 @@ app.get("/", (c) => {
       "/health/live",
       "/health/ready",
       "/api/entries (auth required)",
-      "/api/sessions/guest",
+      "/api/sessions/street/random",
+      "/api/sessions/street",
+      "/api/me",
       "/api/posts/:id",
       "/api/posts/random",
       "/api/posts/:id/attachments/:attachmentId",
@@ -45,21 +48,27 @@ function isPublicPostRead(method: string, pathname: string): boolean {
   );
 }
 
-function isGuestSessionCreate(method: string, pathname: string): boolean {
-  return method === "POST" && pathname === "/api/sessions/guest";
+function isUnauthenticatedSessionCreate(method: string, pathname: string): boolean {
+  return (
+    method === "POST" &&
+    (pathname === "/api/sessions/guest" ||
+      pathname === "/api/sessions/street" ||
+      pathname === "/api/sessions/street/random")
+  );
 }
 
-// Public post reads and guest session creation skip auth.
-// Every other /api/* route still requires a verified Clerk or guest session.
+// Public post reads and street session creation skip auth.
+// Every other /api/* route still requires a verified Clerk or Worker session.
 app.use("/api/*", async (c, next) => {
   const pathname = new URL(c.req.url).pathname;
-  if (isPublicPostRead(c.req.method, pathname) || isGuestSessionCreate(c.req.method, pathname)) {
+  if (isPublicPostRead(c.req.method, pathname) || isUnauthenticatedSessionCreate(c.req.method, pathname)) {
     await next();
     return;
   }
   return requireAuth()(c, next);
 });
 app.route("/api/sessions", sessionRoutes);
+app.route("/api/me", meRoutes);
 app.route("/api/entries", entryRoutes);
 app.route("/api/posts", postRoutes);
 

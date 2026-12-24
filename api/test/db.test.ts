@@ -14,7 +14,15 @@ import {
   updateEntryForUser,
   type CreateEntryInput,
 } from "../src/db/entries";
-import { attachments, entries, identities, principals, relationships, sessions } from "../src/db/schema";
+import {
+  attachments,
+  entries,
+  identities,
+  passwordCredentials,
+  principals,
+  relationships,
+  sessions,
+} from "../src/db/schema";
 
 let client: Client;
 let db: AppDatabase;
@@ -161,6 +169,11 @@ describe("Drizzle schema metadata", () => {
     expect(attachmentConfig.foreignKeys[0]?.onDelete).toBe("cascade");
 
     expect(getTableConfig(principals).name).toBe("principals");
+    expect(getTableConfig(principals).indexes.map((index) => index.config.name)).toEqual([
+      "idx_principals_username",
+      "idx_principals_expires_at",
+    ]);
+    expect(getTableConfig(passwordCredentials).name).toBe("password_credentials");
     expect(getTableConfig(identities).indexes.map((index) => index.config.name)).toEqual([
       "idx_identities_provider_subject",
       "idx_identities_principal",

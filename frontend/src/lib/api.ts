@@ -6,7 +6,7 @@
  * api/src/middleware/cors.ts, api/src/lib/errors.ts, api/README.md.
  *
  * The frontend never sends a user/owner ID: the Worker derives the owner
- * principal from a verified Clerk session token or a Worker-issued guest token.
+ * principal from a verified Clerk session token or a Worker-issued street token.
  */
 
 import { logFrontendWarning } from "./sentry";
@@ -145,7 +145,7 @@ export class ApiError extends Error {
 export type ApiClientConfig = {
   /** API origin, e.g. "https://munjuttu-api.example.workers.dev". Empty means same-origin. */
   baseUrl?: string;
-  /** Returns a fresh Clerk or guest session token, or null when signed out. */
+  /** Returns a fresh Clerk or Worker street session token, or null when signed out. */
   getToken: () => Promise<string | null>;
 };
 
@@ -158,12 +158,31 @@ export type GuestSession = {
   token: string;
   sessionId: string;
   expiresAt: string;
+  username?: string;
+  accountExpiresAt?: string;
+};
+
+export type StreetRandomSession = GuestSession & {
+  username: string;
+  password: string;
+  accountExpiresAt: string;
+};
+
+export type AccountProfile = {
+  username: string | null;
+  kind: "street" | "linked";
+  accountExpiresAt: string | null;
+  needsUsername: boolean;
 };
 
 export type ApiClient = {
   healthLive: () => Promise<HealthResponse>;
   healthReady: () => Promise<HealthResponse>;
-  createGuestSession: () => Promise<GuestSession>;
+  createGuestSession: () => Promise<StreetRandomSession>;
+  createStreetRandomSession: () => Promise<StreetRandomSession>;
+  loginStreetSession: (username: string, password: string) => Promise<GuestSession>;
+  getAccount: () => Promise<AccountProfile>;
+  claimUsername: (username: string) => Promise<AccountProfile>;
   revokeCurrentSession: (token?: string) => Promise<void>;
   listEntries: (options?: ListEntriesOptions) => Promise<EntryListResponse>;
   getEntry: (id: string) => Promise<Entry>;
@@ -260,7 +279,7 @@ export function createApiClient(config: ApiClientConfig): ApiClient {
   const baseUrl = (config.baseUrl ?? "").trim().replace(/\/+$/, "");
 
   async function request<T>(
-    method: "GET" | "POST" | "PATCH" | "DELETE",
+    method: "GET" | "POST" | "PUT" | "PATCH" | "DELETE",
     path: string,
     options: { json?: unknown; idempotencyKey?: string; auth?: boolean; token?: string } = {},
   ): Promise<T> {
@@ -377,8 +396,18 @@ export function createApiClient(config: ApiClientConfig): ApiClient {
   return {
     healthLive: () => request<HealthResponse>("GET", "/health/live", { auth: false }),
     healthReady: () => request<HealthResponse>("GET", "/health/ready", { auth: false }),
+    createStreetRandomSession: () =>
+      request<StreetRandomSession>("POST", "/api/sessions/street/random", { auth: false }),
     createGuestSession: () =>
-      request<GuestSession>("POST", "/api/sessions/guest", { auth: false }),
+      request<StreetRandomSession>("POST", "/api/sessions/street/random", { auth: false }),
+    loginStreetSession: (username, password) =>
+      request<GuestSession>("POST", "/api/sessions/street", {
+        auth: false,
+        json: { username, password },
+      }),
+    getAccount: () => request<AccountProfile>("GET", "/api/me"),
+    claimUsername: (username) =>
+      request<AccountProfile>("PUT", "/api/me/username", { json: { username } }),
     revokeCurrentSession: (token?: string) =>
       request<void>("DELETE", "/api/sessions/current", token ? { token } : {}),
 

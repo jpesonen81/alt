@@ -46,7 +46,7 @@ describe("guest session storage", () => {
     saveGuestSession(session);
     expect(loadGuestSession()).toEqual(session);
     expect(storage.getItem(GUEST_SESSION_STORAGE_KEY)).not.toContain("principal");
-    expect(guestSessionIdentity(session)).toBe("guest:session_1");
+    expect(guestSessionIdentity(session)).toBe("street:session_1");
   });
 
   it("drops an expired session", () => {

@@ -12,7 +12,7 @@ import {
 import type { Clerk as ClerkInstance } from "@clerk/clerk-js";
 import { createFilePicker } from "@solid-primitives/upload";
 import { ApiError, createApiClient } from "./lib/api";
-import type { ApiClient, Entry, PublicPost, Visibility } from "./lib/api";
+import type { AccountProfile, ApiClient, Entry, PublicPost, Visibility } from "./lib/api";
 import { createMockApiClient } from "./lib/mockApi";
 import {
   clearGuestSession,
@@ -34,6 +34,7 @@ import {
   type ComposerSaveSnapshot,
 } from "./lib/composerSave";
 import { connectRealtime, type RealtimeEvent, type RealtimeStatus } from "./lib/realtime";
+import { isValidUsername, normalizeUsername, recommendLinkedUsername, remainingStreetLabel } from "./lib/username";
 import EntryImages from "./EntryImages";
 import PublicPostView from "./PublicPostView";
 
@@ -41,6 +42,7 @@ type ClerkUser = {
   id: string;
   primaryEmailAddress?: { emailAddress: string } | null;
   firstName?: string | null;
+  lastName?: string | null;
   username?: string | null;
 };
 
@@ -277,6 +279,15 @@ export default function App() {
   );
   const [guestLoading, setGuestLoading] = createSignal(false);
   const [guestError, setGuestError] = createSignal<string | null>(null);
+  const [streetUsername, setStreetUsername] = createSignal("");
+  const [streetPassword, setStreetPassword] = createSignal("");
+  const [account, setAccount] = createSignal<AccountProfile | null>(null);
+  const [accountLoading, setAccountLoading] = createSignal(false);
+  const [accountError, setAccountError] = createSignal<string | null>(null);
+  const [claimName, setClaimName] = createSignal("");
+  const [claimLoading, setClaimLoading] = createSignal(false);
+  const [claimError, setClaimError] = createSignal<string | null>(null);
+  const [revealedCreds, setRevealedCreds] = createSignal<{ username: string; password: string } | null>(null);
   const [clerk, setClerk] = createSignal<ClerkInstance | null>(null);
   const [clerkUser, setClerkUser] = createSignal<ClerkUser | null>(null);
   const [clerkError, setClerkError] = createSignal<string | null>(null);
@@ -307,7 +318,16 @@ export default function App() {
     if (clerkEnabled) return clerkUser()?.id ?? null;
     return demoSignedIn() ? "demo" : null;
   });
-  const userName = createMemo(() => displayName(clerkUser()));
+  const userName = createMemo(() => account()?.username || displayName(clerkUser()));
+  const diaryUnlocked = createMemo(() => {
+    if (!useRealApi) return true;
+    if (sessionIdentity() === "demo") return true;
+    const profile = account();
+    return Boolean(profile && !profile.needsUsername);
+  });
+  const streetClock = createMemo(() =>
+    remainingStreetLabel(account()?.accountExpiresAt ?? guestSession()?.accountExpiresAt),
+  );
   const currentPostId = createMemo(() => {
     const current = route();
     return current.kind === "post" ? current.id : null;
@@ -507,6 +527,43 @@ export default function App() {
       setComposerOpen(false);
       if (!identity) return;
       void loadEntries(client);
+    },
+  );
+
+  createEffect(
+    () => [sessionIdentity(), signedIn()] as const,
+    ([identity, isSignedIn]) => {
+      setAccount(null);
+      setAccountError(null);
+      setClaimError(null);
+      if (!useRealApi || !isSignedIn || !identity || identity === "demo") {
+        setAccountLoading(false);
+        return;
+      }
+      const client = api();
+      const suggested = recommendLinkedUsername({
+        username: clerkUser()?.username,
+        firstName: clerkUser()?.firstName,
+        lastName: clerkUser()?.lastName,
+        email: clerkUser()?.primaryEmailAddress?.emailAddress,
+      });
+      setAccountLoading(true);
+      void (async () => {
+        try {
+          const profile = await client.getAccount();
+          if (sessionIdentity() !== identity) return;
+          setAccount(profile);
+          if (profile.needsUsername) {
+            setClaimName((current) => current || suggested);
+          }
+        } catch (error) {
+          if (sessionIdentity() !== identity) return;
+          const apiError = asApiError(error);
+          setAccountError(apiError ? apiErrorMessage(apiError) : "Could not load this account.");
+        } finally {
+          if (sessionIdentity() === identity) setAccountLoading(false);
+        }
+      })();
     },
   );
 
@@ -903,19 +960,85 @@ export default function App() {
     }
   };
 
-  const handleGuestContinue = async () => {
+  const persistStreetSession = (session: GuestSession) => {
+    setGuestSession(session);
+    saveGuestSession(session);
+  };
+
+  const handleRandomCreds = async () => {
     if (!useRealApi || guestLoading()) return;
     setGuestError(null);
     setGuestLoading(true);
     try {
-      const session = await api().createGuestSession();
-      setGuestSession(session);
-      saveGuestSession(session);
+      const session = await api().createStreetRandomSession();
+      const { password, ...stored } = session;
+      persistStreetSession(stored);
+      setRevealedCreds({ username: session.username, password });
+      setStreetUsername("");
+      setStreetPassword("");
     } catch (error) {
       const apiError = asApiError(error);
-      setGuestError(apiError ? apiErrorMessage(apiError) : "Could not start a guest diary.");
+      setGuestError(apiError ? apiErrorMessage(apiError) : "Could not start a street diary.");
     } finally {
       setGuestLoading(false);
+    }
+  };
+
+  const handleStreetLogin = async (event: SubmitEvent) => {
+    event.preventDefault();
+    if (!useRealApi || guestLoading()) return;
+    const form = event.currentTarget as HTMLFormElement;
+    if (!form.reportValidity()) return;
+    setGuestError(null);
+    setGuestLoading(true);
+    try {
+      const username = normalizeUsername(streetUsername());
+      const session = await api().loginStreetSession(username, streetPassword());
+      persistStreetSession({
+        ...session,
+        username: session.username ?? username,
+      });
+      setStreetPassword("");
+    } catch (error) {
+      const apiError = asApiError(error);
+      if (apiError?.code === "unauthorized") {
+        setGuestError("Invalid username or password.");
+      } else {
+        setGuestError(apiError ? apiErrorMessage(apiError) : "Could not sign in with that street name.");
+      }
+    } finally {
+      setGuestLoading(false);
+    }
+  };
+
+  const handleClaimUsername = async (event: SubmitEvent) => {
+    event.preventDefault();
+    if (claimLoading()) return;
+    const username = normalizeUsername(claimName());
+    if (!isValidUsername(username)) {
+      setClaimError("Choose a username of 3–32 letters, numbers, or hyphens.");
+      return;
+    }
+    setClaimError(null);
+    setClaimLoading(true);
+    try {
+      const profile = await api().claimUsername(username);
+      setAccount(profile);
+      const guest = guestSession();
+      if (guest && profile.username) {
+        persistStreetSession({ ...guest, username: profile.username });
+      }
+    } catch (error) {
+      const apiError = asApiError(error);
+      if (apiError?.code === "conflict") {
+        setClaimError(apiError.message || "That name is taken.");
+      } else if (apiError?.code === "validation_error") {
+        setClaimError("Choose a username of 3–32 letters, numbers, or hyphens.");
+      } else {
+        setClaimError(apiError ? apiErrorMessage(apiError) : "Could not claim that name.");
+      }
+    } finally {
+      setClaimLoading(false);
     }
   };
 
@@ -930,6 +1053,13 @@ export default function App() {
     setSaving(false);
     cancelEdit();
     setComposerOpen(false);
+    setStreetUsername("");
+    setStreetPassword("");
+    setAccount(null);
+    setAccountError(null);
+    setClaimName("");
+    setClaimError(null);
+    setRevealedCreds(null);
     const guest = guestSession();
     if (guest) {
       clearGuestSession();
@@ -1058,16 +1188,46 @@ export default function App() {
                 <Show when={useRealApi}>
                   <div class="guest-continue">
                     <p class="auth-divider">or</p>
+                    <form class="auth-form street-auth-form" onSubmit={(event) => void handleStreetLogin(event)}>
+                      <label for="street-username">Street name</label>
+                      <input
+                        id="street-username"
+                        name="street-username"
+                        type="text"
+                        autocomplete="username"
+                        spellcheck={false}
+                        placeholder="bakaneko"
+                        required
+                        minlength={3}
+                        maxlength={32}
+                        value={streetUsername()}
+                        onInput={(e) => setStreetUsername(e.currentTarget.value)}
+                      />
+                      <label for="street-password">Password</label>
+                      <input
+                        id="street-password"
+                        name="street-password"
+                        type="password"
+                        autocomplete="current-password"
+                        placeholder="Street password"
+                        required
+                        value={streetPassword()}
+                        onInput={(e) => setStreetPassword(e.currentTarget.value)}
+                      />
+                      <button class="primary-button" type="submit" disabled={guestLoading()}>
+                        {guestLoading() ? "Signing in…" : "Sign in with street name"}
+                      </button>
+                    </form>
                     <button
                       class="secondary-button"
                       type="button"
                       disabled={guestLoading()}
-                      onClick={() => void handleGuestContinue()}
+                      onClick={() => void handleRandomCreds()}
                     >
-                      {guestLoading() ? "Opening a guest diary…" : "Continue without an account"}
+                      {guestLoading() ? "Minting a street name…" : "Random creds"}
                     </button>
                     <p class="quiet-note">
-                      Posts stay with this browser session. Clearing site data loses them until recovery exists.
+                      Random creds gives you a unique name and a password shown once. That street name lasts a week.
                     </p>
                     <Show when={guestError()}>
                       <p class="error-note" role="alert">{guestError()}</p>
@@ -1081,7 +1241,9 @@ export default function App() {
               <div class="diary-chrome">
                 <header class="diary-head">
                   <h1 id="welcome-title" ref={welcomeTitle} tabindex={-1}>
-                    {!guestSession() && clerkUser() ? userName() : "Your diary"}
+                    {account()?.username
+                      || guestSession()?.username
+                      || (!guestSession() && clerkUser() ? userName() : "Your diary")}
                   </h1>
                   <div class="diary-head-tools">
                     <Show when={useRealtime}>
@@ -1093,35 +1255,102 @@ export default function App() {
                         {realtimeStatusLabel(realtimeStatus())}
                       </p>
                     </Show>
-                    <button
-                      class="link-button"
-                      type="button"
-                      onClick={() => void loadEntries()}
-                      disabled={entriesLoading()}
-                    >
-                      {entriesLoading() ? "Loading…" : "Refresh"}
-                    </button>
+                    <Show when={diaryUnlocked()}>
+                      <button
+                        class="link-button"
+                        type="button"
+                        onClick={() => void loadEntries()}
+                        disabled={entriesLoading()}
+                      >
+                        {entriesLoading() ? "Loading…" : "Refresh"}
+                      </button>
+                    </Show>
                     <button class="link-button" type="button" onClick={() => void handleSignOut()}>
                       {guestSession() || clerkUser() ? "Sign out" : "Back to sign in"}
                     </button>
                   </div>
                 </header>
-                <div class="list-toolbar">
-                  <FeedSwitch value={feed()} onChange={setFeed} />
-                  <button
-                    class="compose-button"
-                    type="button"
-                    aria-label="New post"
-                    disabled={saving()}
-                    onClick={openCreateComposer}
-                  >
-                    +
-                  </button>
-                </div>
+                <Show when={diaryUnlocked()}>
+                  <div class="list-toolbar">
+                    <FeedSwitch value={feed()} onChange={setFeed} />
+                    <button
+                      class="compose-button"
+                      type="button"
+                      aria-label="New post"
+                      disabled={saving()}
+                      onClick={openCreateComposer}
+                    >
+                      +
+                    </button>
+                  </div>
+                </Show>
               </div>
+
+              <Show when={revealedCreds()}>
+                {(creds) => (
+                  <section class="credentials-card" aria-label="Street credentials shown once">
+                    <p class="status-note" role="status">
+                      Write these down. This password is shown once.
+                    </p>
+                    <p>
+                      Name: <code>{creds().username}</code>
+                    </p>
+                    <p>
+                      Password: <code>{creds().password}</code>
+                    </p>
+                    <button class="link-button" type="button" onClick={() => setRevealedCreds(null)}>
+                      I saved them
+                    </button>
+                  </section>
+                )}
+              </Show>
+
+              <Show when={streetClock()}>
+                <p class="quiet-note" role="status">{streetClock()}</p>
+              </Show>
 
               <Show when={status()}>
                 <p class="status-note" role="status">{status()}</p>
+              </Show>
+
+              <Show when={accountLoading()}>
+                <p class="status-note" role="status">Loading account…</p>
+              </Show>
+
+              <Show when={accountError() && !account()}>
+                <p class="error-note" role="alert">{accountError()}</p>
+              </Show>
+
+              <Show when={account()?.needsUsername}>
+                <section class="claim-card" aria-labelledby="claim-title">
+                  <h2 id="claim-title">Choose a unique name</h2>
+                  <p class="intro">
+                    {account()?.kind === "linked"
+                      ? "Linked accounts need a living username. We suggested one from your GitHub handle, name, or email. You can edit it; once claimed it stays."
+                      : "Pick a street name of 3–32 letters, numbers, or hyphens."}
+                  </p>
+                  <form class="auth-form" onSubmit={(event) => void handleClaimUsername(event)}>
+                    <label for="claim-username">Username</label>
+                    <input
+                      id="claim-username"
+                      name="claim-username"
+                      type="text"
+                      autocomplete="username"
+                      spellcheck={false}
+                      required
+                      minlength={3}
+                      maxlength={32}
+                      value={claimName()}
+                      onInput={(e) => setClaimName(e.currentTarget.value)}
+                    />
+                    <button class="primary-button" type="submit" disabled={claimLoading()}>
+                      {claimLoading() ? "Claiming…" : "Claim this name"}
+                    </button>
+                  </form>
+                  <Show when={claimError()}>
+                    <p class="error-note" role="alert">{claimError()}</p>
+                  </Show>
+                </section>
               </Show>
 
               <Show when={!useRealApi}>
@@ -1130,6 +1359,7 @@ export default function App() {
                 </p>
               </Show>
 
+              <Show when={diaryUnlocked()}>
               <section class="api-panel" aria-label={feed() === "public" ? "Public posts" : "Your posts"}>
 
                 <div class="random-bar" aria-label="Discover and revisit">
@@ -1319,6 +1549,7 @@ export default function App() {
                   </Match>
                 </Switch>
               </section>
+              </Show>
 
               <dialog
                 ref={composerDialog}

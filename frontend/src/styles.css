@@ -269,6 +269,32 @@ select:focus {
   margin-top: 0;
 }
 
+.street-auth-form {
+  margin-top: 0;
+}
+
+.credentials-card,
+.claim-card {
+  display: grid;
+  gap: var(--size-3);
+  margin-block: var(--size-fluid-2);
+  padding: var(--size-fluid-2);
+  border: var(--border-size-1) solid var(--line);
+  border-radius: var(--radius-2);
+  background: var(--paper);
+}
+
+.credentials-card code {
+  display: inline-block;
+  max-width: 100%;
+  overflow-wrap: anywhere;
+  user-select: all;
+}
+
+.claim-card .intro {
+  margin: 0;
+}
+
 .primary-button,
 .secondary-button {
   display: flex;

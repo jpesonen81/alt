@@ -1,11 +1,30 @@
 import { sql } from "drizzle-orm";
 import { index, integer, sqliteTable, text, uniqueIndex } from "drizzle-orm/sqlite-core";
 
-export const principals = sqliteTable("principals", {
-  id: text("id").primaryKey(),
-  kind: text("kind").notNull(),
+export const principals = sqliteTable(
+  "principals",
+  {
+    id: text("id").primaryKey(),
+    kind: text("kind").notNull(),
+    username: text("username"),
+    createdAt: text("created_at").notNull(),
+    expiresAt: text("expires_at"),
+    payload: text("payload"),
+  },
+  (table) => [
+    uniqueIndex("idx_principals_username").on(table.username),
+    index("idx_principals_expires_at").on(table.expiresAt),
+  ],
+);
+
+export const passwordCredentials = sqliteTable("password_credentials", {
+  principalId: text("principal_id")
+    .primaryKey()
+    .references(() => principals.id),
+  salt: text("salt").notNull(),
+  hash: text("hash").notNull(),
+  iterations: integer("iterations").notNull(),
   createdAt: text("created_at").notNull(),
-  payload: text("payload"),
 });
 
 export const identities = sqliteTable(
@@ -109,6 +128,7 @@ export const databaseSchema = {
   principals,
   identities,
   sessions,
+  passwordCredentials,
   entries,
   attachments,
   relationships,
@@ -127,3 +147,5 @@ export type Attachment = typeof attachments.$inferSelect;
 export type NewAttachment = typeof attachments.$inferInsert;
 export type Relationship = typeof relationships.$inferSelect;
 export type NewRelationship = typeof relationships.$inferInsert;
+export type PasswordCredential = typeof passwordCredentials.$inferSelect;
+export type NewPasswordCredential = typeof passwordCredentials.$inferInsert;
