@@ -19,7 +19,7 @@ import {
   convertImageToWebp,
   isAcceptedImage,
 } from "./lib/image";
-import { connectRealtime, type RealtimeEvent } from "./lib/realtime";
+import { connectRealtime, type RealtimeEvent, type RealtimeStatus } from "./lib/realtime";
 import EntryImages from "./EntryImages";
 import PublicPostView from "./PublicPostView";
 
@@ -119,6 +119,23 @@ function formatEntryDate(value: string): string {
   return Number.isNaN(date.getTime()) ? value : date.toLocaleDateString();
 }
 
+function realtimeStatusLabel(status: RealtimeStatus): string {
+  switch (status) {
+    case "connected":
+      return "Live";
+    case "connecting":
+      return "Connecting…";
+    case "reconnecting":
+      return "Reconnecting…";
+    case "offline":
+      return "Offline";
+    case "paused":
+      return "Paused";
+    case "closed":
+      return "Disconnected";
+  }
+}
+
 export default function App() {
   const [route, setRoute] = createSignal<Route>(parseRoute(window.location.pathname));
   const [email, setEmail] = createSignal("");
@@ -129,6 +146,7 @@ export default function App() {
   const [clerkError, setClerkError] = createSignal<string | null>(null);
   const [clerkLoading, setClerkLoading] = createSignal(Boolean(publishableKey));
   const [status, setStatus] = createSignal<string | null>(null);
+  const [realtimeStatus, setRealtimeStatus] = createSignal<RealtimeStatus>("connecting");
   const [api, setApi] = createSignal<ApiClient>(
     useRealApi
       ? createApiClient({ baseUrl: apiBaseUrl, getToken: async () => null })
@@ -379,11 +397,16 @@ export default function App() {
   createEffect(
     () => [clerk(), clerkUser(), clerkLoading()] as const,
     ([instance, user, loading]) => {
-      if (!useRealtime || loading || !instance || !user) return;
+      if (!useRealtime || loading || !instance || !user) {
+        setRealtimeStatus("closed");
+        return;
+      }
+      setRealtimeStatus("connecting");
       const connection = connectRealtime({
         baseUrl: wsBaseUrl!,
         getToken: async () => (await instance.session?.getToken()) ?? null,
         onEvent: handleRealtimeEvent,
+        onStatus: setRealtimeStatus,
       });
       return () => connection.close();
     },
@@ -730,14 +753,25 @@ export default function App() {
               <section class="api-panel" aria-label="Your entries">
                 <div class="api-panel-head">
                   <h2>Your entries</h2>
-                  <button
-                    class="link-button"
-                    type="button"
-                    onClick={() => void loadEntries()}
-                    disabled={entriesLoading()}
-                  >
-                    {entriesLoading() ? "Loading…" : "Refresh"}
-                  </button>
+                  <div class="api-panel-tools">
+                    <Show when={useRealtime}>
+                      <p
+                        class={`realtime-status realtime-status-${realtimeStatus()}`}
+                        role="status"
+                      >
+                        <span class="realtime-status-dot" aria-hidden="true" />
+                        {realtimeStatusLabel(realtimeStatus())}
+                      </p>
+                    </Show>
+                    <button
+                      class="link-button"
+                      type="button"
+                      onClick={() => void loadEntries()}
+                      disabled={entriesLoading()}
+                    >
+                      {entriesLoading() ? "Loading…" : "Refresh"}
+                    </button>
+                  </div>
                 </div>
 
                 <Show when={!useRealApi}>
