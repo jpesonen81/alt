@@ -4,6 +4,10 @@ import App from "./App";
 import "open-props/style";
 import "open-props/normalize";
 import "open-props/durations";
+import "@fontsource/ibm-plex-mono/latin-400.css";
+import "@fontsource/ibm-plex-mono/latin-500.css";
+import "@fontsource/ibm-plex-mono/latin-600.css";
+import "@fontsource/ibm-plex-mono/latin-700.css";
 import "./styles.css";
 
 const root = document.getElementById("root");

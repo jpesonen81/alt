@@ -20,3 +20,4 @@ The root [`AGENTS.md`](../AGENTS.md) holds repo-wide status: API milestones, pro
 - A Cloudflare frontend deploy builds with `VITE_CLERK_PUBLISHABLE_KEY` and `VITE_API_BASE_URL=https://munjuttu-api.munjuttu.workers.dev`. Cloudflare credentials stay outside this directory.
 - The live testing frontend is `https://munjuttu-frontend.munjuttu.workers.dev`. Clerk login works there. GitHub sign-in was confirmed; Google can fail in automated or embedded browsers because Clerk development Google OAuth uses shared credentials.
 - After Clerk sign-in, the Worker client talks to `https://munjuttu-api.munjuttu.workers.dev` for private entry CRUD. Sharing stays mock-only until the Worker implements it.
+- Style with Open Props tokens only. Keep the UI mobile-first, IBM Plex Mono, and body text at `--font-size-1` or larger. Do not add pixel sizes or a second type system.

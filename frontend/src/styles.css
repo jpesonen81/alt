@@ -1,6 +1,6 @@
 /* Open Props (https://open-props.style/) provides the design tokens imported
    in src/index.tsx. This file maps them to Munjuttu's semantic tokens and
-   styles the components with those props. */
+   styles the components with those props. Layout is mobile-first. */
 :root {
   color-scheme: light;
 
@@ -21,6 +21,7 @@
   --warm-soft: var(--sand-0);
   --warm-line: var(--sand-2);
   --focus-ring: color-mix(in srgb, var(--green-7) 25%, transparent);
+  --font-diary: "IBM Plex Mono", var(--font-mono);
 
   /* Theme overrides for Open Props normalize */
   --text-1: var(--ink);
@@ -30,7 +31,8 @@
   --shadow-color: 220 40% 2%;
   --shadow-strength: 2%;
 
-  font-family: var(--font-neo-grotesque);
+  font-family: var(--font-diary);
+  font-size: var(--font-size-1);
   font-synthesis: none;
   text-rendering: optimizeLegibility;
   -webkit-font-smoothing: antialiased;
@@ -42,10 +44,12 @@
 }
 
 body {
-  min-width: var(--size-px-14);
   min-height: 100vh;
   margin: 0;
   color: var(--ink);
+  font-family: var(--font-diary);
+  font-size: var(--font-size-1);
+  line-height: var(--font-lineheight-3);
   background:
     radial-gradient(ellipse at 50% 35%, color-mix(in srgb, var(--green-0) 70%, transparent), transparent 49%),
     color-mix(in srgb, var(--sand-1) 30%, var(--stone-0));
@@ -63,7 +67,7 @@ select {
   min-height: 100vh;
   flex-direction: column;
   align-items: center;
-  padding: var(--size-fluid-3) var(--size-fluid-2) var(--size-5);
+  padding: var(--size-fluid-2) var(--size-fluid-2) var(--size-5);
 }
 
 .wordmark {
@@ -72,7 +76,7 @@ select {
   gap: var(--size-2);
   align-self: flex-start;
   color: var(--ink);
-  font-family: var(--font-serif);
+  font-family: var(--font-diary);
   font-size: var(--font-size-2);
   font-weight: var(--font-weight-6);
   letter-spacing: var(--font-letterspacing-0);
@@ -86,15 +90,14 @@ select {
   border-radius: var(--radius-2) var(--radius-2) var(--radius-2) var(--radius-1);
   background: var(--green);
   color: var(--stone-0);
-  font-family: var(--font-serif);
+  font-family: var(--font-diary);
   font-size: var(--font-size-2);
-  font-style: italic;
 }
 
 .auth-card {
-  width: min(100%, var(--size-content-2));
+  width: min(100%, var(--size-content-3));
   margin: auto;
-  padding: var(--size-8) var(--size-8) var(--size-7);
+  padding: var(--size-fluid-3);
   border: var(--border-size-1) solid color-mix(in srgb, var(--line) 90%, transparent);
   border-radius: var(--radius-3);
   background: var(--paper);
@@ -106,7 +109,7 @@ select {
   align-items: center;
   gap: var(--size-2);
   color: var(--green);
-  font-size: var(--font-size-0);
+  font-size: var(--font-size-1);
   font-weight: var(--font-weight-7);
   letter-spacing: var(--font-letterspacing-3);
   text-transform: uppercase;
@@ -117,22 +120,22 @@ select {
   height: var(--size-2);
   border-radius: var(--radius-round);
   background: var(--green-5);
-  box-shadow: 0 0 0 3px var(--green-tint);
+  box-shadow: 0 0 0 var(--size-1) var(--green-tint);
 }
 
 h1 {
   margin: var(--size-5) 0 var(--size-2);
-  font-family: var(--font-serif);
-  font-size: var(--font-size-fluid-3);
+  font-family: var(--font-diary);
+  font-size: var(--font-size-fluid-2);
   font-weight: var(--font-weight-5);
   letter-spacing: var(--font-letterspacing-0);
-  line-height: var(--font-lineheight-0);
+  line-height: var(--font-lineheight-1);
 }
 
 .intro {
   margin: 0;
   color: var(--muted);
-  font-size: var(--font-size-0);
+  font-size: var(--font-size-1);
   line-height: var(--font-lineheight-4);
 }
 
@@ -144,7 +147,7 @@ h1 {
 
 label {
   color: var(--label);
-  font-size: var(--font-size-0);
+  font-size: var(--font-size-1);
   font-weight: var(--font-weight-7);
 }
 
@@ -158,7 +161,7 @@ select {
   outline: none;
   background: var(--stone-0);
   color: var(--ink);
-  font-size: var(--font-size-0);
+  font-size: var(--font-size-1);
   transition:
     border-color var(--duration-quick-2) var(--ease-3),
     box-shadow var(--duration-quick-2) var(--ease-3);
@@ -166,7 +169,7 @@ select {
 
 input,
 select {
-  min-height: var(--size-px-8);
+  min-height: var(--size-8);
 }
 
 select {
@@ -174,7 +177,7 @@ select {
 }
 
 textarea {
-  min-height: var(--size-px-11);
+  min-height: var(--size-11);
   padding-block: var(--size-3);
   resize: vertical;
   line-height: var(--font-lineheight-3);
@@ -189,32 +192,34 @@ input:focus,
 textarea:focus,
 select:focus {
   border-color: var(--green-7);
-  box-shadow: 0 0 0 3px var(--focus-ring);
+  box-shadow: 0 0 0 var(--size-1) var(--focus-ring);
 }
 
 .password-label {
   display: flex;
+  flex-wrap: wrap;
   align-items: baseline;
   justify-content: space-between;
+  gap: var(--size-2);
   margin-top: var(--size-2);
 }
 
 .quiet-note {
   color: var(--quiet);
-  font-size: var(--font-size-00);
+  font-size: var(--font-size-1);
 }
 
 .primary-button,
 .secondary-button {
   display: flex;
-  min-height: var(--size-px-8);
+  min-height: var(--size-8);
   align-items: center;
   justify-content: center;
   gap: var(--size-3);
   border: 0;
   border-radius: var(--radius-2);
   cursor: pointer;
-  font-size: var(--font-size-0);
+  font-size: var(--font-size-1);
   font-weight: var(--font-weight-7);
   transition:
     background-color var(--duration-quick-2) var(--ease-3),
@@ -239,15 +244,15 @@ select:focus {
 
 .primary-button:active,
 .secondary-button:active {
-  transform: translateY(1px);
+  transform: translateY(var(--size-1));
 }
 
 .primary-button:focus-visible,
 .secondary-button:focus-visible,
 a:focus-visible,
 .link-button:focus-visible {
-  outline: 3px solid var(--focus-ring);
-  outline-offset: 3px;
+  outline: var(--border-size-2) solid var(--focus-ring);
+  outline-offset: var(--size-1);
 }
 
 .primary-button span {
@@ -261,7 +266,7 @@ a:focus-visible,
   margin: var(--size-4) 0 0;
   padding: var(--size-3);
   border-radius: var(--radius-2);
-  font-size: var(--font-size-00);
+  font-size: var(--font-size-1);
   line-height: var(--font-lineheight-3);
 }
 
@@ -279,7 +284,7 @@ a:focus-visible,
 .signup-prompt {
   margin: var(--size-5) 0 0;
   color: var(--muted);
-  font-size: var(--font-size-0);
+  font-size: var(--font-size-1);
   text-align: center;
 }
 
@@ -324,6 +329,7 @@ a:hover {
 
 .api-panel-head {
   display: flex;
+  flex-wrap: wrap;
   align-items: baseline;
   justify-content: space-between;
   gap: var(--size-3);
@@ -331,7 +337,7 @@ a:hover {
 
 .api-panel h2 {
   margin: 0;
-  font-size: var(--font-size-0);
+  font-size: var(--font-size-3);
   font-weight: var(--font-weight-7);
 }
 
@@ -341,7 +347,7 @@ a:hover {
   background: none;
   color: var(--green-dark);
   cursor: pointer;
-  font-size: var(--font-size-0);
+  font-size: var(--font-size-1);
   font-weight: var(--font-weight-7);
 }
 
@@ -358,6 +364,7 @@ a:hover {
 
 .entry-item-foot {
   display: flex;
+  flex-wrap: wrap;
   align-items: center;
   justify-content: space-between;
   gap: var(--size-3);
@@ -378,7 +385,7 @@ a:hover {
 
 .entry-form h3 {
   margin: 0 0 var(--size-1);
-  font-size: var(--font-size-0);
+  font-size: var(--font-size-3);
   font-weight: var(--font-weight-7);
 }
 
@@ -388,20 +395,21 @@ a:hover {
 
 .compact-button {
   width: auto;
-  min-height: var(--size-px-6);
+  min-height: var(--size-8);
   margin-top: 0;
   padding-inline: var(--size-3);
-  font-size: var(--font-size-00);
+  font-size: var(--font-size-1);
 }
 
 .random-bar {
   display: flex;
+  flex-wrap: wrap;
   gap: var(--size-3);
   margin-top: var(--size-3);
 }
 
 .random-bar .secondary-button {
-  flex: 1;
+  flex: 1 1 var(--size-content-1);
 }
 
 .random-card {
@@ -419,26 +427,27 @@ a:hover {
 
 .random-card-head {
   display: flex;
+  flex-wrap: wrap;
   align-items: center;
   justify-content: space-between;
   gap: var(--size-3);
 }
 
 .random-card .eyebrow {
-  font-size: var(--font-size-00);
+  font-size: var(--font-size-1);
 }
 
 .random-card h3 {
   margin: var(--size-3) 0 var(--size-2);
-  font-family: var(--font-serif);
-  font-size: var(--font-size-2);
+  font-family: var(--font-diary);
+  font-size: var(--font-size-3);
   font-weight: var(--font-weight-5);
 }
 
 .random-text {
   margin: 0;
   color: var(--body-ink);
-  font-size: var(--font-size-0);
+  font-size: var(--font-size-1);
   line-height: var(--font-lineheight-3);
   white-space: pre-wrap;
 }
@@ -459,9 +468,9 @@ a:hover {
 .visibility-badge,
 .entry-mood {
   display: inline-block;
-  padding: 2px var(--size-2);
+  padding: var(--size-1) var(--size-2);
   border-radius: var(--radius-round);
-  font-size: var(--font-size-00);
+  font-size: var(--font-size-1);
   font-weight: var(--font-weight-7);
 }
 
@@ -501,7 +510,7 @@ a:hover {
 }
 
 .public-meta {
-  font-size: var(--font-size-0);
+  font-size: var(--font-size-1);
 }
 
 .public-text {
@@ -533,13 +542,14 @@ a:hover {
 
 .entry-item-head {
   display: flex;
+  flex-wrap: wrap;
   align-items: baseline;
   justify-content: space-between;
   gap: var(--size-3);
 }
 
 .entry-title {
-  font-size: var(--font-size-0);
+  font-size: var(--font-size-1);
   font-weight: var(--font-weight-7);
 }
 
@@ -547,7 +557,7 @@ a:hover {
   overflow: hidden;
   margin: var(--size-2) 0 0;
   color: var(--muted);
-  font-size: var(--font-size-0);
+  font-size: var(--font-size-1);
   line-height: var(--font-lineheight-3);
   text-overflow: ellipsis;
   white-space: nowrap;
@@ -571,16 +581,12 @@ a:hover {
 
 .page-footer {
   display: flex;
-  width: min(100%, var(--size-content-2));
+  flex-wrap: wrap;
+  width: min(100%, var(--size-content-3));
   justify-content: space-between;
+  gap: var(--size-3);
   color: var(--quiet);
-  font-size: var(--font-size-00);
-}
-
-@media (max-width: 480px) {
-  .auth-card {
-    padding: var(--size-7) var(--size-6) var(--size-6);
-  }
+  font-size: var(--font-size-1);
 }
 
 @media (prefers-reduced-motion: reduce) {

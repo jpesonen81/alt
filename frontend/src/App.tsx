@@ -42,6 +42,15 @@ const publishableKey = import.meta.env.VITE_CLERK_PUBLISHABLE_KEY?.trim();
 const apiBaseUrl = import.meta.env.VITE_API_BASE_URL?.trim();
 const useRealApi = Boolean(apiBaseUrl);
 const clerkEnabled = Boolean(publishableKey);
+const clerkAppearance = {
+  variables: {
+    colorPrimary: "#237032",
+    colorText: "#242a24",
+    colorBackground: "#fffefa",
+    fontFamily: '"IBM Plex Mono", ui-monospace, monospace',
+    fontSize: "1rem",
+  },
+};
 
 function parseRoute(pathname: string): Route {
   const match = /^\/p\/([^/]+)\/?$/.exec(pathname);
@@ -213,13 +222,7 @@ export default function App() {
       const { Clerk } = await import("@clerk/clerk-js");
       const instance = new Clerk(publishableKey);
       const loadOptions = {
-        appearance: {
-          variables: {
-            colorPrimary: "#237032",
-            colorText: "#242a24",
-            colorBackground: "#fffefa",
-          },
-        },
+        appearance: clerkAppearance,
         ui: { ClerkUI: window.__internal_ClerkUICtor },
       };
       await instance.load(loadOptions);
@@ -265,13 +268,7 @@ export default function App() {
         instance.mountSignIn(node, {
           // Draft wiring: Clerk handles auth UI/flow. Backend API must still verify
           // the Clerk session/JWT and derive user identity server-side.
-          appearance: {
-            variables: {
-              colorPrimary: "#237032",
-              colorText: "#242a24",
-              colorBackground: "#fffefa",
-            },
-          },
+          appearance: clerkAppearance,
         });
         signInMounted = true;
       }

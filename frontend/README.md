@@ -36,7 +36,7 @@ Sign-in gate, entries home, create/edit form, Flashback, Discover, and `/p/:id` 
 - **Discover.** One public post. Empty state when none exist. Shows title, body, mood, and publication date. No comments.
 - **`/p/:id`.** Public post without a Clerk session, `noindex, nofollow`, and a path back home. Missing or unpublished posts get a calm not-found message.
 
-UI constraints: usable from 320px up, labeled controls, keyboard use, visible focus. Error copy stays free of SQL, provider, stack, and token details. Map `unauthorized` to sign-in again, `rate_limited` to wait, `not_implemented` to a pending API route, `network_error` to connection, and anything else to a generic retry.
+UI constraints: mobile-first layout, usable from a narrow phone width up, labeled controls, keyboard use, visible focus. Type is IBM Plex Mono at Open Props `--font-size-1` or larger. Styling stays on Open Props tokens (`--font-size-*`, `--size-*`, `--size-fluid-*`, `--size-content-*`) with no pixel values. Error copy stays free of SQL, provider, stack, and token details. Map `unauthorized` to sign-in again, `rate_limited` to wait, `not_implemented` to a pending API route, `network_error` to connection, and anything else to a generic retry.
 
 ## Data shapes
 
@@ -175,7 +175,7 @@ Later product ideas, not in this UI: "on this day", mood filters, calendar, expo
 - `src/PublicPostView.tsx` — `/p/:id`.
 - `src/lib/api.ts` — Worker client and shared types.
 - `src/lib/mockApi.ts` — `localStorage` mock of the same interface.
-- `src/styles.css` — layout on [Open Props](https://open-props.style/) (`open-props/style`, `open-props/normalize`, `open-props/durations` imported from `src/index.tsx`).
-- `src/index.tsx` — Solid mount.
+- `src/styles.css` — mobile-first layout on [Open Props](https://open-props.style/) (`open-props/style`, `open-props/normalize`, `open-props/durations` imported from `src/index.tsx`). IBM Plex Mono is self-hosted through `@fontsource/ibm-plex-mono`.
+- `src/index.tsx` — Solid mount and font/style imports.
 - `vite.config.ts`, `cloudflare.config.ts` — static build and Cloudflare static deploy.
 - `AGENTS.md` — instructions for agents working in this directory.
