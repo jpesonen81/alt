@@ -8,7 +8,7 @@
  * 2. Checks /health/live
  * 3. Checks /api/entries without token => expects 401
  * 4. Gets a Clerk session token (via Clerk Backend API, unless --token is given)
- *    and checks /api/entries with it => expects 200 with Turso, or 500 when Turso is unavailable
+ *    and checks /api/entries with it => expects 200 with an items array
  *
  * Usage:
  *   cd api
@@ -297,26 +297,23 @@ async function main() {
       return;
     }
 
-    log("3", "Calling /api/entries with bearer token (expect 200 with Turso or 500 when unavailable)");
+    log("3", "Calling /api/entries with bearer token (expect 200 with an items array)");
     const authed = await fetchJson("/api/entries", {
       headers: { Authorization: `Bearer ${token}` },
     });
     console.log(`status=${authed.res.status}`);
     console.log(authed.text);
-    const reachedEntriesRoute =
-      (authed.res.status === 200 && Array.isArray(authed.json?.items)) ||
-      (authed.res.status === 500 &&
-        authed.json?.error?.code === "internal_error" &&
-        authed.json?.error?.message === "Internal server error");
+    const reachedEntriesRoute = authed.res.status === 200 && Array.isArray(authed.json?.items);
     if (!reachedEntriesRoute) {
       throw new Error(
-        "Expected authenticated /api/entries to reach the route (200 with Turso, or 500 internal_error when Turso is unavailable). " +
+        "Expected authenticated /api/entries to return 200 with an items array. " +
+          "A 500 means the entries handler or Turso failed; check the server logs. " +
           "If you got 401, the token is invalid/expired or from a different Clerk app; " +
           "if you got a Clerk configuration error, check CLERK_SECRET_KEY in api/.dev.vars.",
       );
     }
 
-    console.log("\nPASS (health + unauthenticated 401 + authenticated route reached).");
+    console.log("\nPASS (health + unauthenticated 401 + authenticated entries returned 200).");
   } finally {
     if (!noStart) await stopCfDev();
   }

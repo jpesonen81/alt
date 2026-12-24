@@ -51,10 +51,11 @@ describe("health routes", () => {
     vi.mocked(checkTursoConnection).mockResolvedValueOnce(true);
     const res = await app.request(
       "http://localhost/health/ready",
-      {},
+      { headers: { "x-request-id": "req_health" } },
       { ...ENV, TURSO_DATABASE_URL: "libsql://example.turso.io", TURSO_AUTH_TOKEN: "token" },
     );
     expect(res.status).toBe(200);
+    expect(checkTursoConnection).toHaveBeenCalledWith(expect.anything(), "req_health");
     const body = (await res.json()) as { ready: boolean };
     expect(body.ready).toBe(true);
   });

@@ -1,4 +1,11 @@
 import { AppError } from "./errors";
+import {
+  DEFAULT_ENTRY_LIST_LIMIT,
+  MAX_ENTRY_BODY_LENGTH,
+  MAX_ENTRY_LIST_LIMIT,
+  MAX_ENTRY_MOOD_LENGTH,
+  MAX_ENTRY_TITLE_LENGTH,
+} from "./entryLimits";
 
 export type EntryCreateInput = {
   title: string;
@@ -7,9 +14,6 @@ export type EntryCreateInput = {
 };
 
 export type EntryUpdateInput = Partial<EntryCreateInput>;
-
-export const DEFAULT_ENTRY_LIST_LIMIT = 20;
-export const MAX_ENTRY_LIST_LIMIT = 100;
 
 const ENTRY_FIELDS: readonly string[] = ["title", "body", "mood"];
 
@@ -39,6 +43,10 @@ function requiredText(value: unknown, field: "title" | "body"): string {
   if (typeof value !== "string" || value.trim() === "") {
     throw validationError(`${field} must be a non-empty string.`, field);
   }
+  const maxLength = field === "title" ? MAX_ENTRY_TITLE_LENGTH : MAX_ENTRY_BODY_LENGTH;
+  if (value.length > maxLength) {
+    throw validationError(`${field} must be at most ${maxLength} characters.`, field);
+  }
   return value;
 }
 
@@ -46,6 +54,9 @@ function optionalMood(value: unknown): string | null {
   if (value === null) return null;
   if (typeof value !== "string") {
     throw validationError("mood must be a string or null.", "mood");
+  }
+  if (value.length > MAX_ENTRY_MOOD_LENGTH) {
+    throw validationError(`mood must be at most ${MAX_ENTRY_MOOD_LENGTH} characters.`, "mood");
   }
   return value;
 }

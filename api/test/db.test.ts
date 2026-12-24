@@ -54,6 +54,12 @@ describe("owner-scoped entry queries", () => {
     expect(items.every((entry) => entry.clerkUserId === "user_1")).toBe(true);
   });
 
+  it("rejects invalid limits before querying", () => {
+    for (const limit of [-1, 0, 1.5, 101]) {
+      expect(() => listEntriesForUser(db, "user_1", limit)).toThrow(RangeError);
+    }
+  });
+
   it("does not return an entry across user boundaries", async () => {
     await createEntryForUser(db, "user_1", entryInput("entry_1", "2026-01-01T00:00:00.000Z"));
 
@@ -66,7 +72,11 @@ describe("owner-scoped entry queries", () => {
 
   it("updates only an owned entry", async () => {
     await createEntryForUser(db, "user_1", entryInput("entry_1", "2026-01-01T00:00:00.000Z"));
-    const values = { title: "Updated", updatedAt: "2026-01-02T00:00:00.000Z" };
+    const values = {
+      title: "Updated",
+      updatedAt: "2026-01-02T00:00:00.000Z",
+      clerkUserId: "user_2",
+    };
 
     await expect(updateEntryForUser(db, "entry_1", "user_2", values)).resolves.toBeUndefined();
     await expect(getEntryForUser(db, "entry_1", "user_1")).resolves.toMatchObject({
@@ -77,6 +87,7 @@ describe("owner-scoped entry queries", () => {
     await expect(updateEntryForUser(db, "entry_1", "user_1", values)).resolves.toMatchObject({
       title: "Updated",
       updatedAt: "2026-01-02T00:00:00.000Z",
+      clerkUserId: "user_1",
     });
   });
 
@@ -91,7 +102,7 @@ describe("owner-scoped entry queries", () => {
     await expect(getEntryForUser(db, "entry_1", "user_1")).resolves.toBeUndefined();
   });
 
-  it("cascades attachment metadata when an owned entry is deleted", async () => {
+  it("removes attachment metadata even when foreign keys are disabled", async () => {
     await createEntryForUser(db, "user_1", entryInput("entry_1", "2026-01-01T00:00:00.000Z"));
     await db.insert(attachments).values({
       id: "attachment_1",
@@ -104,6 +115,7 @@ describe("owner-scoped entry queries", () => {
       createdAt: "2026-01-01T00:00:00.000Z",
     });
 
+    await client.execute("PRAGMA foreign_keys = OFF");
     await deleteEntryForUser(db, "entry_1", "user_1");
 
     await expect(db.select().from(attachments)).resolves.toEqual([]);

@@ -79,7 +79,6 @@ TBD but should be configurable:
 - Rate-limit thresholds
 - Idempotency TTL
 - Cache TTL
-- Max title/body lengths
 - Allowed media MIME types
 - Max image/video/audio size (and duration policy if enforced)
 
@@ -90,7 +89,7 @@ TBD but should be configurable:
 - **No client-owned identity:** Ignore/reject any client-supplied owner/user id for protected resources.
 - **CORS:** Allow only configured origins; handle `OPTIONS` preflight.
 - **Response format:** JSON responses. Errors use a stable shape, e.g. `{ "error": { "code": "validation_error", "message": "...", "details": ... } }`.
-- **Validation:** Reject malformed payloads. Initial rule: non-empty `title` and `body`; `mood` optional. The list endpoint defaults to 20 items with a maximum of 100; cursor pagination is not implemented. Exact title/body limits remain TBD.
+- **Validation:** Reject malformed payloads. `title` and `body` are non-empty and limited to 100 and 2,000 characters respectively; optional `mood` is limited to 50 characters. JSON request bodies are capped at 16 KiB with `413 payload_too_large`. The list endpoint defaults to 20 items with a maximum of 100; cursor pagination is not implemented.
 - **Logging:** Structured logs with request id, route, status, latency, and safe user identifier handling. Do not log secrets, auth tokens, cookies, or entry bodies.
 - **Security:** Parameterized SQL only; no provider secrets in browser; no internal provider/stack details in responses.
 

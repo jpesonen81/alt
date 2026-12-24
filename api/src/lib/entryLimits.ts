@@ -1,0 +1,6 @@
+export const DEFAULT_ENTRY_LIST_LIMIT = 20;
+export const MAX_ENTRY_LIST_LIMIT = 100;
+export const MAX_ENTRY_TITLE_LENGTH = 100;
+export const MAX_ENTRY_BODY_LENGTH = 2_000;
+export const MAX_ENTRY_MOOD_LENGTH = 50;
+export const MAX_ENTRY_JSON_BODY_BYTES = 16 * 1_024;

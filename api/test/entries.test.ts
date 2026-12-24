@@ -205,6 +205,49 @@ describe("entries routes", () => {
     expect(((await blankPatch.json()) as ErrorResponse).error.code).toBe("validation_error");
   });
 
+  it("enforces entry text and JSON body limits", async () => {
+    const longTitle = await apiRequest("POST", "/api/entries", "user_1", {
+      title: "x".repeat(101),
+      body: "Body",
+    });
+    expect(longTitle.status).toBe(400);
+    expect(((await longTitle.json()) as ErrorResponse).error.code).toBe("validation_error");
+
+    const longBody = await apiRequest("POST", "/api/entries", "user_1", {
+      title: "Title",
+      body: "x".repeat(2_001),
+    });
+    expect(longBody.status).toBe(400);
+    expect(((await longBody.json()) as ErrorResponse).error.code).toBe("validation_error");
+
+    const longMood = await apiRequest("POST", "/api/entries", "user_1", {
+      title: "Title",
+      body: "Body",
+      mood: "x".repeat(51),
+    });
+    expect(longMood.status).toBe(400);
+    expect(((await longMood.json()) as ErrorResponse).error.code).toBe("validation_error");
+
+    const oversized = await apiRequest("POST", "/api/entries", "user_1", {
+      title: "Title",
+      body: "x".repeat(16 * 1_024),
+    });
+    expect(oversized.status).toBe(413);
+    expect(((await oversized.json()) as ErrorResponse).error.code).toBe("payload_too_large");
+  });
+
+  it("returns 405 for unsupported entry methods", async () => {
+    const collection = await apiRequest("PUT", "/api/entries", "user_1");
+    expect(collection.status).toBe(405);
+    expect(collection.headers.get("allow")).toBe("GET, POST");
+    expect(((await collection.json()) as ErrorResponse).error.code).toBe("method_not_allowed");
+
+    const item = await apiRequest("POST", "/api/entries/entry_1", "user_1");
+    expect(item.status).toBe(405);
+    expect(item.headers.get("allow")).toBe("GET, PATCH, DELETE");
+    expect(((await item.json()) as ErrorResponse).error.code).toBe("method_not_allowed");
+  });
+
   it("rejects malformed JSON and invalid list query parameters", async () => {
     const malformed = await app.request(
       "http://localhost/api/entries",
@@ -218,7 +261,13 @@ describe("entries routes", () => {
     expect(malformed.status).toBe(400);
     expect(((await malformed.json()) as ErrorResponse).error.code).toBe("bad_request");
 
-    for (const path of ["/api/entries?limit=0", "/api/entries?limit=abc", "/api/entries?limit=101"]) {
+    for (const path of [
+      "/api/entries?limit=0",
+      "/api/entries?limit=-1",
+      "/api/entries?limit=1.5",
+      "/api/entries?limit=abc",
+      "/api/entries?limit=101",
+    ]) {
       const response = await apiRequest("GET", path, "user_1");
       expect(response.status).toBe(400);
       expect(((await response.json()) as ErrorResponse).error.code).toBe("validation_error");

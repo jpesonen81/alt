@@ -12,6 +12,7 @@ import {
 import type { Entry } from "../db/schema";
 import { getEnv, type EnvBindings } from "../lib/env";
 import { AppError } from "../lib/errors";
+import { MAX_ENTRY_JSON_BODY_BYTES } from "../lib/entryLimits";
 import { createEntryId, isoTimestamp } from "../lib/ids";
 import {
   parseEntryCreateInput,
@@ -44,10 +45,56 @@ async function getEntryOrThrow(
   throw await entryAccessError(db, id, clerkUserId);
 }
 
-async function parseJsonBody(body: Promise<unknown>): Promise<unknown> {
+function bodyTooLarge(): AppError {
+  return new AppError(
+    413,
+    "payload_too_large",
+    `Request body must be at most ${MAX_ENTRY_JSON_BODY_BYTES} bytes.`,
+  );
+}
+
+async function readJsonBody(request: Request): Promise<unknown> {
+  const rawContentLength = request.headers.get("content-length");
+  const contentLength = rawContentLength === null ? undefined : Number(rawContentLength);
+  if (contentLength !== undefined && Number.isFinite(contentLength) && contentLength > MAX_ENTRY_JSON_BODY_BYTES) {
+    throw bodyTooLarge();
+  }
+  if (!request.body) {
+    throw new AppError(400, "bad_request", "Request body must be valid JSON.");
+  }
+
+  const reader = request.body.getReader();
+  const chunks: Uint8Array[] = [];
+  let totalBytes = 0;
   try {
-    return await body;
-  } catch {
+    while (true) {
+      const { done, value } = await reader.read();
+      if (done) break;
+      totalBytes += value.byteLength;
+      if (totalBytes > MAX_ENTRY_JSON_BODY_BYTES) {
+        await reader.cancel().catch(() => undefined);
+        throw bodyTooLarge();
+      }
+      chunks.push(value);
+    }
+  } finally {
+    reader.releaseLock();
+  }
+
+  const bytes = new Uint8Array(totalBytes);
+  let offset = 0;
+  for (const chunk of chunks) {
+    bytes.set(chunk, offset);
+    offset += chunk.byteLength;
+  }
+  return JSON.parse(new TextDecoder().decode(bytes));
+}
+
+async function parseJsonBody(request: Request): Promise<unknown> {
+  try {
+    return await readJsonBody(request);
+  } catch (error) {
+    if (error instanceof AppError) throw error;
     throw new AppError(400, "bad_request", "Request body must be valid JSON.");
   }
 }
@@ -64,7 +111,7 @@ entryRoutes.get("/", async (c) => {
 });
 
 entryRoutes.post("/", async (c) => {
-  const input = parseEntryCreateInput(await parseJsonBody(c.req.json()));
+  const input = parseEntryCreateInput(await parseJsonBody(c.req.raw));
   const now = isoTimestamp();
   const entry = await withDb(getEnv(c.env), (db) =>
     createEntryForUser(db, c.get("clerkUserId"), {
@@ -87,7 +134,7 @@ entryRoutes.get("/:id", async (c) => {
 });
 
 entryRoutes.patch("/:id", async (c) => {
-  const input = parseEntryUpdateInput(await parseJsonBody(c.req.json()));
+  const input = parseEntryUpdateInput(await parseJsonBody(c.req.raw));
   const updatedAt = isoTimestamp();
   const entry = await withDb(getEnv(c.env), async (db) => {
     const updated = await updateEntryForUser(db, c.req.param("id"), c.get("clerkUserId"), {
@@ -107,4 +154,14 @@ entryRoutes.delete("/:id", async (c) => {
     throw await entryAccessError(db, c.req.param("id"), c.get("clerkUserId"));
   });
   return c.body(null, 204);
+});
+
+entryRoutes.all("/", (c) => {
+  c.header("Allow", "GET, POST");
+  throw new AppError(405, "method_not_allowed", `Method ${c.req.method} is not supported for /api/entries.`);
+});
+
+entryRoutes.all("/:id", (c) => {
+  c.header("Allow", "GET, PATCH, DELETE");
+  throw new AppError(405, "method_not_allowed", `Method ${c.req.method} is not supported for this entry.`);
 });

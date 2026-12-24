@@ -17,7 +17,7 @@ healthRoutes.get("/health/live", (c) => {
 healthRoutes.get("/health/ready", async (c) => {
   const env = getEnv(c.env);
   const tursoConfigured = hasTursoConfig(env);
-  const tursoOk = tursoConfigured && (await checkTursoConnection(env));
+  const tursoOk = tursoConfigured && (await checkTursoConnection(env, c.get("requestId")));
   const checks = {
     config: {
       ok: Boolean(env.APP_ENV && env.ALLOWED_ORIGINS),

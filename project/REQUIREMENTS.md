@@ -8,7 +8,7 @@
 
 - Entries CRUD is implemented with Clerk authentication and owner-scoped Turso/Drizzle queries.
 - Redis rate limiting, create idempotency, and recent-list caching are deferred to the Redis milestone; the related cache-invalidation and idempotency behavior is not yet active.
-- The current list endpoint defaults to 20 items with a maximum of 100 and rejects cursor pagination. Exact title/body limits remain **TBD**.
+- The current list endpoint defaults to 20 items with a maximum of 100 and rejects cursor pagination. Entry writes allow titles up to 100 characters, bodies up to 2,000 characters, and moods up to 50 characters; JSON request bodies are capped at 16 KiB.
 
 ## 1. Goal
 
@@ -92,7 +92,7 @@ The application shall allow a user to create a diary entry containing:
 - Created timestamp
 - Updated timestamp
 
-The title and body constraints are **TBD**. The initial implementation should reject blank titles and blank bodies.
+Titles must be non-empty and at most 100 characters; bodies must be non-empty and at most 2,000 characters. Optional moods are at most 50 characters. JSON request bodies are capped at 16 KiB.
 
 ### FR-2: List entries
 
@@ -384,15 +384,14 @@ The POC is complete when:
 1. Backend framework and language.
 2. Render Static Site versus Cloudflare static hosting for the frontend.
 3. Clerk sign-in methods and one optional social provider.
-4. Entry title/body limits.
-5. Pagination or fixed recent-entry limit.
-6. Rate-limit thresholds.
-7. Idempotency key TTL.
-8. Cache TTL.
-9. Health/readiness behavior for provider outages.
-10. Cloudflare plan limits and required runtime compatibility.
-11. Upload size and duration limits for images, video, and audio.
-12. MIME types and filename validation rules.
-13. Private-media URL or signed-read behavior.
-14. Whether to generate image thumbnails or compress media.
-15. Whether to use a monorepo or separate frontend/backend repositories.
+4. Pagination or fixed recent-entry limit.
+5. Rate-limit thresholds.
+6. Idempotency key TTL.
+7. Cache TTL.
+8. Health/readiness behavior for provider outages.
+9. Cloudflare plan limits and required runtime compatibility.
+10. Upload size and duration limits for images, video, and audio.
+11. MIME types and filename validation rules.
+12. Private-media URL or signed-read behavior.
+13. Whether to generate image thumbnails or compress media.
+14. Whether to use a monorepo or separate frontend/backend repositories.

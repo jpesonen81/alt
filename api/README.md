@@ -21,9 +21,9 @@ Current endpoints:
 - `GET /api/entries/:id` - get an owned entry
 - `PATCH /api/entries/:id` - partially update an owned entry
 - `DELETE /api/entries/:id` - delete an owned entry
-- `ALL /api/*` - **auth required**; unimplemented routes return `501 not_implemented`
+- `ALL /api/*` - **auth required**; unimplemented routes return `501 not_implemented`; unsupported methods on entry resources return `405 method_not_allowed`
 
-Single-entry responses return the entry object. List responses use `{ "items": [...], "nextCursor": null }`; cursor pagination is not implemented. Validation failures use the `validation_error` code.
+Single-entry responses return the entry object. List responses use `{ "items": [...], "nextCursor": null }`; cursor pagination is not implemented. Validation failures use the `validation_error` code. Entry writes allow titles up to 100 characters, bodies up to 2,000 characters, and moods up to 50 characters; JSON request bodies are capped at 16 KiB and oversized bodies return `413 payload_too_large`.
 
 Planned next (see [`../project/BACKEND_PLAN.md`](../project/BACKEND_PLAN.md)):
 
@@ -74,7 +74,7 @@ Expected:
 - `/health/live` => `200` with `{ "status": "ok" ... }`
 - `/health/ready` => `503` when Turso is not configured or is unreachable, with JSON showing which checks are configured
 - `/api/entries` without token => `401` unauthorized
-- `/api/entries` with a valid Clerk token => `200` when Turso is configured; `500 internal_error` when Turso is unavailable
+- `/api/entries` with a valid Clerk token => `200` with an `items` array when Turso is configured; a `500` is a failure and should be checked in the server logs
 
 ### Manual Clerk auth test (milestone 2)
 
@@ -95,7 +95,7 @@ Use the same Clerk app as the frontend (`pk_test_c3RlYWR5LWJsdWVqYXktOTM3Ny5jbGV
    curl -i http://localhost:8787/api/entries \
      -H "Authorization: Bearer $TOKEN"
    ```
-4. Expected: `200` with Turso configured, or `500 internal_error` when Turso is unavailable (auth succeeded). A missing/invalid token returns `401`.
+4. Expected: `200` with an `items` array when Turso is configured. A missing/invalid token returns `401`; a `500` means the entries handler or Turso failed.
 
 ### CORS/preflight check
 
@@ -168,7 +168,7 @@ It automatically gets a Clerk session token (no browser needed), starts `cf dev`
 
 1. `GET /health/live` => `200 ok`
 2. `GET /api/entries` without token => `401 unauthorized`
-3. `GET /api/entries` with the token => `200` with Turso configured, or `500 internal_error` when Turso is unavailable (auth passed)
+3. `GET /api/entries` with the token => `200` with an `items` array; any other response fails the smoke test
 
 **How the token is obtained:** using `CLERK_SECRET_KEY` from env or `api/.dev.vars`, the script calls Clerk Backend API (`users.getUserList` → `sessions.getSessionList` / `sessions.createSession` → `sessions.getToken`). It never prints the secret key, and only prints the token with `--print-token`.
 
