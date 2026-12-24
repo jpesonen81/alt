@@ -22,7 +22,7 @@ import type {
   ListEntriesOptions,
   PatchEntryInput,
   PublicPost,
-  StreetRandomSession,
+  DisposableRandomSession,
   Visibility,
 } from "./api";
 import { MAX_IMAGE_BYTES, MAX_IMAGES_PER_ENTRY } from "./image";
@@ -298,7 +298,7 @@ export function createMockApiClient(options: MockApiOptions = {}): MockApiClient
     needsUsername: true,
   };
 
-  function mintStreetSession(): StreetRandomSession {
+  function mintDisposableSession(): DisposableRandomSession {
     let username = `misty-mink-${10 + Math.floor(Math.random() * 90)}`;
     let attempt = 0;
     while (streetPasswords.has(username) && attempt < 8) {
@@ -310,7 +310,7 @@ export function createMockApiClient(options: MockApiOptions = {}): MockApiClient
     streetPasswords.set(username, password);
     mockAccount = {
       username,
-      kind: "street",
+      kind: "disposable",
       accountExpiresAt,
       needsUsername: false,
     };
@@ -363,17 +363,12 @@ export function createMockApiClient(options: MockApiOptions = {}): MockApiClient
       return { status: "ok", ready: true, service: "munjuttu-frontend-mock", now: nowIso() };
     },
 
-    createGuestSession: async () => {
+    createDisposableRandomSession: async () => {
       await wait();
-      return mintStreetSession();
+      return mintDisposableSession();
     },
 
-    createStreetRandomSession: async () => {
-      await wait();
-      return mintStreetSession();
-    },
-
-    loginStreetSession: async (username, password) => {
+    loginDisposableSession: async (username, password) => {
       await wait();
       const name = normalizeUsername(username);
       const stored = streetPasswords.get(name);
@@ -385,7 +380,7 @@ export function createMockApiClient(options: MockApiOptions = {}): MockApiClient
         : new Date(Date.now() + 7 * 24 * 60 * 60 * 1000).toISOString();
       mockAccount = {
         username: name,
-        kind: "street",
+        kind: "disposable",
         accountExpiresAt,
         needsUsername: false,
       };

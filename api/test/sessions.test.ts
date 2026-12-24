@@ -38,7 +38,7 @@ type GuestSessionResponse = {
 
 type AccountProfile = {
   username: string | null;
-  kind: "street" | "linked";
+  kind: "disposable" | "linked";
   accountExpiresAt: string | null;
   needsUsername: boolean;
 };
@@ -93,7 +93,7 @@ function guestRequest(method: string, path: string, token?: string, body?: unkno
 }
 
 async function createGuest(): Promise<GuestSessionResponse> {
-  const response = await guestRequest("POST", "/api/sessions/guest");
+  const response = await guestRequest("POST", "/api/sessions/disposable/random");
   expect(response.status).toBe(201);
   return (await response.json()) as GuestSessionResponse;
 }
@@ -174,7 +174,7 @@ describe("guest sessions", () => {
       UPSTASH_REDIS_REST_TOKEN: "redis-token",
     };
     const response = await app.request(
-      "http://localhost/api/sessions/guest",
+      "http://localhost/api/sessions/disposable/random",
       { method: "POST", headers: { "CF-Connecting-IP": "203.0.113.8" } },
       limited,
     );
@@ -184,10 +184,10 @@ describe("guest sessions", () => {
   });
 });
 
-describe("street names", () => {
+describe("disposable accounts", () => {
   it("lets bakaneko sign in with the shown password and rejects a wrong password generically", async () => {
     const minted = await createGuest();
-    const ok = await guestRequest("POST", "/api/sessions/street", undefined, {
+    const ok = await guestRequest("POST", "/api/sessions/disposable", undefined, {
       username: minted.username,
       password: minted.password,
     });
@@ -200,7 +200,7 @@ describe("street names", () => {
     const listed = await guestRequest("GET", "/api/entries", session.token);
     expect(listed.status).toBe(200);
 
-    const wrong = await guestRequest("POST", "/api/sessions/street", undefined, {
+    const wrong = await guestRequest("POST", "/api/sessions/disposable", undefined, {
       username: minted.username,
       password: "owuowu-nope",
     });
@@ -210,7 +210,7 @@ describe("street names", () => {
       message: "invalid username or password",
     });
 
-    const missing = await guestRequest("POST", "/api/sessions/street", undefined, {
+    const missing = await guestRequest("POST", "/api/sessions/disposable", undefined, {
       username: "no-such-user",
       password: "owuowu",
     });
@@ -225,7 +225,7 @@ describe("street names", () => {
     const profile = (await me.json()) as AccountProfile;
     expect(profile).toMatchObject({
       username: session.username,
-      kind: "street",
+      kind: "disposable",
       needsUsername: false,
     });
     expect(Date.parse(profile.accountExpiresAt ?? "")).toBeGreaterThan(Date.now());
@@ -233,7 +233,19 @@ describe("street names", () => {
     expect(JSON.stringify(profile)).not.toContain("clerkUserId");
   });
 
-  it("lets a linked Clerk user claim a recommended name and refuses a living street name", async () => {
+  it("does not keep street or guest session path aliases", async () => {
+    const streetMint = await guestRequest("POST", "/api/sessions/street/random");
+    const streetLogin = await guestRequest("POST", "/api/sessions/street", undefined, {
+      username: "bakaneko",
+      password: "unused-password-1",
+    });
+    const guestMint = await guestRequest("POST", "/api/sessions/guest");
+    expect(streetMint.status).toBe(401);
+    expect(streetLogin.status).toBe(401);
+    expect(guestMint.status).toBe(401);
+  });
+
+  it("lets a linked Clerk user claim a recommended name and refuses a living disposable nickname", async () => {
     const street = await createGuest();
     const me = await guestRequest("GET", "/api/me", "token_user_linked");
     expect(me.status).toBe(200);
@@ -292,7 +304,7 @@ describe("street names", () => {
     expect(response.headers.get("Access-Control-Allow-Origin")).toBe("http://localhost:5173");
   });
 
-  it("keeps unnamed street sessions usable and refuses a passwordless name claim", async () => {
+  it("keeps unnamed legacy street rows usable as disposable and refuses a passwordless name claim", async () => {
     const token = createGuestToken();
     const now = new Date().toISOString();
     const expiresAt = new Date(Date.now() + 24 * 60 * 60 * 1000).toISOString();
@@ -316,7 +328,7 @@ describe("street names", () => {
     expect(me.status).toBe(200);
     expect((await me.json()) as AccountProfile).toMatchObject({
       username: null,
-      kind: "street",
+      kind: "disposable",
       needsUsername: false,
     });
 
@@ -325,10 +337,10 @@ describe("street names", () => {
     expect(((await claimed.json()) as ErrorResponse).error.code).toBe("validation_error");
   });
 
-  it("rejects oversized street login bodies before parsing them as JSON", async () => {
+  it("rejects oversized disposable login bodies before parsing them as JSON", async () => {
     const oversized = "x".repeat(MAX_STREET_LOGIN_JSON_BODY_BYTES + 1);
     const response = await app.request(
-      "http://localhost/api/sessions/street",
+      "http://localhost/api/sessions/disposable",
       {
         method: "POST",
         headers: {
@@ -343,9 +355,9 @@ describe("street names", () => {
     expect(((await response.json()) as ErrorResponse).error.code).toBe("payload_too_large");
   });
 
-  it("rejects a street password that is too long without treating it as a valid login", async () => {
+  it("rejects a disposable password that is too long without treating it as a valid login", async () => {
     const minted = await createGuest();
-    const response = await guestRequest("POST", "/api/sessions/street", undefined, {
+    const response = await guestRequest("POST", "/api/sessions/disposable", undefined, {
       username: minted.username,
       password: "x".repeat(MAX_STREET_PASSWORD_LENGTH + 1),
     });
@@ -353,7 +365,7 @@ describe("street names", () => {
     expect(((await response.json()) as ErrorResponse).error.message).toBe("invalid username or password");
   });
 
-  it("rate-limits street login when Redis says the IP is over the cap", async () => {
+  it("rate-limits disposable login when Redis says the IP is over the cap", async () => {
     const fetchMock = vi.fn(async () =>
       new Response(JSON.stringify([{ result: 21 }, { result: 0 }]), { status: 200 }),
     );
@@ -365,7 +377,7 @@ describe("street names", () => {
       UPSTASH_REDIS_REST_TOKEN: "redis-token",
     };
     const response = await app.request(
-      "http://localhost/api/sessions/street",
+      "http://localhost/api/sessions/disposable",
       {
         method: "POST",
         headers: {
@@ -382,7 +394,7 @@ describe("street names", () => {
     vi.unstubAllGlobals();
   });
 
-  it("counts failed street logins per name and IP, not successful ones", async () => {
+  it("counts failed disposable logins per name and IP, not successful ones", async () => {
     const minted = await createGuest();
     const fetchMock = vi.fn(async () =>
       new Response(JSON.stringify([{ result: 1 }, { result: 1 }]), { status: 200 }),
@@ -396,7 +408,7 @@ describe("street names", () => {
     };
 
     const ok = await app.request(
-      "http://localhost/api/sessions/street",
+      "http://localhost/api/sessions/disposable",
       {
         method: "POST",
         headers: {
@@ -411,7 +423,7 @@ describe("street names", () => {
     expect(fetchMock).toHaveBeenCalledTimes(1);
 
     const wrong = await app.request(
-      "http://localhost/api/sessions/street",
+      "http://localhost/api/sessions/disposable",
       {
         method: "POST",
         headers: {

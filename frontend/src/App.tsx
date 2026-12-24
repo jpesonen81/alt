@@ -62,6 +62,7 @@ type Route =
   | { kind: "sign-up" }
   | { kind: "post"; id: string };
 type Feed = "own" | "public";
+type LoginTab = "disposable" | "persistent";
 type EntryForm = { title: string; body: string; mood: string; visibility: Visibility };
 
 const publishableKey = import.meta.env.VITE_CLERK_PUBLISHABLE_KEY?.trim();
@@ -116,6 +117,33 @@ function ImageFilePicker(props: { onFiles: (files: File[]) => void; disabled?: b
         }
       >
         Choose images
+      </button>
+    </div>
+  );
+}
+
+function LoginSwitch(props: { value: LoginTab; onChange: (value: LoginTab) => void }) {
+  return (
+    <div class="segmented-switch login-switch" role="tablist" aria-label="Sign-in method">
+      <button
+        id="login-tab-disposable"
+        type="button"
+        role="tab"
+        aria-controls="login-panel-disposable"
+        aria-selected={props.value === "disposable" ? "true" : "false"}
+        onClick={() => props.onChange("disposable")}
+      >
+        Disposable
+      </button>
+      <button
+        id="login-tab-persistent"
+        type="button"
+        role="tab"
+        aria-controls="login-panel-persistent"
+        aria-selected={props.value === "persistent" ? "true" : "false"}
+        onClick={() => props.onChange("persistent")}
+      >
+        Persistent
       </button>
     </div>
   );
@@ -234,7 +262,7 @@ function apiErrorMessage(error: ApiError): string {
     case "rate_limited":
       return "Too many requests. Wait a moment and try again.";
     case "network_error":
-      return "Could not reach the API. Check VITE_API_BASE_URL and network access.";
+      return "Could not reach the diary. Check your connection and try again.";
     default:
       return "That request could not be completed right now. Please try again.";
   }
@@ -281,6 +309,7 @@ export default function App() {
   const [guestError, setGuestError] = createSignal<string | null>(null);
   const [streetUsername, setStreetUsername] = createSignal("");
   const [streetPassword, setStreetPassword] = createSignal("");
+  const [loginTab, setLoginTab] = createSignal<LoginTab>("disposable");
   const [account, setAccount] = createSignal<AccountProfile | null>(null);
   const [accountLoading, setAccountLoading] = createSignal(false);
   const [accountError, setAccountError] = createSignal<string | null>(null);
@@ -328,6 +357,12 @@ export default function App() {
   const streetClock = createMemo(() =>
     remainingStreetLabel(account()?.accountExpiresAt ?? guestSession()?.accountExpiresAt),
   );
+  const accountGate = createMemo(() => {
+    if (!useRealApi || !signedIn() || sessionIdentity() === "demo") return false;
+    if (account()?.needsUsername) return true;
+    if (accountError() && !account()) return true;
+    return accountLoading() && !account() && !guestSession()?.username;
+  });
   const currentPostId = createMemo(() => {
     const current = route();
     return current.kind === "post" ? current.id : null;
@@ -573,8 +608,15 @@ export default function App() {
   );
 
   createEffect(
-    () => [clerk(), clerkUser(), clerkLoading(), route()] as const,
-    ([instance, user, loading, currentRoute]) => {
+    () => route().kind,
+    (kind) => {
+      if (kind === "sign-up") setLoginTab("persistent");
+    },
+  );
+
+  createEffect(
+    () => [clerk(), clerkUser(), clerkLoading(), route(), loginTab()] as const,
+    ([instance, user, loading, currentRoute, tab]) => {
       const node = signInMount;
       if (loading || !instance || !node) return;
 
@@ -588,7 +630,7 @@ export default function App() {
         clerkMounted = null;
       };
 
-      if (user) {
+      if (user || tab !== "persistent") {
         unmountClerk();
         return;
       }
@@ -971,11 +1013,11 @@ export default function App() {
   };
 
   const handleRandomCreds = async () => {
-    if (!useRealApi || guestLoading()) return;
+    if (guestLoading()) return;
     setGuestError(null);
     setGuestLoading(true);
     try {
-      const session = await api().createStreetRandomSession();
+      const session = await api().createDisposableRandomSession();
       const { password, ...stored } = session;
       persistStreetSession(stored);
       setRevealedCreds({ username: session.username, password });
@@ -983,7 +1025,7 @@ export default function App() {
       setStreetPassword("");
     } catch (error) {
       const apiError = asApiError(error);
-      setGuestError(apiError ? apiErrorMessage(apiError) : "Could not start a street diary.");
+      setGuestError(apiError ? apiErrorMessage(apiError) : "Could not start a disposable diary.");
     } finally {
       setGuestLoading(false);
     }
@@ -991,14 +1033,14 @@ export default function App() {
 
   const handleStreetLogin = async (event: SubmitEvent) => {
     event.preventDefault();
-    if (!useRealApi || guestLoading()) return;
+    if (guestLoading()) return;
     const form = event.currentTarget as HTMLFormElement;
     if (!form.reportValidity()) return;
     setGuestError(null);
     setGuestLoading(true);
     try {
       const username = normalizeUsername(streetUsername());
-      const session = await api().loginStreetSession(username, streetPassword());
+      const session = await api().loginDisposableSession(username, streetPassword());
       persistStreetSession({
         ...session,
         username: session.username ?? username,
@@ -1007,9 +1049,9 @@ export default function App() {
     } catch (error) {
       const apiError = asApiError(error);
       if (apiError?.code === "unauthorized") {
-        setGuestError("Invalid username or password.");
+        setGuestError("Invalid nickname or password.");
       } else {
-        setGuestError(apiError ? apiErrorMessage(apiError) : "Could not sign in with that street name.");
+        setGuestError(apiError ? apiErrorMessage(apiError) : "Could not sign in with that nickname.");
       }
     } finally {
       setGuestLoading(false);
@@ -1094,7 +1136,7 @@ export default function App() {
     setDemoSignedIn(false);
     setEmail("");
     setPassword("");
-    queueMicrotask(() => document.getElementById("email")?.focus());
+    queueMicrotask(() => document.getElementById("nickname")?.focus());
   };
 
   return (
@@ -1102,163 +1144,240 @@ export default function App() {
       when={currentPostId()}
       fallback={
         <main class="page-shell">
-          <Show when={!signedIn()}>
-            <header class="wordmark" aria-label="munjuttu home">
-              <span class="wordmark-mark" aria-hidden="true">
-                m
-              </span>
-              <span>munjuttu</span>
-            </header>
+          <Show when={signedIn() && accountGate()}>
+            <section class="auth-card" aria-labelledby="account-gate-title">
+              <Switch>
+                <Match when={account()?.needsUsername}>
+                  <div>
+                    <div class="eyebrow">
+                      <span class="eyebrow-dot" />
+                      A name that stays
+                    </div>
+                    <h1 id="account-gate-title">Choose your name.</h1>
+                    <p class="intro">
+                      We suggested one from GitHub. You can edit it; once claimed it stays.
+                    </p>
+                    <form class="auth-form" onSubmit={(event) => void handleClaimUsername(event)}>
+                      <label for="claim-username">Username</label>
+                      <input
+                        id="claim-username"
+                        name="claim-username"
+                        type="text"
+                        autocomplete="username"
+                        spellcheck={false}
+                        required
+                        minlength={3}
+                        maxlength={32}
+                        value={claimName()}
+                        onInput={(e) => setClaimName(e.currentTarget.value)}
+                      />
+                      <button class="primary-button" type="submit" disabled={claimLoading()}>
+                        {claimLoading() ? "Saving…" : "Keep this name"}
+                      </button>
+                    </form>
+                    <Show when={claimError()}>
+                      <p class="error-note" role="alert">{claimError()}</p>
+                    </Show>
+                  </div>
+                </Match>
+                <Match when={accountError() && !account()}>
+                  <div>
+                    <div class="eyebrow">
+                      <span class="eyebrow-dot" />
+                      Hold on
+                    </div>
+                    <h1 id="account-gate-title">Couldn't open this diary.</h1>
+                    <p class="error-note" role="alert">{accountError()}</p>
+                    <button
+                      class="primary-button"
+                      type="button"
+                      onClick={retryAccount}
+                      disabled={accountLoading()}
+                    >
+                      {accountLoading() ? "Trying…" : "Try again"}
+                    </button>
+                  </div>
+                </Match>
+                <Match when={true}>
+                  <div>
+                    <h1 id="account-gate-title">Opening your diary.</h1>
+                    <p class="status-note" role="status">Loading account…</p>
+                  </div>
+                </Match>
+              </Switch>
+              <button class="link-button gate-sign-out" type="button" onClick={() => void handleSignOut()}>
+                Sign out
+              </button>
+            </section>
           </Show>
 
           <Show
-            when={signedIn()}
+            when={signedIn() && !accountGate()}
             fallback={
+              <Show when={!signedIn()}>
               <section class="auth-card" aria-labelledby="login-title">
                 <div class="eyebrow">
                   <span class="eyebrow-dot" />
                   A little space for you
                 </div>
                 <h1 id="login-title">
-                  {route().kind === "sign-up" ? "Create your account." : "Welcome back."}
+                  {loginTab() === "disposable"
+                    ? "A disposable week."
+                    : route().kind === "sign-up"
+                      ? "Create your account."
+                      : "Welcome back."}
                 </h1>
                 <p class="intro">
-                  {route().kind === "sign-up"
-                    ? "Start a private diary, then share only what you choose."
-                    : "Pick up where your thoughts left off."}
+                  {loginTab() === "disposable"
+                    ? "A unique nickname for seven days. If you generate one, write the password down — it's shown once."
+                    : route().kind === "sign-up"
+                      ? "Start a private diary, then share only what you choose."
+                      : "Pick up where your thoughts left off."}
                 </p>
 
-                <Show when={clerkEnabled}>
-                  <Show
-                    when={!clerkLoading()}
-                    fallback={<p class="status-note" role="status">Loading sign-in…</p>}
-                  >
-                    <Show
-                      when={!clerkError()}
-                      fallback={
-                        <p class="error-note" role="alert">
-                          Clerk could not be loaded. Check the publishable key and network access.
-                          <br />
-                          <span>{clerkError()}</span>
-                        </p>
-                      }
-                    >
-                      <div
-                        class="clerk-mount"
-                        ref={signInMount}
-                        aria-label={route().kind === "sign-up" ? "Clerk sign up" : "Clerk sign in"}
-                      />
-                      <p class="prototype-note">
-                        Clerk draft: this UI mounts Clerk sign-in when <code>VITE_CLERK_PUBLISHABLE_KEY</code> is set.
-                        The API must verify Clerk tokens and derive the user ID server-side.
-                      </p>
-                    </Show>
-                  </Show>
-                </Show>
+                <LoginSwitch value={loginTab()} onChange={setLoginTab} />
 
-                <Show when={!clerkEnabled}>
-                  <form class="auth-form" onSubmit={handleDemoSubmit}>
-                    <label for="email">Email address</label>
+                <div
+                  id="login-panel-disposable"
+                  class="login-panel disposable-auth"
+                  role="tabpanel"
+                  aria-labelledby="login-tab-disposable"
+                  hidden={loginTab() !== "disposable"}
+                >
+                  <form class="auth-form disposable-auth-form" onSubmit={(event) => void handleStreetLogin(event)}>
+                    <label for="nickname">Nickname</label>
                     <input
-                      id="email"
-                      name="email"
-                      type="email"
+                      id="nickname"
+                      name="nickname"
+                      type="text"
                       autocomplete="username"
-                      placeholder="you@example.com"
+                      spellcheck={false}
+                      placeholder="bakaneko"
                       required
-                      value={email()}
-                      onInput={(e) => setEmail(e.currentTarget.value)}
+                      minlength={3}
+                      maxlength={32}
+                      value={streetUsername()}
+                      onInput={(e) => setStreetUsername(e.currentTarget.value)}
                     />
-
-                    <div class="password-label">
-                      <label for="password">Password</label>
-                      <span class="quiet-note">Your account stays yours</span>
-                    </div>
+                    <label for="disposable-password">Password</label>
                     <input
-                      id="password"
+                      id="disposable-password"
                       name="password"
                       type="password"
                       autocomplete="current-password"
                       placeholder="Enter your password"
                       required
-                      value={password()}
-                      onInput={(e) => setPassword(e.currentTarget.value)}
+                      value={streetPassword()}
+                      onInput={(e) => setStreetPassword(e.currentTarget.value)}
                     />
-
-                    <button class="primary-button" type="submit">
-                      Sign in <span aria-hidden="true">→</span>
+                    <button class="primary-button" type="submit" disabled={guestLoading()}>
+                      {guestLoading() ? "Signing in…" : "Sign in"}
                     </button>
                   </form>
+                  <button
+                    class="secondary-button"
+                    type="button"
+                    disabled={guestLoading()}
+                    onClick={() => void handleRandomCreds()}
+                  >
+                    {guestLoading() ? "Generating…" : "Generate at random"}
+                  </button>
+                  <Show when={guestError()}>
+                    <p class="error-note" role="alert">{guestError()}</p>
+                  </Show>
+                </div>
 
-                  <p class="prototype-note">
-                    Frontend preview: any valid email and non-empty password will continue.
-                    Set <code>VITE_CLERK_PUBLISHABLE_KEY</code> to mount Clerk sign-in instead.
-                  </p>
-                  <p class="signup-prompt">
-                    New to munjuttu? <a href="#email">Create an account</a>
-                  </p>
-                </Show>
+                <div
+                  id="login-panel-persistent"
+                  class="login-panel"
+                  role="tabpanel"
+                  aria-labelledby="login-tab-persistent"
+                  hidden={loginTab() !== "persistent"}
+                >
+                  <Show when={clerkEnabled}>
+                    <Show
+                      when={!clerkLoading()}
+                      fallback={<p class="status-note" role="status">Loading sign-in…</p>}
+                    >
+                      <Show
+                        when={!clerkError()}
+                        fallback={
+                          <p class="error-note" role="alert">
+                            Clerk could not be loaded. Check the publishable key and network access.
+                            <br />
+                            <span>{clerkError()}</span>
+                          </p>
+                        }
+                      >
+                        <div
+                          class="clerk-mount"
+                          ref={signInMount}
+                          aria-label={route().kind === "sign-up" ? "Clerk sign up" : "Clerk sign in"}
+                        />
+                      </Show>
+                    </Show>
+                  </Show>
 
-                <Show when={useRealApi}>
-                  <div class="guest-continue">
-                    <p class="auth-divider">or</p>
-                    <form class="auth-form street-auth-form" onSubmit={(event) => void handleStreetLogin(event)}>
-                      <label for="street-username">Street name</label>
+                  <Show when={!clerkEnabled}>
+                    <form class="auth-form" onSubmit={handleDemoSubmit}>
+                      <label for="email">Email address</label>
                       <input
-                        id="street-username"
-                        name="street-username"
-                        type="text"
+                        id="email"
+                        name="email"
+                        type="email"
                         autocomplete="username"
-                        spellcheck={false}
-                        placeholder="bakaneko"
+                        placeholder="you@example.com"
                         required
-                        minlength={3}
-                        maxlength={32}
-                        value={streetUsername()}
-                        onInput={(e) => setStreetUsername(e.currentTarget.value)}
+                        value={email()}
+                        onInput={(e) => setEmail(e.currentTarget.value)}
                       />
-                      <label for="street-password">Password</label>
+
+                      <div class="password-label">
+                        <label for="password">Password</label>
+                        <span class="quiet-note">Your account stays yours</span>
+                      </div>
                       <input
-                        id="street-password"
-                        name="street-password"
+                        id="password"
+                        name="password"
                         type="password"
                         autocomplete="current-password"
-                        placeholder="Street password"
+                        placeholder="Enter your password"
                         required
-                        value={streetPassword()}
-                        onInput={(e) => setStreetPassword(e.currentTarget.value)}
+                        value={password()}
+                        onInput={(e) => setPassword(e.currentTarget.value)}
                       />
-                      <button class="primary-button" type="submit" disabled={guestLoading()}>
-                        {guestLoading() ? "Signing in…" : "Sign in with street name"}
+
+                      <button class="primary-button" type="submit">
+                        Sign in <span aria-hidden="true">→</span>
                       </button>
                     </form>
-                    <button
-                      class="secondary-button"
-                      type="button"
-                      disabled={guestLoading()}
-                      onClick={() => void handleRandomCreds()}
-                    >
-                      {guestLoading() ? "Minting a street name…" : "Random creds"}
-                    </button>
-                    <p class="quiet-note">
-                      Random creds gives you a unique name and a password shown once. That street name lasts a week.
+
+                    <p class="prototype-note">
+                      Frontend preview: any valid email and non-empty password will continue.
+                      Set <code>VITE_CLERK_PUBLISHABLE_KEY</code> to mount Clerk sign-in instead.
                     </p>
-                    <Show when={guestError()}>
-                      <p class="error-note" role="alert">{guestError()}</p>
-                    </Show>
-                  </div>
-                </Show>
+                    <p class="signup-prompt">
+                      New to munjuttu? <a href="#email">Create an account</a>
+                    </p>
+                  </Show>
+                </div>
               </section>
+              </Show>
           }
           >
             <section class="diary-home" aria-labelledby="welcome-title" aria-live="polite">
               <div class="diary-chrome">
                 <header class="diary-head">
-                  <h1 id="welcome-title" ref={welcomeTitle} tabindex={-1}>
-                    {account()?.username
-                      || guestSession()?.username
-                      || (!guestSession() && clerkUser() ? userName() : "Your diary")}
-                  </h1>
+                  <div class="diary-title">
+                    <h1 id="welcome-title" ref={welcomeTitle} tabindex={-1}>
+                      {account()?.username
+                        || guestSession()?.username
+                        || (!guestSession() && clerkUser() ? userName() : "Your diary")}
+                    </h1>
+                    <Show when={streetClock()}>
+                      <p class="quiet-note" role="status">{streetClock()}</p>
+                    </Show>
+                  </div>
                   <div class="diary-head-tools">
                     <Show when={useRealtime}>
                       <p
@@ -1302,77 +1421,28 @@ export default function App() {
 
               <Show when={revealedCreds()}>
                 {(creds) => (
-                  <section class="credentials-card" aria-label="Street credentials shown once">
-                    <p class="status-note" role="status">
-                      Write these down. This password is shown once.
-                    </p>
-                    <p>
-                      Name: <code>{creds().username}</code>
-                    </p>
-                    <p>
-                      Password: <code>{creds().password}</code>
-                    </p>
-                    <button class="link-button" type="button" onClick={() => setRevealedCreds(null)}>
+                  <section class="credentials-card" aria-labelledby="credentials-title">
+                    <h2 id="credentials-title">Write these down</h2>
+                    <p class="intro">This password is shown once.</p>
+                    <dl class="credential-list">
+                      <div>
+                        <dt>Nickname</dt>
+                        <dd><code>{creds().username}</code></dd>
+                      </div>
+                      <div>
+                        <dt>Password</dt>
+                        <dd><code>{creds().password}</code></dd>
+                      </div>
+                    </dl>
+                    <button class="secondary-button compact-button" type="button" onClick={() => setRevealedCreds(null)}>
                       I saved them
                     </button>
                   </section>
                 )}
               </Show>
 
-              <Show when={streetClock()}>
-                <p class="quiet-note" role="status">{streetClock()}</p>
-              </Show>
-
               <Show when={status()}>
                 <p class="status-note" role="status">{status()}</p>
-              </Show>
-
-              <Show when={accountLoading()}>
-                <p class="status-note" role="status">Loading account…</p>
-              </Show>
-
-              <Show when={accountError() && !account()}>
-                <div>
-                  <p class="error-note" role="alert">{accountError()}</p>
-                  <button
-                    class="secondary-button compact-button"
-                    type="button"
-                    onClick={retryAccount}
-                    disabled={accountLoading()}
-                  >
-                    Try again
-                  </button>
-                </div>
-              </Show>
-
-              <Show when={account()?.needsUsername}>
-                <section class="claim-card" aria-labelledby="claim-title">
-                  <h2 id="claim-title">Choose a unique name</h2>
-                  <p class="intro">
-                    Linked accounts need a living username. We suggested one from your GitHub handle, name, or email. You can edit it; once claimed it stays.
-                  </p>
-                  <form class="auth-form" onSubmit={(event) => void handleClaimUsername(event)}>
-                    <label for="claim-username">Username</label>
-                    <input
-                      id="claim-username"
-                      name="claim-username"
-                      type="text"
-                      autocomplete="username"
-                      spellcheck={false}
-                      required
-                      minlength={3}
-                      maxlength={32}
-                      value={claimName()}
-                      onInput={(e) => setClaimName(e.currentTarget.value)}
-                    />
-                    <button class="primary-button" type="submit" disabled={claimLoading()}>
-                      {claimLoading() ? "Claiming…" : "Claim this name"}
-                    </button>
-                  </form>
-                  <Show when={claimError()}>
-                    <p class="error-note" role="alert">{claimError()}</p>
-                  </Show>
-                </section>
               </Show>
 
               <Show when={!useRealApi}>

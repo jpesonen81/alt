@@ -29,11 +29,9 @@ import type { EntryDatabase } from "./entries";
 export const CLERK_IDENTITY_PROVIDER = "clerk";
 export const PASSWORD_IDENTITY_PROVIDER = "password";
 export const PRINCIPAL_KIND_LINKED = "linked";
+export const PRINCIPAL_KIND_DISPOSABLE = "disposable";
+/** Stored as `street` on rows minted before disposable. */
 export const PRINCIPAL_KIND_STREET = "street";
-/** @deprecated Use PRINCIPAL_KIND_LINKED */
-export const PRINCIPAL_KIND_CLERK = PRINCIPAL_KIND_LINKED;
-/** @deprecated Use PRINCIPAL_KIND_STREET */
-export const PRINCIPAL_KIND_GUEST = PRINCIPAL_KIND_STREET;
 
 export const STREET_ACCOUNT_TTL_MS = 7 * 24 * 60 * 60 * 1000;
 export const STREET_SESSION_TTL_MS = 24 * 60 * 60 * 1000;
@@ -47,7 +45,7 @@ export type WorkerSessionRecord = {
   expiresAt: string;
 };
 
-export type StreetRandomSessionRecord = WorkerSessionRecord & {
+export type DisposableRandomSessionRecord = WorkerSessionRecord & {
   username: string;
   password: string;
   accountExpiresAt: string;
@@ -55,15 +53,21 @@ export type StreetRandomSessionRecord = WorkerSessionRecord & {
 
 export type AccountProfile = {
   username: string | null;
-  kind: "street" | "linked";
+  kind: "disposable" | "linked";
   accountExpiresAt: string | null;
   needsUsername: boolean;
 };
 
-export type GuestSessionRecord = WorkerSessionRecord;
+function isLinkedKind(kind: string): boolean {
+  return kind === PRINCIPAL_KIND_LINKED || kind === "clerk";
+}
 
-function accountKind(kind: string): "street" | "linked" {
-  return kind === PRINCIPAL_KIND_LINKED || kind === "clerk" ? "linked" : "street";
+function isDisposableKind(kind: string): boolean {
+  return !isLinkedKind(kind);
+}
+
+function accountKind(kind: string): "disposable" | "linked" {
+  return isLinkedKind(kind) ? "linked" : "disposable";
 }
 
 export function toAccountProfile(principal: Principal): AccountProfile {
@@ -163,10 +167,10 @@ async function allocateGeneratedUsername(db: PrincipalReader): Promise<string> {
     const candidate = nextUsernameCandidate(generateStreetUsername(), attempt);
     if (!(await usernameTaken(db, candidate))) return candidate;
   }
-  throw new Error("Could not allocate a unique street username.");
+  throw new Error("Could not allocate a unique disposable nickname.");
 }
 
-export async function createStreetRandomSession(db: EntryDatabase): Promise<StreetRandomSessionRecord> {
+export async function createDisposableRandomSession(db: EntryDatabase): Promise<DisposableRandomSessionRecord> {
   const now = isoTimestamp();
   const principalId = createPrincipalId();
   const password = generateStreetPassword();
@@ -177,7 +181,7 @@ export async function createStreetRandomSession(db: EntryDatabase): Promise<Stre
     const name = await allocateGeneratedUsername(tx);
     await tx.insert(principals).values({
       id: principalId,
-      kind: PRINCIPAL_KIND_STREET,
+      kind: PRINCIPAL_KIND_DISPOSABLE,
       username: name,
       createdAt: now,
       expiresAt: accountExpiresAt,
@@ -203,18 +207,7 @@ export async function createStreetRandomSession(db: EntryDatabase): Promise<Stre
   return { ...session, username, password, accountExpiresAt };
 }
 
-/** @deprecated Random creds replaced unnamed guests. */
-export async function createGuestSession(db: EntryDatabase): Promise<GuestSessionRecord> {
-  const created = await createStreetRandomSession(db);
-  return {
-    sessionId: created.sessionId,
-    principalId: created.principalId,
-    token: created.token,
-    expiresAt: created.expiresAt,
-  };
-}
-
-export async function loginStreetSession(
+export async function loginDisposableSession(
   db: EntryDatabase,
   rawUsername: string,
   password: string,
@@ -244,7 +237,7 @@ export async function loginStreetSession(
     ? { salt: row.credential.salt, hash: row.credential.hash, iterations: row.credential.iterations }
     : dummy;
   const ok = await verifyPassword(password, record);
-  if (!row || accountKind(row.principal.kind) !== "street" || !ok) return null;
+  if (!row || !isDisposableKind(row.principal.kind) || !ok) return null;
   return insertSession(db, row.principal.id, STREET_SESSION_TTL_MS);
 }
 

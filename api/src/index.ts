@@ -27,8 +27,8 @@ app.get("/", (c) => {
       "/health/live",
       "/health/ready",
       "/api/entries (auth required)",
-      "/api/sessions/street/random",
-      "/api/sessions/street",
+      "/api/sessions/disposable/random",
+      "/api/sessions/disposable",
       "/api/me",
       "/api/posts/:id",
       "/api/posts/random",
@@ -51,13 +51,11 @@ function isPublicPostRead(method: string, pathname: string): boolean {
 function isUnauthenticatedSessionCreate(method: string, pathname: string): boolean {
   return (
     method === "POST" &&
-    (pathname === "/api/sessions/guest" ||
-      pathname === "/api/sessions/street" ||
-      pathname === "/api/sessions/street/random")
+    (pathname === "/api/sessions/disposable" || pathname === "/api/sessions/disposable/random")
   );
 }
 
-// Public post reads and street session creation skip auth.
+// Public post reads and disposable session creation skip auth.
 // Every other /api/* route still requires a verified Clerk or Worker session.
 app.use("/api/*", async (c, next) => {
   const pathname = new URL(c.req.url).pathname;

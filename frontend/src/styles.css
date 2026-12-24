@@ -78,29 +78,6 @@ select {
   padding-block-start: 0;
 }
 
-.wordmark {
-  display: flex;
-  align-items: center;
-  gap: var(--size-2);
-  color: var(--ink);
-  font-family: var(--font-diary);
-  font-size: var(--font-size-2);
-  font-weight: var(--font-weight-6);
-  letter-spacing: var(--font-letterspacing-0);
-}
-
-.wordmark-mark {
-  display: grid;
-  width: var(--size-7);
-  height: var(--size-7);
-  place-items: center;
-  border-radius: var(--radius-2) var(--radius-2) var(--radius-2) var(--radius-1);
-  background: var(--green);
-  color: var(--stone-0);
-  font-family: var(--font-diary);
-  font-size: var(--font-size-2);
-}
-
 .auth-card {
   width: 100%;
   margin-block: auto;
@@ -243,38 +220,44 @@ select:focus {
   font-size: var(--font-size-1);
 }
 
-.auth-divider {
-  display: flex;
-  align-items: center;
-  gap: var(--size-2);
-  margin-block: var(--size-fluid-2);
-  color: var(--quiet);
-  font-size: var(--font-size-1);
+.login-switch {
+  flex: none;
+  width: 100%;
+  margin-block: var(--size-5) var(--size-3);
 }
 
-.auth-divider::before,
-.auth-divider::after {
-  content: "";
-  flex: 1 1 0;
-  border-block-start: var(--border-size-1) solid var(--line);
-}
-
-.guest-continue {
+.login-panel {
   display: grid;
-  gap: var(--size-2);
+  gap: var(--size-3);
 }
 
-.guest-continue .secondary-button {
+.login-panel[hidden] {
+  display: none;
+}
+
+.login-panel .auth-form {
+  margin-top: 0;
+}
+
+.disposable-auth {
+  display: grid;
+  gap: var(--size-3);
+}
+
+.disposable-auth-form {
+  margin-top: 0;
+}
+
+.disposable-auth .secondary-button {
   width: 100%;
   margin-top: 0;
 }
 
-.street-auth-form {
-  margin-top: 0;
+.gate-sign-out {
+  margin-top: var(--size-8);
 }
 
-.credentials-card,
-.claim-card {
+.credentials-card {
   display: grid;
   gap: var(--size-3);
   margin-block: var(--size-fluid-2);
@@ -284,6 +267,37 @@ select:focus {
   background: var(--paper);
 }
 
+.credentials-card h2 {
+  margin: 0;
+  font-size: var(--font-size-3);
+  font-weight: var(--font-weight-5);
+}
+
+.credentials-card .intro {
+  margin: 0;
+}
+
+.credential-list {
+  display: grid;
+  gap: var(--size-3);
+  margin: 0;
+}
+
+.credential-list div {
+  display: grid;
+  gap: var(--size-1);
+}
+
+.credential-list dt {
+  color: var(--label);
+  font-size: var(--font-size-1);
+  font-weight: var(--font-weight-7);
+}
+
+.credential-list dd {
+  margin: 0;
+}
+
 .credentials-card code {
   display: inline-block;
   max-width: 100%;
@@ -291,8 +305,10 @@ select:focus {
   user-select: all;
 }
 
-.claim-card .intro {
-  margin: 0;
+.credentials-card .compact-button {
+  width: auto;
+  margin-top: var(--size-2);
+  justify-self: start;
 }
 
 .primary-button,
@@ -370,10 +386,6 @@ a:focus-visible,
   color: var(--danger);
 }
 
-.error-note + .compact-button {
-  margin-top: var(--size-3);
-}
-
 .signup-prompt {
   margin: var(--size-5) 0 0;
   color: var(--muted);
@@ -411,14 +423,22 @@ a:hover {
   border-bottom: var(--border-size-1) solid var(--line);
 }
 
-.diary-home h1 {
+.diary-title {
   min-width: 0;
   flex: 1 1 auto;
+}
+
+.diary-home h1 {
+  min-width: 0;
   margin: 0;
   overflow: hidden;
   font-size: var(--font-size-3);
   text-overflow: ellipsis;
   white-space: nowrap;
+}
+
+.diary-title .quiet-note {
+  margin: var(--size-1) 0 0;
 }
 
 .diary-head {
@@ -468,7 +488,8 @@ a:hover {
   font-weight: var(--font-weight-7);
 }
 
-.segmented-switch button[aria-checked="true"] {
+.segmented-switch button[aria-checked="true"],
+.segmented-switch button[aria-selected="true"] {
   background: var(--paper);
   color: var(--ink);
   box-shadow: var(--shadow-2);

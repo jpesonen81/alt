@@ -41,7 +41,7 @@ export function remainingStreetLabel(expiresAt: string | null | undefined, now =
   if (!expiresAt) return null;
   const remaining = Date.parse(expiresAt) - now;
   if (!Number.isFinite(remaining)) return null;
-  if (remaining <= 0) return "This street name has reached the end of its week.";
+  if (remaining <= 0) return "This nickname has reached the end of its week.";
   const days = Math.max(1, Math.ceil(remaining / (24 * 60 * 60 * 1000)));
-  return days === 1 ? "1 day left on this street name." : `${days} days left on this street name.`;
+  return days === 1 ? "1 day left on this nickname." : `${days} days left on this nickname.`;
 }

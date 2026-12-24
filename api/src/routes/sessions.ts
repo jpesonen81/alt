@@ -1,8 +1,8 @@
 import { Hono } from "hono";
 import { withDb } from "../db";
 import {
-  createStreetRandomSession,
-  loginStreetSession,
+  createDisposableRandomSession,
+  loginDisposableSession,
   revokeSessionByTokenHash,
   INVALID_STREET_LOGIN,
 } from "../db/principals";
@@ -19,7 +19,7 @@ import type { AuthVariables } from "../middleware/auth";
 
 export const sessionRoutes = new Hono<{ Bindings: EnvBindings; Variables: AuthVariables }>();
 
-const STREET_UNAVAILABLE = "Street accounts are not available yet.";
+const DISPOSABLE_UNAVAILABLE = "Disposable accounts are not available yet.";
 
 function requestIp(c: { req: { header(name: string): string | undefined } }): string {
   return streetClientIp({
@@ -27,10 +27,9 @@ function requestIp(c: { req: { header(name: string): string | undefined } }): st
   });
 }
 
-sessionRoutes.post("/street/random", (c) => mintStreet(c));
-sessionRoutes.post("/guest", (c) => mintStreet(c));
+sessionRoutes.post("/disposable/random", (c) => mintDisposable(c));
 
-async function mintStreet(c: {
+async function mintDisposable(c: {
   env: EnvBindings;
   req: { header(name: string): string | undefined };
   json: (body: unknown, status?: 201) => Response;
@@ -38,7 +37,7 @@ async function mintStreet(c: {
   const env = getEnv(c.env);
   await assertStreetMintAllowed(env, requestIp(c));
   try {
-    const created = await withDb(env, (db) => createStreetRandomSession(db));
+    const created = await withDb(env, (db) => createDisposableRandomSession(db));
     return c.json(
       {
         token: created.token,
@@ -52,13 +51,19 @@ async function mintStreet(c: {
     );
   } catch (error) {
     if (isMissingSchemaError(error)) {
-      throw new AppError(503, "internal_error", STREET_UNAVAILABLE);
+      throw new AppError(503, "internal_error", DISPOSABLE_UNAVAILABLE);
     }
     throw error;
   }
 }
 
-sessionRoutes.post("/street", async (c) => {
+sessionRoutes.post("/disposable", (c) => loginDisposable(c));
+
+async function loginDisposable(c: {
+  env: EnvBindings;
+  req: { header(name: string): string | undefined; raw: Request };
+  json: (body: unknown, status?: 201) => Response;
+}): Promise<Response> {
   const env = getEnv(c.env);
   const ip = requestIp(c);
   await assertStreetLoginAllowed(env, ip);
@@ -82,7 +87,7 @@ sessionRoutes.post("/street", async (c) => {
   }
 
   try {
-    const created = await withDb(env, (db) => loginStreetSession(db, username, password));
+    const created = await withDb(env, (db) => loginDisposableSession(db, username, password));
     if (!created) {
       await recordStreetLoginFailure(env, ip, username);
       throw new AppError(401, "unauthorized", INVALID_STREET_LOGIN);
@@ -98,14 +103,14 @@ sessionRoutes.post("/street", async (c) => {
   } catch (error) {
     if (error instanceof AppError) throw error;
     if (isMissingSchemaError(error)) {
-      throw new AppError(503, "internal_error", STREET_UNAVAILABLE);
+      throw new AppError(503, "internal_error", DISPOSABLE_UNAVAILABLE);
     }
     throw error;
   }
-});
+}
 
 sessionRoutes.delete("/current", async (c) => {
-  if (c.get("authKind") === "linked" || c.get("authKind") === "clerk") {
+  if (c.get("authKind") === "linked") {
     return c.body(null, 204);
   }
 
@@ -119,19 +124,14 @@ sessionRoutes.delete("/current", async (c) => {
   return c.body(null, 204);
 });
 
-sessionRoutes.all("/street/random", (c) => {
+sessionRoutes.all("/disposable/random", (c) => {
   c.header("Allow", "POST");
-  throw new AppError(405, "method_not_allowed", `Method ${c.req.method} is not supported for random street sessions.`);
+  throw new AppError(405, "method_not_allowed", `Method ${c.req.method} is not supported for random disposable sessions.`);
 });
 
-sessionRoutes.all("/street", (c) => {
+sessionRoutes.all("/disposable", (c) => {
   c.header("Allow", "POST");
-  throw new AppError(405, "method_not_allowed", `Method ${c.req.method} is not supported for street sessions.`);
-});
-
-sessionRoutes.all("/guest", (c) => {
-  c.header("Allow", "POST");
-  throw new AppError(405, "method_not_allowed", `Method ${c.req.method} is not supported for guest sessions.`);
+  throw new AppError(405, "method_not_allowed", `Method ${c.req.method} is not supported for disposable sessions.`);
 });
 
 sessionRoutes.all("/current", (c) => {

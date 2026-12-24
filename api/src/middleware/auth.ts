@@ -11,7 +11,7 @@ import { hashToken, isGuestToken } from "../lib/guestToken";
 import { isMissingSchemaError } from "../lib/schemaErrors";
 import type { AppVariables } from "./requestContext";
 
-export type AuthKind = "linked" | "street" | "clerk" | "guest";
+export type AuthKind = "linked" | "disposable";
 
 export type AuthVariables = AppVariables & {
   principalId: string;
@@ -50,7 +50,10 @@ export const requireAuth = (): MiddlewareHandler<{
         throw new AppError(401, "unauthorized", "Invalid or expired authentication token.");
       }
       c.set("principalId", session.principalId);
-      c.set("authKind", session.principal.kind === "linked" || session.principal.kind === "clerk" ? "linked" : "street");
+      c.set(
+        "authKind",
+        session.principal.kind === "linked" || session.principal.kind === "clerk" ? "linked" : "disposable",
+      );
       await next();
       return;
     }
@@ -77,6 +80,3 @@ export const requireAuth = (): MiddlewareHandler<{
     await next();
   };
 };
-
-/** @deprecated Use requireAuth. Clerk remains one accepted credential. */
-export const requireClerkAuth = requireAuth;

@@ -27,7 +27,7 @@ describe("usernames", () => {
 
   it("labels remaining street days without deleting", () => {
     const inTwoDays = new Date(Date.now() + 2 * 24 * 60 * 60 * 1000).toISOString();
-    expect(remainingStreetLabel(inTwoDays)).toBe("2 days left on this street name.");
+    expect(remainingStreetLabel(inTwoDays)).toBe("2 days left on this nickname.");
     expect(remainingStreetLabel(null)).toBeNull();
   });
 });
