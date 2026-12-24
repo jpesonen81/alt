@@ -6,6 +6,7 @@ import {
   revokeSessionByTokenHash,
   INVALID_STREET_LOGIN,
 } from "../db/principals";
+import { scheduleBurnCleanup } from "../lib/burnCleanup";
 import { getEnv, type EnvBindings } from "../lib/env";
 import { AppError } from "../lib/errors";
 import { getBearerToken } from "../lib/clerk";
@@ -31,6 +32,7 @@ sessionRoutes.post("/disposable/random", (c) => mintDisposable(c));
 
 async function mintDisposable(c: {
   env: EnvBindings;
+  executionCtx?: { waitUntil?: (promise: Promise<unknown>) => void };
   req: { header(name: string): string | undefined };
   json: (body: unknown, status?: 201) => Response;
 }): Promise<Response> {
@@ -38,6 +40,7 @@ async function mintDisposable(c: {
   await assertStreetMintAllowed(env, requestIp(c));
   try {
     const created = await withDb(env, (db) => createDisposableRandomSession(db));
+    await scheduleBurnCleanup(c, c.env, created.burned);
     return c.json(
       {
         token: created.token,
@@ -61,6 +64,7 @@ sessionRoutes.post("/disposable", (c) => loginDisposable(c));
 
 async function loginDisposable(c: {
   env: EnvBindings;
+  executionCtx?: { waitUntil?: (promise: Promise<unknown>) => void };
   req: { header(name: string): string | undefined; raw: Request };
   json: (body: unknown, status?: 201) => Response;
 }): Promise<Response> {
@@ -88,15 +92,17 @@ async function loginDisposable(c: {
 
   try {
     const created = await withDb(env, (db) => loginDisposableSession(db, username, password));
-    if (!created) {
+    if (!created.ok) {
+      await scheduleBurnCleanup(c, c.env, created.burned);
       await recordStreetLoginFailure(env, ip, username);
       throw new AppError(401, "unauthorized", INVALID_STREET_LOGIN);
     }
     return c.json(
       {
-        token: created.token,
-        sessionId: created.sessionId,
-        expiresAt: created.expiresAt,
+        token: created.session.token,
+        sessionId: created.session.sessionId,
+        expiresAt: created.session.expiresAt,
+        accountExpiresAt: created.accountExpiresAt,
       },
       201,
     );

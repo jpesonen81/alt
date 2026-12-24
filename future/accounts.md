@@ -10,17 +10,17 @@ Owner ids stay internal. The **username is the public handle**. Street is a week
 | --- | --- | --- |
 | How you get in | Username + password on the Worker | Clerk GitHub or GitLab |
 | Name | Unique while the account lives, then freed | Unique, kept |
-| Owner lifetime | Dies **seven days after creation** | Until the user deletes it |
+| Owner lifetime | Dies after **seven days of inactivity** | Until the user deletes it |
 | Data | Everything under that owner, then **hard-deleted** (posts, files, grants, comments they left on others, later types) | Kept until they delete the account |
 | Recovery | Password until expiry. After that, gone unless you exported or linked | OAuth |
 | Quota / abuse | Tight | Looser files |
 | Label | None. The UI should say it expires | **Linked**, not “supporter”. GitHub is not payment |
 
-Crack-dealer throwaway means the *account* dies. If you want to write and keep a diary, you get a linked account before the week is up. Linking in time keeps the owner and everything on it. Missing that window: the server deletes **everything under that name**, and only a download you already took remains.
+Crack-dealer throwaway means the *account* dies after it sits unused. If you want to write and keep a diary, you get a linked account. Linking while it still lives keeps the owner and everything on it. Miss that and go idle for a week: the server deletes **everything under that name**, and only a download you already took remains.
 
 Street death is total, not “their diary only.” The sweeper removes the principal and every row that points at it: entries, attachments, Blob objects, sessions, identities, password hashes, friend grants in either direction, and **comments (or later memos) they authored on other people’s posts**. Queries are never stored, so street death only drops the socket. Other people’s posts stay; the street user’s remarks on them vanish. Do not leave “deleted user” stubs: the name is about to be reusable, and a stub would be a ghost or a lie. Threads on linked diaries may gain holes. That is the cost of a throwaway mouth.
 
-The seven days are a **clock from creation**, not from last login. A sliding TTL would let someone maintain a diary on the street forever.
+The seven days are a **clock from last activity**, not from creation. Using the diary (sign-in or a write) pushes `expires_at` forward by seven days. Idle for a week and the account dies. Someone who keeps using a disposable nickname can keep that diary; that is the point.
 
 ## Export (categorical)
 
@@ -33,7 +33,7 @@ Every signed-in user can download **all of their stuff**: entries, images, and w
 - Export is a read of *your* rows. It is not a backup we keep. After a street owner dies, we cannot restore from our side.
 - Linked users get the same button. Deleting a linked account should offer the archive first.
 
-A street week without a working export is a trap. Do not ship street expiry until download works.
+A street week without a working export is a trap. Mention-burn shipped on `feat/data-defs` before download; export remains mandatory and is still missing.
 
 ## Public username (optional)
 
@@ -60,7 +60,7 @@ Friend lookup and public author resolve can **404**; those are “this person is
 - GitHub / GitLab beside that. No email code, no `/sign-up` email, no Google.
 - Street UI must show remaining time and **Download** / **Keep this diary** (GitHub/GitLab).
 
-Do not put street passwords through Clerk. The Worker already issues guest sessions; street accounts are that path with a name, a hashed password, and a `created_at + 7d` death. Clerk is OAuth only.
+Do not put street passwords through Clerk. The Worker already issues guest sessions; street accounts are that path with a name, a hashed password, and death after seven days of inactivity. Clerk is OAuth only.
 
 Do not treat password sharing as a feature. Two mouths, two names.
 
@@ -108,7 +108,7 @@ Miss the window, then sign in with GitHub: that is a **new** empty linked diary,
 
 - Store only a password hash. Never the password, never in logs, never in `payload`, never in the export zip.
 - Random creds: show once, copyable.
-- User-chosen: minimum length; no email reset. The screen should say the account dies in a week unless they link.
+- User-chosen: minimum length; no email reset. The screen should say the account dies after a week unused unless they link.
 - Worker-safe KDF (WebCrypto PBKDF2 is the honest POC). Per-row salt.
 
 ## Schema sketch (not applied)
@@ -119,13 +119,13 @@ Yes: **`expires_at` on principals**, nullable.
 principals.username     TEXT NOT NULL UNIQUE   -- among living rows
 principals.kind         'street' | 'linked'    -- auth/quota, not the death clock
 principals.created_at   TEXT NOT NULL
-principals.expires_at   TEXT                   -- street: set at create (now+7d); linked: NULL
+principals.expires_at   TEXT                   -- disposable: last activity + 7d; linked: NULL
 identities              street: provider='password', subject=username
                         linked: provider='clerk', subject=clerk user id
 password hashes         their own table
 ```
 
-Do not derive death as `created_at + 7d` in the sweeper. Stamp `expires_at` once at mint time so a later policy change does not shorten or extend people already on the street. Linked (and street that linked in time) store `NULL`. Sweeper: `WHERE expires_at IS NOT NULL AND expires_at <= now`. Index that column.
+Do not derive death as `created_at + 7d` in the sweeper. Stamp `expires_at` at mint as now+7d, then refresh it to now+7d on activity (sign-in or a diary write). Linked (and disposable that linked in time) store `NULL`. Sweeper: `WHERE expires_at IS NOT NULL AND expires_at <= now`. Index that column.
 
 `kind` stays about the door and quotas. `expires_at` is the warrant. Linking sets `kind=linked` and `expires_at=NULL`. Do not put this in `payload`. Session rows already have their own `expires_at`; that is the login, not the account.
 

@@ -55,7 +55,7 @@ If we want email users to be as disposable as guests, say that as the product: M
 
 ## Open
 
-1. Is a Clerk sign-in a key to a durable diary, or only a way to start a session? **Linked GitHub/GitLab is the durable diary. Street dies seven days after creation unless linked. See [`accounts.md`](./accounts.md).**
+1. Is a Clerk sign-in a key to a durable diary, or only a way to start a session? **Linked GitHub/GitLab is the durable diary. Disposable dies after seven days of inactivity unless linked. See [`accounts.md`](./accounts.md).**
 2. Should guest and Clerk workspaces have the same durability, or is guest the throwaway mode? **Guest becomes street: Random creds, unique name, week clock, hard delete. Export is mandatory.**
 3. Do friend grants bind to the owner (survive persona rotation) or to a rotatable persona (go dark when it rotates)? **Bind to owner. Street death deletes grants, posts, files, and comments they authored anywhere. The username may be reused by a new owner afterward.**
 4. When, if ever, is an owner id shown to a client? **Query frames:** sender principal id, target principal id, payload. That is the routing key; see [`realtime-queries.md`](./realtime-queries.md). **Everywhere else:** never. Grant-create, public posts, and export stay on living username. The UI still types a username; the socket frame does not.

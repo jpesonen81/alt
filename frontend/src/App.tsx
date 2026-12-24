@@ -1229,7 +1229,7 @@ export default function App() {
                 </h1>
                 <p class="intro">
                   {loginTab() === "disposable"
-                    ? "A unique nickname for seven days. If you generate one, write the password down — it's shown once."
+                    ? "A unique nickname. Seven days unused, and it's gone. If you generate one, write the password down — it's shown once."
                     : route().kind === "sign-up"
                       ? "Start a private diary, then share only what you choose."
                       : "Pick up where your thoughts left off."}

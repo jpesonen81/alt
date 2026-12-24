@@ -298,6 +298,31 @@ export function createMockApiClient(options: MockApiOptions = {}): MockApiClient
     needsUsername: true,
   };
 
+  function nextAccountExpiry(): string {
+    return new Date(Date.now() + 7 * 24 * 60 * 60 * 1000).toISOString();
+  }
+
+  function isExpiredDisposableAccount(expiresAt = mockAccount.accountExpiresAt): boolean {
+    return mockAccount.kind === "disposable" && Boolean(expiresAt) && Date.parse(expiresAt ?? "") <= Date.now();
+  }
+
+  function burnMockDisposable(): void {
+    const name = mockAccount.username;
+    if (name) streetPasswords.delete(name);
+    entries = [];
+    idempotency.clear();
+    mockAccount = { username: null, kind: "linked", accountExpiresAt: null, needsUsername: true };
+    lastPersonalId = null;
+    lastPublicId = null;
+    void clearImages();
+    save();
+  }
+
+  function slideDisposableClock(): void {
+    if (mockAccount.kind !== "disposable") return;
+    mockAccount = { ...mockAccount, accountExpiresAt: nextAccountExpiry() };
+  }
+
   function mintDisposableSession(): DisposableRandomSession {
     let username = `misty-mink-${10 + Math.floor(Math.random() * 90)}`;
     let attempt = 0;
@@ -306,7 +331,7 @@ export function createMockApiClient(options: MockApiOptions = {}): MockApiClient
       username = `misty-mink-${10 + Math.floor(Math.random() * 90)}`;
     }
     const password = `ok-${newId().replaceAll("-", "").slice(0, 12)}`;
-    const accountExpiresAt = new Date(Date.now() + 7 * 24 * 60 * 60 * 1000).toISOString();
+    const accountExpiresAt = nextAccountExpiry();
     streetPasswords.set(username, password);
     mockAccount = {
       username,
@@ -372,16 +397,17 @@ export function createMockApiClient(options: MockApiOptions = {}): MockApiClient
       await wait();
       const name = normalizeUsername(username);
       const stored = streetPasswords.get(name);
+      if (mockAccount.username === name && isExpiredDisposableAccount()) {
+        burnMockDisposable();
+        throw new ApiError(401, "unauthorized", "invalid username or password");
+      }
       if (!stored || stored !== password) {
         throw new ApiError(401, "unauthorized", "invalid username or password");
       }
-      const accountExpiresAt = mockAccount.username === name
-        ? mockAccount.accountExpiresAt ?? new Date(Date.now() + 7 * 24 * 60 * 60 * 1000).toISOString()
-        : new Date(Date.now() + 7 * 24 * 60 * 60 * 1000).toISOString();
       mockAccount = {
         username: name,
         kind: "disposable",
-        accountExpiresAt,
+        accountExpiresAt: nextAccountExpiry(),
         needsUsername: false,
       };
       return {
@@ -389,12 +415,16 @@ export function createMockApiClient(options: MockApiOptions = {}): MockApiClient
         sessionId: newId(),
         expiresAt: new Date(Date.now() + 24 * 60 * 60 * 1000).toISOString(),
         username: name,
-        accountExpiresAt,
+        accountExpiresAt: mockAccount.accountExpiresAt ?? nextAccountExpiry(),
       };
     },
 
     getAccount: async () => {
       await wait();
+      if (isExpiredDisposableAccount()) {
+        burnMockDisposable();
+        throw new ApiError(401, "unauthorized", "Invalid or expired authentication token.");
+      }
       return mockAccount;
     },
 
@@ -424,6 +454,10 @@ export function createMockApiClient(options: MockApiOptions = {}): MockApiClient
 
     listEntries: async (listOptions: ListEntriesOptions = {}): Promise<EntryListResponse> => {
       await wait();
+      if (isExpiredDisposableAccount()) {
+        burnMockDisposable();
+        throw new ApiError(401, "unauthorized", "Invalid or expired authentication token.");
+      }
       const sorted = sortEntries(entries);
       const offset = listOptions.cursor ? Number.parseInt(listOptions.cursor, 10) : 0;
       const start = Number.isFinite(offset) && offset > 0 ? offset : 0;
@@ -435,6 +469,10 @@ export function createMockApiClient(options: MockApiOptions = {}): MockApiClient
 
     getEntry: async (id) => {
       await wait();
+      if (isExpiredDisposableAccount()) {
+        burnMockDisposable();
+        throw new ApiError(401, "unauthorized", "Invalid or expired authentication token.");
+      }
       const entry = findEntry(id);
       if (!entry) throw new ApiError(404, "not_found", "Entry not found.");
       return entry;
@@ -442,6 +480,10 @@ export function createMockApiClient(options: MockApiOptions = {}): MockApiClient
 
     getRandomPersonalPost: async () => {
       await wait();
+      if (isExpiredDisposableAccount()) {
+        burnMockDisposable();
+        throw new ApiError(401, "unauthorized", "Invalid or expired authentication token.");
+      }
       const picked = pickDifferent(sortEntries(entries), lastPersonalId);
       lastPersonalId = picked?.id ?? null;
       return picked;
@@ -449,6 +491,10 @@ export function createMockApiClient(options: MockApiOptions = {}): MockApiClient
 
     getRandomPublicPost: async () => {
       await wait();
+      if (isExpiredDisposableAccount()) {
+        burnMockDisposable();
+        return null;
+      }
       const publicPosts = sortEntries(entries)
         .filter((entry) => entry.visibility === "public")
         .map(toPublicPost);
@@ -459,6 +505,11 @@ export function createMockApiClient(options: MockApiOptions = {}): MockApiClient
 
     getPublicPost: async (id) => {
       await wait();
+      if (isExpiredDisposableAccount()) {
+        const entry = findEntry(id);
+        burnMockDisposable();
+        if (entry) throw new ApiError(404, "not_found", "Post not found.");
+      }
       const entry = findEntry(id);
       if (!entry || entry.visibility !== "public") {
         throw new ApiError(404, "not_found", "Post not found.");
@@ -468,6 +519,10 @@ export function createMockApiClient(options: MockApiOptions = {}): MockApiClient
 
     createEntry: async (input: CreateEntryInput, idempotencyKey?: string) => {
       await wait();
+      if (isExpiredDisposableAccount()) {
+        burnMockDisposable();
+        throw new ApiError(401, "unauthorized", "Invalid or expired authentication token.");
+      }
       validateText(input.title, "title");
       validateText(input.body, "body");
 
@@ -492,11 +547,16 @@ export function createMockApiClient(options: MockApiOptions = {}): MockApiClient
       entries = [entry, ...entries];
       save();
       if (idempotencyKey) idempotency.set(idempotencyKey, entry);
+      slideDisposableClock();
       return entry;
     },
 
     updateEntry: async (id: string, patch: PatchEntryInput) => {
       await wait();
+      if (isExpiredDisposableAccount()) {
+        burnMockDisposable();
+        throw new ApiError(401, "unauthorized", "Invalid or expired authentication token.");
+      }
       const entry = findEntry(id);
       if (!entry) throw new ApiError(404, "not_found", "Entry not found.");
 
@@ -518,20 +578,30 @@ export function createMockApiClient(options: MockApiOptions = {}): MockApiClient
       next.updated_at = nowIso();
       entries = entries.map((item) => (item.id === id ? next : item));
       save();
+      slideDisposableClock();
       return next;
     },
 
     deleteEntry: async (id) => {
       await wait();
+      if (isExpiredDisposableAccount()) {
+        burnMockDisposable();
+        throw new ApiError(401, "unauthorized", "Invalid or expired authentication token.");
+      }
       const entry = findEntry(id);
       if (!entry) throw new ApiError(404, "not_found", "Entry not found.");
       await Promise.all(entry.attachments.map((item) => deleteImage(item.id)));
       entries = entries.filter((item) => item.id !== id);
       save();
+      slideDisposableClock();
     },
 
     uploadAttachment: async (entryId, image) => {
       await wait();
+      if (isExpiredDisposableAccount()) {
+        burnMockDisposable();
+        throw new ApiError(401, "unauthorized", "Invalid or expired authentication token.");
+      }
       const entry = findEntry(entryId);
       if (!entry) throw new ApiError(404, "not_found", "Entry not found.");
       if (image.type && image.type !== "image/webp") {
@@ -553,11 +623,16 @@ export function createMockApiClient(options: MockApiOptions = {}): MockApiClient
       const next = { ...entry, attachments: [...entry.attachments, attachment], updated_at: nowIso() };
       entries = entries.map((item) => (item.id === entryId ? next : item));
       save();
+      slideDisposableClock();
       return attachment;
     },
 
     deleteAttachment: async (entryId, attachmentId) => {
       await wait();
+      if (isExpiredDisposableAccount()) {
+        burnMockDisposable();
+        throw new ApiError(401, "unauthorized", "Invalid or expired authentication token.");
+      }
       const entry = findEntry(entryId);
       if (!entry) throw new ApiError(404, "not_found", "Entry not found.");
       if (!entry.attachments.some((item) => item.id === attachmentId)) {
@@ -571,10 +646,15 @@ export function createMockApiClient(options: MockApiOptions = {}): MockApiClient
       };
       entries = entries.map((item) => (item.id === entryId ? next : item));
       save();
+      slideDisposableClock();
     },
 
     getOwnerAttachmentObjectUrl: async (entryId, attachmentId) => {
       await wait();
+      if (isExpiredDisposableAccount()) {
+        burnMockDisposable();
+        throw new ApiError(401, "unauthorized", "Invalid or expired authentication token.");
+      }
       const entry = findEntry(entryId);
       if (!entry || !entry.attachments.some((item) => item.id === attachmentId)) {
         throw new ApiError(404, "not_found", "Image not found.");
@@ -586,6 +666,10 @@ export function createMockApiClient(options: MockApiOptions = {}): MockApiClient
 
     getPublicAttachmentSrc: async (postId, attachmentId) => {
       await wait();
+      if (isExpiredDisposableAccount()) {
+        burnMockDisposable();
+        throw new ApiError(404, "not_found", "Image not found.");
+      }
       const entry = findEntry(postId);
       if (!entry || entry.visibility !== "public" || !entry.attachments.some((item) => item.id === attachmentId)) {
         throw new ApiError(404, "not_found", "Image not found.");

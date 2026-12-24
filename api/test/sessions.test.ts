@@ -1,4 +1,5 @@
 import { createClient, type Client } from "@libsql/client";
+import { eq } from "drizzle-orm";
 import { drizzle } from "drizzle-orm/libsql";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { migrateDatabase } from "../../turso/scripts/lib/db-ops";
@@ -15,9 +16,11 @@ import { verifyToken } from "@clerk/backend";
 import app from "../src/index";
 import { withDb, type AppDatabase } from "../src/db";
 import { createEntryForUser } from "../src/db/entries";
-import { principals, sessions } from "../src/db/schema";
+import { attachments, entries, principals, sessions } from "../src/db/schema";
+import { createBlobStore, resetTestBlobStore } from "../src/lib/blob";
 import { createGuestToken, GUEST_TOKEN_PREFIX, hashToken } from "../src/lib/guestToken";
 import { MAX_STREET_LOGIN_JSON_BODY_BYTES, MAX_STREET_PASSWORD_LENGTH } from "../src/lib/password";
+import { WEBP_MEDIA_TYPE } from "../src/lib/attachmentLimits";
 
 const ENV = {
   APP_ENV: "test",
@@ -55,7 +58,15 @@ type ErrorResponse = { error: { code: string; message: string } };
 let client: Client;
 let db: AppDatabase;
 
+const TINY_WEBP = Uint8Array.from(
+  atob("UklGRhoAAABXRUJQVlA4TA0AAAAvAAAAEAcQERGIiP4HAA=="),
+  (char) => char.charCodeAt(0),
+);
+
+const DAY_MS = 24 * 60 * 60 * 1000;
+
 beforeEach(async () => {
+  resetTestBlobStore();
   client = createClient({ url: ":memory:" });
   await migrateDatabase(client);
   db = drizzle({ client });
@@ -194,6 +205,7 @@ describe("disposable accounts", () => {
     expect(ok.status).toBe(201);
     const session = (await ok.json()) as GuestSessionResponse;
     expect(session.token.startsWith(GUEST_TOKEN_PREFIX)).toBe(true);
+    expect(Date.parse(session.accountExpiresAt ?? "")).toBeGreaterThan(Date.now() + 6 * DAY_MS);
     expect(session).not.toHaveProperty("password");
     expect(session).not.toHaveProperty("principalId");
 
@@ -437,5 +449,163 @@ describe("disposable accounts", () => {
     expect(wrong.status).toBe(401);
     expect(fetchMock).toHaveBeenCalledTimes(3);
     vi.unstubAllGlobals();
+  });
+});
+
+describe("disposable inactivity and mention-burn", () => {
+  async function expireUsername(username: string | undefined): Promise<void> {
+    expect(username).toEqual(expect.any(String));
+    await db
+      .update(principals)
+      .set({ expiresAt: new Date(Date.now() - 60_000).toISOString() })
+      .where(eq(principals.username, username!));
+  }
+
+  async function setExpiry(username: string | undefined, expiresAt: string): Promise<void> {
+    expect(username).toEqual(expect.any(String));
+    await db.update(principals).set({ expiresAt }).where(eq(principals.username, username!));
+  }
+
+  it("slides the week on login and diary writes, not on list", async () => {
+    const minted = await createGuest();
+    const soon = new Date(Date.now() + DAY_MS).toISOString();
+    await setExpiry(minted.username, soon);
+
+    const listed = await guestRequest("GET", "/api/entries", minted.token);
+    expect(listed.status).toBe(200);
+    const meBeforeWrite = await guestRequest("GET", "/api/me", minted.token);
+    expect(meBeforeWrite.status).toBe(200);
+    expect(Date.parse(((await meBeforeWrite.json()) as AccountProfile).accountExpiresAt ?? "")).toBeLessThan(
+      Date.now() + 2 * DAY_MS,
+    );
+
+    const created = await guestRequest("POST", "/api/entries", minted.token, {
+      title: "Still here",
+      body: "A write keeps the nickname.",
+    });
+    expect(created.status).toBe(201);
+    const meAfterWrite = await guestRequest("GET", "/api/me", minted.token);
+    expect(meAfterWrite.status).toBe(200);
+    expect(Date.parse(((await meAfterWrite.json()) as AccountProfile).accountExpiresAt ?? "")).toBeGreaterThan(
+      Date.now() + 6 * DAY_MS,
+    );
+
+    await setExpiry(minted.username, soon);
+    const login = await guestRequest("POST", "/api/sessions/disposable", undefined, {
+      username: minted.username,
+      password: minted.password,
+    });
+    expect(login.status).toBe(201);
+    const session = (await login.json()) as GuestSessionResponse;
+    expect(Date.parse(session.accountExpiresAt ?? "")).toBeGreaterThan(Date.now() + 6 * DAY_MS);
+  });
+
+  it("does not burn a living nickname on a wrong password", async () => {
+    const minted = await createGuest();
+    const wrong = await guestRequest("POST", "/api/sessions/disposable", undefined, {
+      username: minted.username,
+      password: "owuowu-nope",
+    });
+    expect(wrong.status).toBe(401);
+    expect(((await wrong.json()) as ErrorResponse).error.message).toBe("invalid username or password");
+
+    const me = await guestRequest("GET", "/api/me", minted.token);
+    expect(me.status).toBe(200);
+    const [row] = await db.select().from(principals).where(eq(principals.username, minted.username!)).limit(1);
+    expect(row).toBeDefined();
+  });
+
+  it("burns an expired nickname on login with any password and frees the name", async () => {
+    const minted = await createGuest();
+    await guestRequest("POST", "/api/entries", minted.token, {
+      title: "Gone soon",
+      body: "Private note",
+    });
+    await expireUsername(minted.username);
+
+    const right = await guestRequest("POST", "/api/sessions/disposable", undefined, {
+      username: minted.username,
+      password: minted.password,
+    });
+    expect(right.status).toBe(401);
+    expect(((await right.json()) as ErrorResponse).error).toEqual({
+      code: "unauthorized",
+      message: "invalid username or password",
+    });
+    expect(await db.select().from(principals).where(eq(principals.username, minted.username!))).toEqual([]);
+    expect(await db.select().from(entries)).toEqual([]);
+
+    const claimed = await guestRequest("PUT", "/api/me/username", "token_user_linked", {
+      username: minted.username,
+    });
+    expect(claimed.status).toBe(200);
+    expect((await claimed.json()) as AccountProfile).toMatchObject({
+      username: minted.username,
+      kind: "linked",
+    });
+  });
+
+  it("burns an expired session on the next authenticated request", async () => {
+    const minted = await createGuest();
+    await expireUsername(minted.username);
+
+    const listed = await guestRequest("GET", "/api/entries", minted.token);
+    expect(listed.status).toBe(401);
+    expect(((await listed.json()) as ErrorResponse).error.code).toBe("unauthorized");
+    expect(await db.select().from(principals).where(eq(principals.username, minted.username!))).toEqual([]);
+  });
+
+  it("burns an expired public post author and 404s the post", async () => {
+    const minted = await createGuest();
+    const created = await guestRequest("POST", "/api/entries", minted.token, {
+      title: "Public for a week",
+      body: "Then gone",
+      visibility: "public",
+    });
+    expect(created.status).toBe(201);
+    const post = (await created.json()) as EntryResponse;
+    await expireUsername(minted.username);
+
+    const publicRead = await guestRequest("GET", `/api/posts/${post.id}`);
+    expect(publicRead.status).toBe(404);
+    expect(await db.select().from(principals).where(eq(principals.username, minted.username!))).toEqual([]);
+
+    const again = await guestRequest("GET", `/api/posts/${post.id}`);
+    expect(again.status).toBe(404);
+  });
+
+  it("deletes blob objects after a mention-burn", async () => {
+    const minted = await createGuest();
+    const created = await guestRequest("POST", "/api/entries", minted.token, {
+      title: "Photo",
+      body: "A still",
+    });
+    expect(created.status).toBe(201);
+    const entry = (await created.json()) as EntryResponse;
+    const uploaded = await app.request(
+      `http://localhost/api/entries/${entry.id}/attachments`,
+      {
+        method: "POST",
+        headers: {
+          Authorization: `Bearer ${minted.token}`,
+          "Content-Type": WEBP_MEDIA_TYPE,
+        },
+        body: TINY_WEBP,
+      },
+      ENV,
+    );
+    expect(uploaded.status).toBe(201);
+    const blobs = await db.select({ blobKey: attachments.blobKey }).from(attachments);
+    expect(blobs).toHaveLength(1);
+    const blob = createBlobStore(ENV);
+    expect(await blob.get(blobs[0]!.blobKey)).not.toBeNull();
+
+    await expireUsername(minted.username);
+    const login = await guestRequest("POST", "/api/sessions/disposable", undefined, {
+      username: minted.username,
+      password: "owuowu-nope",
+    });
+    expect(login.status).toBe(401);
+    expect(await blob.get(blobs[0]!.blobKey)).toBeNull();
   });
 });

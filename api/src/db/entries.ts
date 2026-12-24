@@ -17,7 +17,10 @@ export type CreateEntryInput = Pick<
 export type EntryPatch = Partial<Pick<Entry, "title" | "body" | "mood" | "visibility" | "publishedAt">> &
   Pick<Entry, "updatedAt">;
 
-export type PublicPostRecord = Pick<Entry, "id" | "title" | "body" | "mood" | "publishedAt" | "updatedAt">;
+export type PublicPostRecord = Pick<
+  Entry,
+  "id" | "title" | "body" | "mood" | "publishedAt" | "updatedAt" | "ownerPrincipalId"
+>;
 
 export function listEntriesForUser(
   db: EntryDatabase,
@@ -137,6 +140,7 @@ const publicPostColumns = {
   mood: entries.mood,
   publishedAt: entries.publishedAt,
   updatedAt: entries.updatedAt,
+  ownerPrincipalId: entries.ownerPrincipalId,
 };
 
 export async function getPublicPost(

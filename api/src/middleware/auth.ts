@@ -1,9 +1,12 @@
 import type { MiddlewareHandler } from "hono";
 import { withDb } from "../db";
 import {
+  burnPrincipal,
   ensureClerkPrincipal,
   getActiveSessionByTokenHash,
+  isExpiredDisposable,
 } from "../db/principals";
+import { scheduleBurnCleanup } from "../lib/burnCleanup";
 import { getBearerToken, verifyClerkRequestToken } from "../lib/clerk";
 import { getEnv, type EnvBindings } from "../lib/env";
 import { AppError } from "../lib/errors";
@@ -47,6 +50,11 @@ export const requireAuth = (): MiddlewareHandler<{
         throw error;
       }
       if (!session) {
+        throw new AppError(401, "unauthorized", "Invalid or expired authentication token.");
+      }
+      if (isExpiredDisposable(session.principal)) {
+        const burned = await withDb(env, (database) => burnPrincipal(database, session.principalId));
+        await scheduleBurnCleanup(c, c.env, burned);
         throw new AppError(401, "unauthorized", "Invalid or expired authentication token.");
       }
       c.set("principalId", session.principalId);

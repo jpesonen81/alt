@@ -10,6 +10,7 @@ import {
   listAttachmentsForEntry,
   toAttachmentSummary,
 } from "../db/attachments";
+import { touchDisposableExpiry } from "../db/principals";
 import {
   createEntryForUser,
   deleteEntryForUser,
@@ -92,6 +93,15 @@ function realtimeOwnerId(clerkUserId: string | undefined, principalId: string): 
   return clerkUserId ?? principalId;
 }
 
+async function slideDisposableClock(
+  db: EntryDatabase,
+  principalId: string,
+  authKind: string,
+): Promise<void> {
+  if (authKind !== "disposable") return;
+  await touchDisposableExpiry(db, principalId);
+}
+
 async function publishEntryChange(
   env: EnvBindings,
   ownerId: string,
@@ -136,8 +146,8 @@ entryRoutes.post("/", async (c) => {
   const now = isoTimestamp();
   const principalId = c.get("principalId");
   const clerkUserId = c.get("clerkUserId");
-  const entry = await withDb(getEnv(c.env), (db) =>
-    createEntryForUser(db, principalId, {
+  const entry = await withDb(getEnv(c.env), async (db) => {
+    const created = await createEntryForUser(db, principalId, {
       id: createEntryId(),
       title: input.title,
       body: input.body,
@@ -146,8 +156,10 @@ entryRoutes.post("/", async (c) => {
       publishedAt: input.visibility === "public" ? now : null,
       createdAt: now,
       updatedAt: now,
-    }),
-  );
+    });
+    await slideDisposableClock(db, principalId, c.get("authKind"));
+    return created;
+  });
   await publishRealtimeEvents(c.env, [
     entryChangedEvent(realtimeOwnerId(clerkUserId, principalId), entry.id, "created"),
     ...(entry.visibility === "public" ? [publicPostChangedEvent(entry.id, "published")] : []),
@@ -191,6 +203,7 @@ entryRoutes.post("/:id/attachments", async (c) => {
         byteSize: bytes.byteLength,
         createdAt,
       });
+      await slideDisposableClock(db, principalId, c.get("authKind"));
       return { entry, attachment };
     } catch (error) {
       await blob.del([blobKey]).catch(() => undefined);
@@ -230,6 +243,7 @@ entryRoutes.delete("/:id/attachments/:attachmentId", async (c) => {
     }
     const removed = await deleteAttachmentForEntry(db, entry.id, attachment.id);
     if (!removed) throw new AppError(404, "not_found", "Image not found.");
+    await slideDisposableClock(db, principalId, c.get("authKind"));
     return { entry, blobKey: removed.blobKey };
   });
   await createBlobStore(env).del([deleted.blobKey]).catch(() => undefined);
@@ -268,6 +282,7 @@ entryRoutes.patch("/:id", async (c) => {
       updatedAt,
     });
     if (updated) {
+      await slideDisposableClock(db, principalId, c.get("authKind"));
       return {
         entry: updated,
         previousVisibility: current.visibility,
@@ -297,7 +312,10 @@ entryRoutes.delete("/:id", async (c) => {
   const clerkUserId = c.get("clerkUserId");
   const deleted = await withDb(env, async (db) => {
     const result = await deleteEntryForUser(db, c.req.param("id"), principalId);
-    if (result) return result;
+    if (result) {
+      await slideDisposableClock(db, principalId, c.get("authKind"));
+      return result;
+    }
     throw await entryAccessError(db, c.req.param("id"), principalId);
   });
   if (deleted.blobKeys.length > 0) {
