@@ -92,7 +92,7 @@ Local secrets live in gitignored repo-root `.dev.vars`. See [`../.dev.vars.examp
 
 ## Data model relationship
 
-Clerk stores identity, authentication methods, and profile state. Turso stores application-owned data associated with the Clerk identity. The current entries table is documented in [`../api/src/db/schema.sql`](../api/src/db/schema.sql) and [`../turso/README.md`](../turso/README.md).
+Clerk stores identity, authentication methods, and profile state. Turso stores application-owned data associated with the Clerk identity. The current entries table and Turso migration workflow are documented in [`../turso/README.md`](../turso/README.md). The Worker table definitions live in [`../api/src/db/schema.ts`](../api/src/db/schema.ts).
 
 Optional Clerk user metadata or webhooks can later synchronize display names or account state. Entry ownership remains the verified Clerk user ID in Turso.
 

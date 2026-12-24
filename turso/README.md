@@ -6,7 +6,7 @@
 >
 > Note: turso.tech currently states "Turso is now part of Supabase. Your use of Turso is governed by the Supabase Terms of Service."
 
-Turso is the durable source of truth for Munjuttu entries and attachment metadata. The Worker reaches it through Drizzle ORM and `@libsql/client`. The WebSocket gateway opens Turso at startup and currently only verifies connectivity.
+Turso is the shared durable store for Munjuttu. It is not Worker-private data. The Worker reaches it through Drizzle ORM and `@libsql/client`. The WebSocket gateway opens Turso at startup and currently only verifies connectivity. Later tables may belong to the gateway or to another service.
 
 The repo overview is [`../README.md`](../README.md). The Worker contract is [`../api/README.md`](../api/README.md). Redis notes are in [`../upstash/README.md`](../upstash/README.md).
 
@@ -14,10 +14,10 @@ The repo overview is [`../README.md`](../README.md). The Worker contract is [`..
 
 - One Turso database holds diary records.
 - The Worker reads and writes owner-scoped entries. Public post reads use the same table with `visibility = 'public'`.
-- Fresh databases apply [`../api/src/db/schema.sql`](../api/src/db/schema.sql).
-- The live database already has `visibility` and `published_at`. A database created from the original entries schema needs [`../api/src/db/migrate-visibility.sql`](../api/src/db/migrate-visibility.sql) once.
+- Owner schema files stay with the service that owns those tables. The current Worker tables live in [`../api/src/db/schema.ts`](../api/src/db/schema.ts). Drizzle Kit in this directory combines the listed schema files and generates SQL under [`drizzle/`](./drizzle/). Operators apply those files with `npm run db:migrate` from `turso/`.
 - Local secrets use `TURSO_DATABASE_URL` and `TURSO_AUTH_TOKEN` in repo-root `.dev.vars`.
 - Redis carries realtime Pub/Sub. Turso remains authoritative for entry content.
+- The live testing database already had `entries`, `attachments`, `visibility`, and `published_at` before versioned migrations. On 2026-12-24 that database was baselined. Existing diary rows were left in place.
 
 Current entries schema:
 
@@ -44,6 +44,106 @@ CREATE INDEX IF NOT EXISTS idx_entries_visibility_published_at
 The `attachments` table stores image metadata: id, owner, entry, Blob object key, file name, media type, byte size, and created time. Media bytes live in private Upstash Blob. The Worker accepts WebP only.
 
 For this diary app, a plain remote database is the current design. Local-first sync stays out of the POC.
+
+## Schema migrations
+
+Turso schema changes are versioned. Developers edit the owner schema file for the tables they are changing. Operators apply the generated SQL from `turso/`. The Worker does not migrate on request, and GitHub Actions does not touch Turso. Runtime Turso secrets stay off GitHub.
+
+### What this is
+
+A migration is a numbered SQL file generated from the combined Drizzle schema. The first file is [`drizzle/0000_init.sql`](./drizzle/0000_init.sql). Later schema edits produce the next file, such as `0001_add_something.sql`.
+
+The repo stores the intended history:
+
+- Owner schema files, currently [`../api/src/db/schema.ts`](../api/src/db/schema.ts), are what developers edit.
+- [`drizzle.config.ts`](./drizzle.config.ts) lists those schema files. Kit loads every listed file and diffs the combined schema.
+- `drizzle/*.sql` is the generated SQL for each version.
+- `drizzle/meta/_journal.json` lists those versions in order, with a timestamp for each.
+- `drizzle/meta/*_snapshot.json` records the schema after each version so the next generate can diff.
+
+Kit concatenates the listed schema files. Table names must be unique across files. A foreign key may point at a table declared in another listed file. Each service imports only the schema file it owns.
+
+When a later service owns Turso tables, add its schema file and list it in `drizzle.config.ts`, for example:
+
+```ts
+schema: [
+  "../api/src/db/schema.ts",
+  "../ws-service/schema.ts",
+]
+```
+
+The Go gateway does not import a TypeScript schema file unless a later change needs those tables.
+
+Turso stores which of those files a particular database has already applied. That record lives in a table named `__drizzle_migrations`.
+
+### What `__drizzle_migrations` is
+
+`__drizzle_migrations` is a table inside the Turso database. It is not a file in the repo, and it is not a web page.
+
+Drizzle creates that table the first time migrations are applied or baselined. Each row records one migration that this database has already applied: a SHA-256 hash of the migration SQL and the timestamp from the repo journal. On the next `db:migrate`, Drizzle reads this table, skips versions already recorded, and applies only the newer SQL files.
+
+Diary rows stay in `entries` and `attachments`. `__drizzle_migrations` only tracks schema versions.
+
+### Why this exists
+
+Hand-applied SQL has no version table and no journal. A fresh database and an older database can silently drift. Versioned migrations make the intended schema history reviewable in git, and they make each Turso database report which versions it has already run.
+
+### Why apply is not `drizzle-kit migrate`
+
+`drizzle-kit generate` is the versioning tool. Apply uses Drizzle ORM `migrate()` through `@libsql/client`, the same client the Worker already uses.
+
+`attachments` declares `FOREIGN KEY ... ON DELETE CASCADE`. `drizzle-kit migrate` with `dialect: "turso"` talks HTTP, and that path has been reported to record a migration as applied while dropping foreign-key DDL. `npm run db:migrate` therefore does not call `drizzle-kit migrate`.
+
+### How versions work
+
+```text
+owner schema.ts files  -->  npm run db:generate  -->  turso/drizzle journal and SQL
+                                                         |
+                                                         v
+                                               npm run db:migrate
+                                                         |
+                                                         v
+                                    Turso tables plus __drizzle_migrations rows
+
+Existing live Turso with diary rows  -->  npm run db:baseline  -->  same journal table
+```
+
+1. Edit the owner schema file, currently [`../api/src/db/schema.ts`](../api/src/db/schema.ts).
+2. From `turso/`, run `npm run db:generate -- --name=<change>`. Drizzle Kit writes the next SQL file, snapshot, and journal entry.
+3. Review the generated SQL and commit it with the schema change.
+4. Apply pending files with `npm run db:migrate`. The command reads `TURSO_DATABASE_URL` and `TURSO_AUTH_TOKEN` from the environment or repo-root `.dev.vars` and never prints those values.
+
+`db:migrate` is for a fresh empty database, or for a database that already has a migration journal. It refuses a database that already has `entries` but no journal, and tells the operator to baseline. That guard protects the live testing database from a second `CREATE TABLE`.
+
+### Commands
+
+Run these from `turso/`:
+
+```bash
+cd turso
+npm install
+npm run db:generate -- --name=<change>
+npm run db:status
+npm run db:migrate
+npm run db:baseline
+```
+
+- `npm run db:generate -- --name=<change>` creates the next migration from the combined owner schema files.
+- `npm run db:status` prints whether the journal table exists, plus applied and pending versions.
+- `npm run db:migrate` applies pending migrations to a fresh or already-baselined database.
+- `npm run db:baseline` marks the initial migration as applied on a database that already has the current tables. It does not recreate tables or rewrite rows.
+
+A brand-new empty database uses `db:migrate` only.
+
+### Legacy data
+
+Existing diary rows stay. Baseline only writes the journal row for the initial migration.
+
+Baseline first checks that `entries` has the current columns, including `visibility` and `published_at`, and that `attachments` exists with its current columns. If the schema is older or incomplete, it stops and does not invent a repair.
+
+The live testing database already received [`migrate-visibility.sql`](./migrate-visibility.sql) on 2026-12-24. That ALTER is historical. It is not replayed.
+
+[`schema.sql`](./schema.sql) and [`migrate-visibility.sql`](./migrate-visibility.sql) remain in the repo as the pre-migration history. They are no longer the apply path.
 
 ## Free plan (Turso Cloud)
 
@@ -93,7 +193,7 @@ turso db show diary-db --url
 turso db tokens create diary-db
 ```
 
-Set `TURSO_DATABASE_URL` and `TURSO_AUTH_TOKEN` in the repo-root `.dev.vars`. Apply [`../api/src/db/schema.sql`](../api/src/db/schema.sql) for a fresh database.
+Set `TURSO_DATABASE_URL` and `TURSO_AUTH_TOKEN` in the repo-root `.dev.vars`. For a fresh database, run `npm run db:migrate` from `turso/`. For the existing live testing database, inspect the schema and run `npm run db:baseline` if it already matches the current tables. See [Schema migrations](#schema-migrations).
 
 The Worker uses:
 

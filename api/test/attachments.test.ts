@@ -1,7 +1,7 @@
-import { readFileSync } from "node:fs";
 import { createClient, type Client } from "@libsql/client";
 import { drizzle } from "drizzle-orm/libsql";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import { migrateDatabase } from "../../turso/scripts/lib/db-ops";
 
 vi.mock("@clerk/backend", () => ({
   verifyToken: vi.fn(),
@@ -17,8 +17,6 @@ import { withDb, type AppDatabase } from "../src/db";
 import { attachments, databaseSchema } from "../src/db/schema";
 import { MAX_ATTACHMENT_BYTES, MAX_ATTACHMENTS_PER_ENTRY } from "../src/lib/attachmentLimits";
 import { resetTestBlobStore } from "../src/lib/blob";
-
-const schemaSql = readFileSync(new URL("../src/db/schema.sql", import.meta.url).pathname, "utf8");
 
 const ENV = {
   APP_ENV: "test",
@@ -54,7 +52,7 @@ let db: AppDatabase;
 beforeEach(async () => {
   resetTestBlobStore();
   client = createClient({ url: ":memory:" });
-  await client.executeMultiple(schemaSql);
+  await migrateDatabase(client);
   db = drizzle(client, { schema: databaseSchema });
 
   vi.mocked(withDb).mockReset();

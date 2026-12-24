@@ -1,8 +1,8 @@
-import { readFileSync } from "node:fs";
 import { createClient, type Client } from "@libsql/client";
 import { drizzle } from "drizzle-orm/libsql";
 import { getTableConfig } from "drizzle-orm/sqlite-core/utils";
 import { afterEach, beforeEach, describe, expect, it } from "vitest";
+import { migrateDatabase } from "../../turso/scripts/lib/db-ops";
 import type { AppDatabase } from "../src/db";
 import {
   createEntryForUser,
@@ -16,15 +16,13 @@ import {
 } from "../src/db/entries";
 import { attachments, databaseSchema, entries } from "../src/db/schema";
 
-const schemaSql = readFileSync(new URL("../src/db/schema.sql", import.meta.url).pathname, "utf8");
-
 let client: Client;
 let db: AppDatabase;
 
 beforeEach(async () => {
   client = createClient({ url: ":memory:" });
   await client.execute("PRAGMA foreign_keys = ON");
-  await client.executeMultiple(schemaSql);
+  await migrateDatabase(client);
   db = drizzle(client, { schema: databaseSchema });
 });
 

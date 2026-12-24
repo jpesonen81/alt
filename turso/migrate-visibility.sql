@@ -1,5 +1,5 @@
--- Apply once to a Turso database created from the original entries schema.
--- Fresh databases should use schema.sql instead.
+-- Pre-migration history. Applied once to the live Turso database on 2026-12-24.
+-- Do not replay this file. Current schema changes go through turso/drizzle migrations.
 
 ALTER TABLE entries ADD COLUMN visibility TEXT NOT NULL DEFAULT 'private';
 ALTER TABLE entries ADD COLUMN published_at TEXT;
