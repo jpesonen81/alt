@@ -1,0 +1,27 @@
+package auth
+
+import (
+	"context"
+	"crypto/sha256"
+	"encoding/hex"
+	"strings"
+)
+
+// GuestTokenPrefix is the Worker-issued disposable session token prefix.
+const GuestTokenPrefix = "mnj_anon_"
+
+// GuestLookup resolves a Worker-issued disposable session token to a hub user ID.
+type GuestLookup interface {
+	Lookup(ctx context.Context, token string) (userID string, err error)
+}
+
+// IsGuestToken reports whether token is a Worker-issued disposable session.
+func IsGuestToken(token string) bool {
+	return strings.HasPrefix(strings.TrimSpace(token), GuestTokenPrefix)
+}
+
+// HashToken returns the SHA-256 hex digest used as sessions.token_hash.
+func HashToken(token string) string {
+	sum := sha256.Sum256([]byte(token))
+	return hex.EncodeToString(sum[:])
+}

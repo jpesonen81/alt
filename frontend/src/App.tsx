@@ -82,9 +82,9 @@ const useRealtime = Boolean(apiBaseUrl && wsBaseUrl && publishableKey);
 const clerkEnabled = Boolean(publishableKey);
 const clerkAppearance = {
   variables: {
-    colorPrimary: "#237032",
-    colorText: "#242a24",
-    colorBackground: "#fffefa",
+    colorPrimary: "var(--pink-8)",
+    colorText: "var(--stone-12)",
+    colorBackground: "var(--purple-0)",
     fontFamily: '"IBM Plex Mono", ui-monospace, monospace',
     fontSize: "1rem",
   },
@@ -335,6 +335,10 @@ export default function App() {
   const [clerkError, setClerkError] = createSignal<string | null>(null);
   const [clerkLoading, setClerkLoading] = createSignal(Boolean(publishableKey));
   const [status, setStatus] = createSignal<string | null>(null);
+  const [exporting, setExporting] = createSignal(false);
+  const [exportError, setExportError] = createSignal<string | null>(null);
+  const [exportNote, setExportNote] = createSignal<string | null>(null);
+  let exportRequest = 0;
   const [realtimeStatus, setRealtimeStatus] = createSignal<RealtimeStatus>("connecting");
   const getSessionToken = async (): Promise<string | null> => {
     const guest = guestSession();
@@ -580,6 +584,10 @@ export default function App() {
   createEffect(
     () => [sessionIdentity(), api()] as const,
     ([identity, client]) => {
+      exportRequest += 1;
+      setExporting(false);
+      setExportError(null);
+      setExportNote(null);
       clearEntries();
       setFlashback(null);
       setEditingId(null);
@@ -768,14 +776,16 @@ export default function App() {
   createEffect(
     () => [clerk(), clerkUser(), clerkLoading(), guestSession()] as const,
     ([instance, user, loading, guest]) => {
-      if (!useRealtime || loading || !instance || !user || guest) {
+      const disposableReady = Boolean(guest);
+      const clerkReady = !loading && Boolean(instance && user);
+      if (!useRealtime || (!disposableReady && !clerkReady)) {
         setRealtimeStatus("closed");
         return;
       }
       setRealtimeStatus("connecting");
       const connection = connectRealtime({
         baseUrl: wsBaseUrl!,
-        getToken: async () => (await instance.session?.getToken()) ?? null,
+        getToken: getSessionToken,
         onEvent: handleRealtimeEvent,
         onStatus: setRealtimeStatus,
       });
@@ -1155,7 +1165,40 @@ export default function App() {
     loadAccount(identity);
   };
 
+  const handleExport = async () => {
+    if (exporting()) return;
+    const requestId = ++exportRequest;
+    const identity = sessionIdentity();
+    setExporting(true);
+    setExportError(null);
+    setExportNote(null);
+    try {
+      const archive = await api().exportDiary();
+      if (requestId !== exportRequest || identity !== sessionIdentity()) return;
+      const url = URL.createObjectURL(archive);
+      const link = document.createElement("a");
+      link.href = url;
+      link.download = `munjuttu-diary-${new Date().toISOString().slice(0, 10)}.zip`;
+      link.style.display = "none";
+      document.body.append(link);
+      link.click();
+      link.remove();
+      setTimeout(() => URL.revokeObjectURL(url), 1_000);
+      setExportNote("Diary archive downloaded.");
+    } catch (error) {
+      if (requestId !== exportRequest || identity !== sessionIdentity()) return;
+      const apiError = asApiError(error);
+      setExportError(apiError ? apiErrorMessage(apiError) : "Could not export this diary. Please try again.");
+    } finally {
+      if (requestId === exportRequest) setExporting(false);
+    }
+  };
+
   const handleSignOut = async () => {
+    exportRequest += 1;
+    setExporting(false);
+    setExportError(null);
+    setExportNote(null);
     setStatus(null);
     setShareNote(null);
     setRandomNote(null);
@@ -1370,9 +1413,6 @@ export default function App() {
                       type="password"
                       autocomplete={route().kind === "sign-up" ? "new-password" : "current-password"}
                       placeholder="Enter your password"
-                      required
-                      minlength={route().kind === "sign-up" ? 8 : undefined}
-                      maxlength={128}
                       value={streetPassword()}
                       onInput={(e) => setStreetPassword(e.currentTarget.value)}
                     />
@@ -1515,6 +1555,17 @@ export default function App() {
                       <button
                         class="link-button"
                         type="button"
+                        aria-label="Download diary archive"
+                        onClick={() => void handleExport()}
+                        disabled={exporting()}
+                      >
+                        {exporting() ? "Preparing…" : "Download"}
+                      </button>
+                    </Show>
+                    <Show when={diaryUnlocked()}>
+                      <button
+                        class="link-button"
+                        type="button"
                         onClick={() => void loadEntries()}
                         disabled={entriesLoading()}
                       >
@@ -1566,6 +1617,13 @@ export default function App() {
 
               <Show when={status()}>
                 <p class="status-note" role="status">{status()}</p>
+              </Show>
+
+              <Show when={exportNote()}>
+                <p class="status-note" role="status">{exportNote()}</p>
+              </Show>
+              <Show when={exportError()}>
+                {(message) => <p class="error-note" role="alert">{message()}</p>}
               </Show>
 
               <Show when={!useRealApi}>

@@ -5,8 +5,7 @@ import {
   dummyPasswordRecord,
   generateStreetPassword,
   hashPassword,
-  MAX_STREET_PASSWORD_LENGTH,
-  MIN_STREET_PASSWORD_LENGTH,
+  secretForEmptyPassword,
   verifyPassword,
   type PasswordRecord,
 } from "../lib/password";
@@ -16,6 +15,7 @@ import {
   nextUsernameCandidate,
   normalizeUsername,
 } from "../lib/username";
+import { isUniqueConstraintError } from "../lib/schemaErrors";
 import {
   attachments,
   entries,
@@ -287,17 +287,13 @@ export async function registerDisposableSession(
   password: string,
 ): Promise<DisposableRegistrationResult> {
   const username = normalizeUsername(rawUsername);
-  if (
-    !isValidUsername(username) ||
-    password.length < MIN_STREET_PASSWORD_LENGTH ||
-    password.length > MAX_STREET_PASSWORD_LENGTH
-  ) {
+  if (!isValidUsername(username)) {
     return { ok: false, reason: "invalid" };
   }
 
   const now = isoTimestamp();
   const principalId = createPrincipalId();
-  const hashed = await hashPassword(password);
+  const hashed = await hashPassword(secretForEmptyPassword(password));
   const accountExpiresAt = nextAccountExpiry();
   const burned: BurnedPrincipal[] = [];
 
@@ -342,7 +338,7 @@ export async function registerDisposableSession(
     }
     return { ...result, burned };
   } catch (error) {
-    if (error instanceof Error && error.message.includes("UNIQUE constraint failed")) {
+    if (isUniqueConstraintError(error)) {
       return { ok: false, reason: "taken", burned: burned[0] };
     }
     throw error;
@@ -356,11 +352,7 @@ export async function loginDisposableSession(
 ): Promise<DisposableLoginResult> {
   const username = normalizeUsername(rawUsername);
   const dummy = await dummyPasswordRecord();
-  if (
-    !isValidUsername(username) ||
-    password.length < MIN_STREET_PASSWORD_LENGTH ||
-    password.length > MAX_STREET_PASSWORD_LENGTH
-  ) {
+  if (!isValidUsername(username)) {
     await verifyPassword("invalid", dummy);
     return { ok: false };
   }
@@ -438,7 +430,7 @@ export async function claimUsername(
 }
 
 export async function touchDisposableExpiry(
-  db: PrincipalWriter,
+  db: Pick<EntryDatabase, "update">,
   principalId: string,
   now = isoTimestamp(),
 ): Promise<string | undefined> {
@@ -464,26 +456,21 @@ export async function burnPrincipal(
   return db.transaction(async (tx) => burnPrincipalRows(tx, principalId));
 }
 
-export async function burnExpiredDisposable(
-  db: EntryDatabase,
-  principalId: string,
-  now = isoTimestamp(),
-): Promise<BurnedPrincipal | undefined> {
-  const principal = await getPrincipal(db, principalId);
-  if (!principal || !isExpiredDisposable(principal, now)) return undefined;
-  return burnPrincipal(db, principalId);
-}
-
 async function burnPrincipalRows(
   db: PrincipalWriter,
   principalId: string,
+  now = isoTimestamp(),
 ): Promise<BurnedPrincipal | undefined> {
   const [principal] = await db
-    .select({ id: principals.id })
+    .select({
+      id: principals.id,
+      kind: principals.kind,
+      expiresAt: principals.expiresAt,
+    })
     .from(principals)
     .where(eq(principals.id, principalId))
     .limit(1);
-  if (!principal) return undefined;
+  if (!principal || !isExpiredDisposable(principal, now)) return undefined;
 
   const blobRows = await db
     .select({ blobKey: attachments.blobKey })
@@ -512,7 +499,7 @@ async function burnPrincipalRows(
 }
 
 export async function getPrincipal(
-  db: EntryDatabase,
+  db: Pick<EntryDatabase, "select">,
   principalId: string,
 ): Promise<Principal | undefined> {
   const [row] = await db.select().from(principals).where(eq(principals.id, principalId)).limit(1);

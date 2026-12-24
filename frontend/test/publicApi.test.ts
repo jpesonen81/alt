@@ -22,6 +22,37 @@ describe("public feed and disposable registration clients", () => {
     });
     const login = await client.loginDisposableSession("chosen_name", "correct-horse");
     expect(login.token).toEqual(expect.any(String));
+
+    const short = createMockApiClient({ latencyMs: 0, seed: false, storageKey: "munjuttu.mock.short-password" });
+    await expect(short.registerDisposableSession("tiny_pw", "x")).resolves.toMatchObject({ username: "tiny_pw" });
+    await expect(short.loginDisposableSession("tiny_pw", "x")).resolves.toMatchObject({ username: "tiny_pw" });
+    const empty = createMockApiClient({ latencyMs: 0, seed: false, storageKey: "munjuttu.mock.empty-password" });
+    const emptyRegistered = await empty.registerDisposableSession("empty_pw", "");
+    expect(emptyRegistered).toMatchObject({ username: "empty_pw" });
+    expect(emptyRegistered).not.toHaveProperty("password");
+    await expect(empty.loginDisposableSession("empty_pw", "")).rejects.toMatchObject({
+      code: "unauthorized",
+    });
+  });
+
+  it("burns an expired mock disposable account before listing public posts", async () => {
+    vi.useFakeTimers();
+    vi.setSystemTime(new Date("2026-12-24T00:00:00Z"));
+    const client = createMockApiClient({
+      latencyMs: 0,
+      seed: false,
+      storageKey: "munjuttu.mock.expired-feed",
+    });
+    await client.registerDisposableSession("gone_soon", "x");
+    await client.createEntry({ title: "Soon gone", body: "Public corpse", visibility: "public" });
+    expect((await client.listPublicPosts()).items).toHaveLength(1);
+
+    vi.setSystemTime(new Date("2027-01-02T00:00:00Z"));
+    try {
+      await expect(client.listPublicPosts()).resolves.toEqual({ items: [], nextCursor: null });
+    } finally {
+      vi.useRealTimers();
+    }
   });
 
   it("uses unauthenticated requests for public reads and registration", async () => {

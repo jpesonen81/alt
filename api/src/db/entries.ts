@@ -1,9 +1,11 @@
-import { and, desc, eq, lt, or, sql } from "drizzle-orm";
+import { and, desc, eq, gt, isNotNull, isNull, lt, lte, notInArray, or, sql } from "drizzle-orm";
 import { MAX_ENTRY_LIST_LIMIT } from "../lib/entryLimits";
+import { isoTimestamp } from "../lib/ids";
 import type { LibSQLDatabase } from "drizzle-orm/libsql";
 import {
   attachments,
   entries,
+  principals,
   type Entry,
   type NewEntry,
 } from "./schema";
@@ -22,6 +24,11 @@ export type PublicPostRecord = Pick<
   "id" | "title" | "body" | "mood" | "publishedAt" | "updatedAt" | "ownerPrincipalId"
 >;
 
+export type PublicPostListRow = PublicPostRecord & {
+  ownerKind: string | null;
+  ownerExpiresAt: string | null;
+};
+
 export function listEntriesForUser(
   db: EntryDatabase,
   ownerPrincipalId: string,
@@ -37,6 +44,14 @@ export function listEntriesForUser(
     .where(eq(entries.ownerPrincipalId, ownerPrincipalId))
     .orderBy(desc(entries.createdAt))
     .limit(limit);
+}
+
+export function listAllEntriesForUser(db: EntryDatabase, ownerPrincipalId: string) {
+  return db
+    .select()
+    .from(entries)
+    .where(eq(entries.ownerPrincipalId, ownerPrincipalId))
+    .orderBy(desc(entries.createdAt));
 }
 
 export async function getEntryForUser(
@@ -65,7 +80,7 @@ export async function getEntryOwnerId(
 }
 
 export async function createEntryForUser(
-  db: EntryDatabase,
+  db: Pick<EntryDatabase, "insert">,
   ownerPrincipalId: string,
   input: CreateEntryInput,
 ): Promise<Entry> {
@@ -143,6 +158,16 @@ const publicPostColumns = {
   ownerPrincipalId: entries.ownerPrincipalId,
 };
 
+const publicPostListColumns = {
+  ...publicPostColumns,
+  ownerKind: principals.kind,
+  ownerExpiresAt: principals.expiresAt,
+};
+
+function livingOwnerCondition(now: string) {
+  return or(isNull(principals.expiresAt), gt(principals.expiresAt, now))!;
+}
+
 export async function getPublicPost(
   db: EntryDatabase,
   id: string,
@@ -155,13 +180,37 @@ export async function getPublicPost(
   return post;
 }
 
+function expiredDisposableOwnerCondition(now: string) {
+  return and(
+    notInArray(principals.kind, ["linked", "clerk"]),
+    isNotNull(principals.expiresAt),
+    lte(principals.expiresAt, now),
+  )!;
+}
+
 export async function getRandomPublicPost(
   db: EntryDatabase,
+  now = isoTimestamp(),
 ): Promise<PublicPostRecord | undefined> {
   const [post] = await db
     .select(publicPostColumns)
     .from(entries)
-    .where(eq(entries.visibility, "public"))
+    .innerJoin(principals, eq(entries.ownerPrincipalId, principals.id))
+    .where(and(eq(entries.visibility, "public"), livingOwnerCondition(now)))
+    .orderBy(sql`random()`)
+    .limit(1);
+  return post;
+}
+
+export async function getRandomExpiredPublicPost(
+  db: EntryDatabase,
+  now = isoTimestamp(),
+): Promise<PublicPostRecord | undefined> {
+  const [post] = await db
+    .select(publicPostColumns)
+    .from(entries)
+    .innerJoin(principals, eq(entries.ownerPrincipalId, principals.id))
+    .where(and(eq(entries.visibility, "public"), expiredDisposableOwnerCondition(now)))
     .orderBy(sql`random()`)
     .limit(1);
   return post;
@@ -180,7 +229,7 @@ export async function listPublicPosts(
   db: EntryDatabase,
   limit: number,
   cursor?: PublicPostCursor,
-): Promise<PublicPostRecord[]> {
+): Promise<PublicPostListRow[]> {
   if (!Number.isInteger(limit) || limit < 1 || limit > MAX_ENTRY_LIST_LIMIT + 1) {
     throw new RangeError(`limit must be an integer between 1 and ${MAX_ENTRY_LIST_LIMIT + 1}.`);
   }
@@ -197,8 +246,9 @@ export async function listPublicPosts(
   }
 
   return db
-    .select(publicPostColumns)
+    .select(publicPostListColumns)
     .from(entries)
+    .leftJoin(principals, eq(entries.ownerPrincipalId, principals.id))
     .where(and(...conditions))
     .orderBy(desc(publishedAt), desc(entries.id))
     .limit(limit);

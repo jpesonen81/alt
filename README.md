@@ -47,7 +47,7 @@ Browser
   |
   +--> WebSocket gateway (Render)
          https://munjuttu-ws.onrender.com
-         Clerk-authenticated `/ws`, Redis Pub/Sub fan-out
+         authenticated `/ws` (Clerk JWT or disposable session), Redis Pub/Sub fan-out
 ```
 
 | Concern | Service | Role |
@@ -57,7 +57,7 @@ Browser
 | Frontend | SolidJS 2 + TypeScript | Static Cloudflare Workers Static Assets deploy |
 | Durable structured data | Turso + Drizzle ORM | Source of truth for entries and attachment metadata |
 | Ephemeral/supporting data | Upstash Redis | Realtime Pub/Sub now; rate limits, idempotency, and list cache later |
-| Realtime fan-out | Go `ws-service` on Render | Clerk-authenticated WebSockets that deliver Redis events to signed-in browsers |
+| Realtime fan-out | Go `ws-service` on Render | Authenticated WebSockets (Clerk JWT or disposable session) that deliver Redis events to signed-in browsers |
 | Media files | Upstash Blob | Private WebP images, Worker-proxied; video and audio later |
 | Observability | Sentry | Main logs, errors, and traces from the frontend, Worker, and gateway; source maps uploaded at build time |
 
@@ -111,4 +111,4 @@ Clerk authenticates application users only. Operator credentials for Cloudflare,
 
 ## Out of scope for the first POC
 
-Collaborative diaries, teams, rich text, full-text search, offline sync, push notifications, end-to-end encryption, import/export, mobile apps, an admin dashboard, internationalization, and marketing pages.
+Collaborative diaries, teams, rich text, full-text search, offline sync, push notifications, end-to-end encryption, import, mobile apps, an admin dashboard, internationalization, and marketing pages.

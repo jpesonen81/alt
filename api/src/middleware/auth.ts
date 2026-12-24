@@ -4,6 +4,7 @@ import {
   burnPrincipal,
   ensureClerkPrincipal,
   getActiveSessionByTokenHash,
+  getPrincipal,
   isExpiredDisposable,
 } from "../db/principals";
 import { scheduleBurnCleanup } from "../lib/burnCleanup";
@@ -55,7 +56,13 @@ export const requireAuth = (): MiddlewareHandler<{
       if (isExpiredDisposable(session.principal)) {
         const burned = await withDb(env, (database) => burnPrincipal(database, session.principalId));
         await scheduleBurnCleanup(c, c.env, burned);
-        throw new AppError(401, "unauthorized", "Invalid or expired authentication token.");
+        if (burned) {
+          throw new AppError(401, "unauthorized", "Invalid or expired authentication token.");
+        }
+        const living = await withDb(env, (database) => getPrincipal(database, session.principalId));
+        if (!living || isExpiredDisposable(living)) {
+          throw new AppError(401, "unauthorized", "Invalid or expired authentication token.");
+        }
       }
       c.set("principalId", session.principalId);
       c.set(

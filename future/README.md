@@ -25,7 +25,7 @@
 
 The application has Clerk GitHub/GitLab sign-in, Worker street username+password (Random creds), and diary posts with owner-scoped private data and sanitized public posts. Street names live on `principals.username`; hashes are `password_credentials`. Live Turso still needs `db:migrate` for street names. v1 friendship is a one-way grant table (`relationships`); invite redemption, friends-only post reads, queries, memos, a PWA, and offline sync are still later.
 
-The existing WebSocket gateway is a Clerk-authenticated Redis fan-out service for diary events. It is not a query implementation. The diary Offline status means the browser is disconnected from the network; it does not mean the diary is cached for offline use.
+The existing WebSocket gateway is a Redis fan-out service for diary events. It authenticates Clerk JWTs and hashed disposable sessions. It is not a query implementation. The diary Offline status means the browser is disconnected from the network; it does not mean the diary is cached for offline use.
 
 ## Privacy baseline
 

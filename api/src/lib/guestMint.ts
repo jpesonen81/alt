@@ -53,23 +53,38 @@ export async function assertStreetLoginAllowed(
   });
 }
 
-export async function recordStreetLoginFailure(
+function streetLoginFailureKey(clientIp: string, username: string): Promise<string> {
+  return hashToken(`${username}\0${clientIp || "unknown"}`).then(
+    (digest) => `disposable-login-fail:${digest}`,
+  );
+}
+
+export async function assertStreetLoginFailureAllowed(
+  envBindings: EnvBindings,
+  clientIp: string,
+  username: string,
+): Promise<void> {
+  await assertLimit(envBindings, await streetLoginFailureKey(clientIp, username), STREET_LOGIN_USERNAME_LIMIT, {
+    unavailable: "Disposable login is temporarily unavailable.",
+    limited: "Too many sign-in attempts. Try again later.",
+    span: "redis.disposable_login",
+    log: "disposable_login_limit_failed",
+  });
+}
+
+/** Drop the reservation from a successful login so successes do not consume the failure cap. */
+export async function releaseStreetLoginFailure(
   envBindings: EnvBindings,
   clientIp: string,
   username: string,
 ): Promise<void> {
   const env = getEnv(envBindings);
-  if (!hasRedisConfig(env) && env.APP_ENV === "test") return;
-  await assertLimit(
-    envBindings,
-    `disposable-login-fail:${await hashToken(`${username}\0${clientIp || "unknown"}`)}`,
-    STREET_LOGIN_USERNAME_LIMIT,
-    {
-      unavailable: "Disposable login is temporarily unavailable.",
-      limited: "Too many sign-in attempts. Try again later.",
-      span: "redis.disposable_login",
-      log: "disposable_login_limit_failed",
-    },
+  if (!hasRedisConfig(env)) return;
+  await decrementLimit(
+    env,
+    await streetLoginFailureKey(clientIp, username),
+    "redis.disposable_login",
+    "disposable_login_limit_failed",
   );
 }
 
@@ -100,6 +115,36 @@ async function incrementLimit(
   span: string,
   log: string,
 ): Promise<number | undefined> {
+  return redisPipeline(
+    env,
+    [
+      ["INCR", key],
+      ["EXPIRE", key, String(GUEST_MINT_WINDOW_SECONDS), "NX"],
+    ],
+    span,
+    log,
+    (count) => (typeof count === "number" ? count : undefined),
+  );
+}
+
+async function decrementLimit(
+  env: AppEnv,
+  key: string,
+  span: string,
+  log: string,
+): Promise<number | undefined> {
+  return redisPipeline(env, [["DECR", key]], span, log, (count) =>
+    typeof count === "number" ? count : undefined,
+  );
+}
+
+async function redisPipeline(
+  env: AppEnv,
+  commands: string[][],
+  span: string,
+  log: string,
+  readCount: (result: unknown) => number | undefined,
+): Promise<number | undefined> {
   const baseUrl = env.UPSTASH_REDIS_REST_URL?.replace(/\/$/, "");
   const token = env.UPSTASH_REDIS_REST_TOKEN;
   if (!baseUrl || !token) return undefined;
@@ -112,10 +157,7 @@ async function incrementLimit(
           Authorization: `Bearer ${token}`,
           "Content-Type": "application/json",
         },
-        body: JSON.stringify([
-          ["INCR", key],
-          ["EXPIRE", key, String(GUEST_MINT_WINDOW_SECONDS), "NX"],
-        ]),
+        body: JSON.stringify(commands),
         signal: AbortSignal.timeout(REDIS_TIMEOUT_MS),
       }),
     );
@@ -124,8 +166,7 @@ async function incrementLimit(
       return undefined;
     }
     const body = (await response.json()) as Array<{ result?: unknown }>;
-    const count = body[0]?.result;
-    return typeof count === "number" ? count : undefined;
+    return readCount(body[0]?.result);
   } catch (error) {
     logApi("warn", log, {
       errorName: error instanceof Error ? error.name : "Error",

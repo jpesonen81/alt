@@ -8,6 +8,7 @@ import (
 	"net/http"
 	"os"
 	"os/signal"
+	"strings"
 	"syscall"
 	"time"
 
@@ -79,6 +80,7 @@ func main() {
 	observe.LogInfo(ctx, "ws_gateway_started")
 
 	verifier := auth.NewVerifier(cfg.ClerkSecretKey)
+	sessions := db.NewStore(sqlDB)
 	mux := http.NewServeMux()
 	mux.HandleFunc("/healthz", func(w http.ResponseWriter, _ *http.Request) {
 		w.WriteHeader(http.StatusOK)
@@ -87,7 +89,7 @@ func main() {
 	sentryHandler := sentryhttp.New(sentryhttp.Options{
 		Repanic: true,
 	})
-	mux.Handle("/ws", sentryHandler.Handle(wsHandler(cfg, verifier, h)))
+	mux.Handle("/ws", sentryHandler.Handle(wsHandler(cfg, verifier, sessions, h)))
 
 	srv := &http.Server{
 		Addr:              ":" + cfg.Port,
@@ -126,7 +128,40 @@ func fatal(stage string, err error) {
 	log.Fatalf("%s: %v", stage, err)
 }
 
-func wsHandler(cfg *config.Config, verifier *auth.Verifier, h *hub.Hub) http.HandlerFunc {
+var (
+	errUnauthorized = errors.New("unauthorized")
+	errSessionStore = errors.New("session store unavailable")
+)
+
+func authenticateSocket(ctx context.Context, token string, verifier *auth.Verifier, guests auth.GuestLookup) (string, error) {
+	token = strings.TrimSpace(token)
+	if token == "" {
+		return "", errUnauthorized
+	}
+	if auth.IsGuestToken(token) {
+		if guests == nil {
+			return "", errUnauthorized
+		}
+		userID, err := guests.Lookup(ctx, token)
+		if err != nil {
+			if errors.Is(err, db.ErrInvalidSession) {
+				return "", errUnauthorized
+			}
+			return "", fmt.Errorf("%w: %w", errSessionStore, err)
+		}
+		if userID == "" {
+			return "", errUnauthorized
+		}
+		return userID, nil
+	}
+	userID, err := verifier.Verify(ctx, token)
+	if err != nil {
+		return "", errUnauthorized
+	}
+	return userID, nil
+}
+
+func wsHandler(cfg *config.Config, verifier *auth.Verifier, guests auth.GuestLookup, h *hub.Hub) http.HandlerFunc {
 	return func(w http.ResponseWriter, r *http.Request) {
 		token := r.URL.Query().Get("token")
 		if token == "" {
@@ -135,8 +170,14 @@ func wsHandler(cfg *config.Config, verifier *auth.Verifier, h *hub.Hub) http.Han
 			return
 		}
 
-		userID, err := verifier.Verify(r.Context(), token)
+		userID, err := authenticateSocket(r.Context(), token, verifier, guests)
 		if err != nil {
+			if errors.Is(err, errSessionStore) {
+				observe.CaptureWarning(r.Context(), err)
+				observe.LogWarnReason(r.Context(), "ws_auth_rejected", "session_lookup_failed")
+				http.Error(w, "service unavailable", http.StatusServiceUnavailable)
+				return
+			}
 			observe.LogWarnReason(r.Context(), "ws_auth_rejected", "invalid_token")
 			http.Error(w, "unauthorized", http.StatusUnauthorized)
 			return
@@ -161,7 +202,7 @@ func wsHandler(cfg *config.Config, verifier *auth.Verifier, h *hub.Hub) http.Han
 		connCtx, cancel := context.WithCancel(r.Context())
 		defer cancel()
 
-		go keepalive(connCtx, h, conn, cancel)
+		go keepalive(connCtx, h, conn, cancel, token, verifier, guests)
 
 		for {
 			if _, _, err := conn.Read(connCtx); err != nil {
@@ -171,7 +212,18 @@ func wsHandler(cfg *config.Config, verifier *auth.Verifier, h *hub.Hub) http.Han
 	}
 }
 
-func keepalive(ctx context.Context, h *hub.Hub, conn *websocket.Conn, cancel context.CancelFunc) {
+// recheckSocketAuth re-validates a disposable token after upgrade. Clerk JWTs
+// are left to expire and reconnect; Turso lookup failures are returned so the
+// caller can keep the socket instead of dropping everyone during an outage.
+func recheckSocketAuth(ctx context.Context, token string, verifier *auth.Verifier, guests auth.GuestLookup) error {
+	if !auth.IsGuestToken(token) {
+		return nil
+	}
+	_, err := authenticateSocket(ctx, token, verifier, guests)
+	return err
+}
+
+func keepalive(ctx context.Context, h *hub.Hub, conn *websocket.Conn, cancel context.CancelFunc, token string, verifier *auth.Verifier, guests auth.GuestLookup) {
 	ticker := time.NewTicker(pingInterval)
 	defer ticker.Stop()
 
@@ -180,6 +232,16 @@ func keepalive(ctx context.Context, h *hub.Hub, conn *websocket.Conn, cancel con
 		case <-ctx.Done():
 			return
 		case <-ticker.C:
+			if err := recheckSocketAuth(ctx, token, verifier, guests); err != nil {
+				if errors.Is(err, errSessionStore) {
+					observe.LogWarnReason(ctx, "ws_session_recheck_failed", "session_lookup_failed")
+				} else {
+					observe.LogWarnReason(ctx, "ws_auth_rejected", "session_invalid")
+					cancel()
+					_ = conn.Close(websocket.StatusPolicyViolation, "unauthorized")
+					return
+				}
+			}
 			pingCtx, pingCancel := context.WithTimeout(ctx, pingTimeout)
 			err := h.Ping(pingCtx, conn)
 			pingCancel()

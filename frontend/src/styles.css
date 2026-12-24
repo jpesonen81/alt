@@ -5,29 +5,31 @@
   color-scheme: light;
 
   /* Semantic palette mapped to Open Props colors */
-  --ink: var(--stone-11);
-  --label: var(--stone-10);
-  --body-ink: var(--stone-9);
-  --muted: var(--stone-7);
-  --quiet: var(--stone-6);
-  --green: var(--green-10);
-  --green-dark: var(--green-11);
-  --green-soft: var(--green-0);
-  --green-tint: var(--green-1);
-  --line: var(--stone-3);
-  --paper: var(--stone-0);
+  --ink: var(--stone-12);
+  --label: var(--brown-10);
+  --body-ink: var(--stone-11);
+  --muted: var(--brown-9);
+  --quiet: var(--stone-8);
+  --pink: var(--pink-8);
+  --pink-soft: var(--pink-0);
+  --pink-tint: var(--pink-1);
+  --purple-soft: var(--purple-0);
+  --purple-tint: var(--purple-1);
+  --brown-dark: var(--brown-11);
+  --line: var(--pink-2);
+  --paper: var(--purple-0);
   --danger: var(--red-9);
   --danger-soft: var(--red-0);
-  --warm-soft: var(--sand-0);
-  --warm-line: var(--sand-2);
-  --focus-ring: color-mix(in srgb, var(--green-7) 25%, transparent);
+  --warm-soft: var(--brown-0);
+  --warm-line: var(--brown-2);
+  --focus-ring: color-mix(in srgb, var(--pink-6) 30%, transparent);
   --font-diary: "IBM Plex Mono", var(--font-mono);
 
   /* Theme overrides for Open Props normalize */
   --text-1: var(--ink);
   --text-2: var(--muted);
-  --surface-1: var(--stone-0);
-  --link: var(--green-dark);
+  --surface-1: var(--purple-soft);
+  --link: var(--brown-dark);
   --shadow-color: 220 40% 2%;
   --shadow-strength: 2%;
 
@@ -50,9 +52,7 @@ body {
   font-family: var(--font-diary);
   font-size: var(--font-size-1);
   line-height: var(--font-lineheight-3);
-  background:
-    radial-gradient(ellipse at 50% 35%, color-mix(in srgb, var(--green-0) 70%, transparent), transparent 49%),
-    color-mix(in srgb, var(--sand-1) 30%, var(--stone-0));
+  background: var(--purple-soft);
 }
 
 button,
@@ -100,7 +100,7 @@ select {
   display: flex;
   align-items: center;
   gap: var(--size-2);
-  color: var(--green);
+  color: var(--pink);
   font-size: var(--font-size-1);
   font-weight: var(--font-weight-7);
   letter-spacing: var(--font-letterspacing-3);
@@ -111,8 +111,8 @@ select {
   width: var(--size-2);
   height: var(--size-2);
   border-radius: var(--radius-round);
-  background: var(--green-5);
-  box-shadow: 0 0 0 var(--size-1) var(--green-tint);
+  background: var(--pink-5);
+  box-shadow: 0 0 0 var(--size-1) var(--pink-tint);
 }
 
 /* Open Props normalize caps headings, paragraphs, and list items to article
@@ -170,7 +170,7 @@ select {
   border: var(--border-size-1) solid var(--line);
   border-radius: var(--radius-2);
   outline: none;
-  background: var(--stone-0);
+  background: var(--paper);
   color: var(--ink);
   font-size: var(--font-size-1);
   transition:
@@ -196,13 +196,13 @@ textarea {
 
 input::placeholder,
 textarea::placeholder {
-  color: var(--stone-5);
+  color: var(--brown-6);
 }
 
 input:focus,
 textarea:focus,
 select:focus {
-  border-color: var(--green-7);
+  border-color: var(--pink-7);
   box-shadow: 0 0 0 var(--size-1) var(--focus-ring);
 }
 
@@ -330,12 +330,12 @@ select:focus {
 
 .primary-button {
   margin-top: var(--size-3);
-  background: var(--green);
-  color: var(--stone-0);
+  background: var(--pink);
+  color: var(--paper);
 }
 
 .primary-button:hover {
-  background: var(--green-dark);
+  background: var(--brown-dark);
 }
 
 .primary-button:disabled,
@@ -377,7 +377,7 @@ a:focus-visible,
 
 .prototype-note,
 .status-note {
-  background: var(--stone-1);
+  background: var(--purple-tint);
   color: var(--muted);
 }
 
@@ -394,7 +394,7 @@ a:focus-visible,
 }
 
 a {
-  color: var(--green-dark);
+  color: var(--brown-dark);
   font-weight: var(--font-weight-7);
   text-decoration: none;
 }
@@ -472,7 +472,7 @@ a:hover {
   padding: var(--size-1);
   border: var(--border-size-1) solid var(--line);
   border-radius: var(--radius-2);
-  background: var(--stone-1);
+  background: var(--purple-tint);
 }
 
 .segmented-switch button {
@@ -508,8 +508,8 @@ a:hover {
   place-items: center;
   border: 0;
   border-radius: var(--radius-round);
-  background: var(--green);
-  color: var(--stone-0);
+  background: var(--pink);
+  color: var(--paper);
   cursor: pointer;
   font-size: var(--font-size-3);
   font-weight: var(--font-weight-7);
@@ -517,7 +517,7 @@ a:hover {
 }
 
 .compose-button:hover {
-  background: var(--green-dark);
+  background: var(--brown-dark);
 }
 
 .compose-button:focus-visible {
@@ -677,11 +677,11 @@ a:hover {
 }
 
 .realtime-status-connected {
-  color: var(--green-dark);
+  color: var(--brown-dark);
 }
 
 .realtime-status-connected .realtime-status-dot {
-  background: var(--green);
+  background: var(--pink);
 }
 
 .realtime-status-offline,
@@ -697,7 +697,7 @@ a:hover {
 .realtime-status-paused .realtime-status-dot,
 .realtime-status-reconnecting .realtime-status-dot,
 .realtime-status-connecting .realtime-status-dot {
-  background: var(--green-5);
+  background: var(--pink-5);
 }
 
 .api-panel h2 {
@@ -710,7 +710,7 @@ a:hover {
   padding: 0;
   border: 0;
   background: none;
-  color: var(--green-dark);
+  color: var(--brown-dark);
   cursor: pointer;
   font-size: var(--font-size-1);
   font-weight: var(--font-weight-7);
@@ -773,15 +773,15 @@ a:hover {
   padding-inline: var(--size-3);
   border: var(--border-size-1) solid var(--line);
   border-radius: var(--radius-2);
-  background: var(--stone-0);
-  color: var(--green-dark);
+  background: var(--paper);
+  color: var(--brown-dark);
   cursor: pointer;
   font-size: var(--font-size-1);
   font-weight: var(--font-weight-7);
 }
 
 .file-picker-ui:focus {
-  border-color: var(--green-7);
+  border-color: var(--pink-7);
   box-shadow: 0 0 0 var(--size-1) var(--focus-ring);
 }
 
@@ -820,9 +820,9 @@ a:hover {
 .random-card {
   margin-top: var(--size-3);
   padding: var(--size-3) var(--size-4);
-  border: var(--border-size-1) solid var(--green-1);
+  border: var(--border-size-1) solid var(--pink-tint);
   border-radius: var(--radius-2);
-  background: var(--green-0);
+  background: var(--pink-soft);
 }
 
 .discover-card {
@@ -880,14 +880,14 @@ a:hover {
 }
 
 .visibility-badge.private {
-  background: var(--stone-1);
+  background: var(--purple-tint);
   color: var(--muted);
 }
 
 .visibility-badge.public,
 .entry-mood {
-  background: var(--green-tint);
-  color: var(--green-dark);
+  background: var(--pink-tint);
+  color: var(--brown-dark);
 }
 
 .entry-mood {
@@ -937,7 +937,7 @@ a:hover {
   padding: var(--size-3) var(--size-4);
   border: var(--border-size-1) solid var(--line);
   border-radius: var(--radius-2);
-  background: var(--stone-0);
+  background: var(--paper);
 }
 
 .entry-item:focus {
@@ -983,7 +983,7 @@ a:hover {
   width: 100%;
   height: auto;
   border-radius: var(--radius-2);
-  background: var(--stone-1);
+  background: var(--purple-tint);
 }
 
 .pending-images {
@@ -1012,12 +1012,12 @@ a:hover {
   width: 100%;
   margin-top: var(--size-8);
   border: var(--border-size-1) solid var(--line);
-  background: var(--stone-0);
-  color: var(--green-dark);
+  background: var(--paper);
+  color: var(--brown-dark);
 }
 
 .secondary-button:hover {
-  background: var(--stone-1);
+  background: var(--purple-tint);
 }
 
 .clerk-mount {
@@ -1100,8 +1100,8 @@ a:hover {
 
 .account-menu-items button:hover,
 .account-menu-items button:focus-visible {
-  background: var(--green-tint);
-  color: var(--green-dark);
+  background: var(--pink-tint);
+  color: var(--brown-dark);
 }
 
 .public-feed {

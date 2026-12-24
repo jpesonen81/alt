@@ -1,6 +1,6 @@
 # Munjuttu WebSocket gateway
 
-Stateless Go WebSocket edge gateway for Munjuttu. It authenticates Clerk clients, keeps connections alive, and fans out Upstash Redis Pub/Sub events. Turso is opened at startup so the process can later read durable state; the current POC verifies connectivity.
+Stateless Go WebSocket edge gateway for Munjuttu. It authenticates Clerk JWTs and Worker-issued disposable session tokens (`mnj_anon_…`), keeps connections alive, and fans out Upstash Redis Pub/Sub events. Turso is opened at startup and used to look up hashed disposable sessions.
 
 The Cloudflare Worker API remains the HTTP source of truth. The Worker publishes Redis events after successful writes, and signed-in browsers receive those events here. The repo overview is [`../README.md`](../README.md). The Worker contract is [`../api/README.md`](../api/README.md).
 
@@ -9,9 +9,9 @@ The testing gateway is the Render web service `munjuttu-ws` at `https://munjuttu
 ## Endpoints
 
 - `GET /healthz` — Render health check, returns `200 OK`
-- `GET /ws?token=<clerk_jwt>` — authenticated WebSocket upgrade
+- `GET /ws?token=<clerk_jwt|mnj_anon_…>` — authenticated WebSocket upgrade
 
-Missing or invalid tokens return `401` before the upgrade.
+Missing or invalid tokens return `401` before the upgrade. A disposable token whose Turso session is missing, revoked, expired, or whose disposable owner is past `expires_at` is invalid. The gateway does not burn expired owners. A Turso lookup failure returns `503`. Clerk sockets are keyed by the JWT subject; disposable sockets are keyed by the principal ID, matching Worker `ENTRY_CHANGED` targeting.
 
 ## Environment
 
@@ -63,11 +63,11 @@ The gateway subscribes to Redis channel `realtime:events`. Publishers send JSON:
 
 `PUBLIC_POST_CHANGED` actions are `published`, `updated`, or `unpublished`. Public payloads omit `clerkUserId`, private timestamps, and private entry bodies.
 
-If `target_user_id` is empty, the event is broadcast to every connected client. Otherwise it is delivered only to that Clerk user's sockets. A user may have several sockets, for example several browser tabs.
+If `target_user_id` is empty, the event is broadcast to every connected client. Otherwise it is delivered only to sockets registered for that id: a Clerk user ID for linked writers, or a disposable principal ID otherwise. A user may have several sockets, for example several browser tabs.
 
 ## Keepalive
 
-After a signed-in socket connects, the gateway sends a WebSocket ping every 30 seconds and waits up to 10 seconds for the pong. Writes use a 5 second timeout. The browser answers ping control frames automatically. The frontend client in [`../frontend/src/lib/realtime.ts`](../frontend/src/lib/realtime.ts) reconnects after a close.
+After a signed-in socket connects, the gateway sends a WebSocket ping every 30 seconds and waits up to 10 seconds for the pong. Before each ping it re-looks up a disposable `mnj_anon_` token in Turso; a revoked or expired session closes the socket. A Turso lookup failure is logged and the connection stays up. Clerk JWTs are not re-checked on ping. Writes use a 5 second timeout. The browser answers ping control frames automatically. The frontend client in [`../frontend/src/lib/realtime.ts`](../frontend/src/lib/realtime.ts) reconnects after a close, presenting a Clerk JWT or a disposable session token.
 
 ## Publish from a Cloudflare Worker
 

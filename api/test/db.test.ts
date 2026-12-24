@@ -10,6 +10,7 @@ import {
   deleteEntryForUser,
   getEntryForUser,
   getPublicPost,
+  getRandomExpiredPublicPost,
   getRandomPublicPost,
   listEntriesForUser,
   updateEntryForUser,
@@ -133,6 +134,11 @@ describe("owner-scoped entry queries", () => {
   });
 
   it("returns only public posts and omits owner fields", async () => {
+    const now = "2026-01-01T00:00:00.000Z";
+    await db.insert(principals).values([
+      { id: "user_1", kind: "linked", createdAt: now, expiresAt: null },
+      { id: "user_2", kind: "linked", createdAt: now, expiresAt: null },
+    ]);
     await createEntryForUser(db, "user_1", {
       ...entryInput("entry_private", "2026-01-01T00:00:00.000Z"),
     });
@@ -153,6 +159,44 @@ describe("owner-scoped entry queries", () => {
       ownerPrincipalId: "user_2",
     });
     await expect(getRandomPublicPost(db)).resolves.toMatchObject({ id: "entry_public" });
+  });
+
+  it("excludes public posts whose owner is missing or expired from random discovery", async () => {
+    const now = "2026-01-01T00:00:00.000Z";
+    await db.insert(principals).values([
+      {
+        id: "live_1",
+        kind: "disposable",
+        username: "still-here",
+        createdAt: now,
+        expiresAt: "2099-01-01T00:00:00.000Z",
+      },
+      {
+        id: "dead_1",
+        kind: "disposable",
+        username: "gone",
+        createdAt: now,
+        expiresAt: "2020-01-01T00:00:00.000Z",
+      },
+    ]);
+    await createEntryForUser(db, "ghost_1", {
+      ...entryInput("entry_orphan", now),
+      visibility: "public",
+      publishedAt: now,
+    });
+    await createEntryForUser(db, "dead_1", {
+      ...entryInput("entry_expired", now),
+      visibility: "public",
+      publishedAt: now,
+    });
+    await createEntryForUser(db, "live_1", {
+      ...entryInput("entry_live", now),
+      visibility: "public",
+      publishedAt: now,
+    });
+
+    await expect(getRandomPublicPost(db)).resolves.toMatchObject({ id: "entry_live" });
+    await expect(getRandomExpiredPublicPost(db)).resolves.toMatchObject({ id: "entry_expired" });
   });
 });
 
@@ -241,6 +285,21 @@ describe("burnPrincipal", () => {
     });
     const [reused] = await db.select().from(principals).where(eq(principals.username, "bakaneko"));
     expect(reused?.id).toBe("new_1");
+  });
+
+  it("does not delete a disposable account that is still living", async () => {
+    const now = new Date().toISOString();
+    await db.insert(principals).values({
+      id: "live_1",
+      kind: "disposable",
+      username: "still-here",
+      createdAt: now,
+      expiresAt: new Date(Date.now() + 7 * 24 * 60 * 60 * 1000).toISOString(),
+    });
+
+    await expect(burnPrincipal(db, "live_1")).resolves.toBeUndefined();
+    const [row] = await db.select().from(principals).where(eq(principals.id, "live_1"));
+    expect(row?.username).toBe("still-here");
   });
 });
 

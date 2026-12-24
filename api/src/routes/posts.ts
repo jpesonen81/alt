@@ -8,14 +8,21 @@ import {
 } from "../db/attachments";
 import {
   getPublicPost,
+  getRandomExpiredPublicPost,
   getRandomPublicPost,
   listPublicPosts,
   publicPostCursor,
   type EntryDatabase,
   type PublicPostCursor,
+  type PublicPostListRow,
   type PublicPostRecord,
 } from "../db/entries";
-import { burnExpiredDisposable, type BurnedPrincipal } from "../db/principals";
+import {
+  burnPrincipal,
+  getPrincipal,
+  isExpiredDisposable,
+  type BurnedPrincipal,
+} from "../db/principals";
 import { WEBP_MEDIA_TYPE } from "../lib/attachmentLimits";
 import { createBlobStore } from "../lib/blob";
 import { scheduleBurnCleanup } from "../lib/burnCleanup";
@@ -25,6 +32,8 @@ import { parseEntryListLimit } from "../lib/validation";
 import type { Attachment } from "../db/schema";
 
 export const postRoutes = new Hono<{ Bindings: EnvBindings }>();
+
+const MAX_PUBLIC_FEED_SCANS = 8;
 
 function toPublicPost(post: PublicPostRecord, items: Attachment[]) {
   return {
@@ -70,38 +79,81 @@ function decodeCursor(raw: string | undefined): PublicPostCursor | undefined {
   }
 }
 
+function toPublicRecord(row: PublicPostListRow): PublicPostRecord {
+  return {
+    id: row.id,
+    title: row.title,
+    body: row.body,
+    mood: row.mood,
+    publishedAt: row.publishedAt,
+    updatedAt: row.updatedAt,
+    ownerPrincipalId: row.ownerPrincipalId,
+  };
+}
+
+function isLivingOwner(row: Pick<PublicPostListRow, "ownerKind" | "ownerExpiresAt">): boolean {
+  if (!row.ownerKind) return false;
+  return !isExpiredDisposable({ kind: row.ownerKind, expiresAt: row.ownerExpiresAt });
+}
+
 async function livingPublicPost(
   db: EntryDatabase,
   post: PublicPostRecord | undefined,
 ): Promise<{ post?: PublicPostRecord; burned?: BurnedPrincipal }> {
   if (!post) return {};
-  const burned = await burnExpiredDisposable(db, post.ownerPrincipalId);
-  if (burned) return { burned };
-  return { post };
+  const principal = await getPrincipal(db, post.ownerPrincipalId);
+  if (!principal) return {};
+  if (!isExpiredDisposable(principal)) return { post };
+  const burned = await burnPrincipal(db, principal.id);
+  return { burned: burned ?? undefined };
 }
 
 postRoutes.get("/", async (c) => {
   const limit = parseEntryListLimit(c.req.query("limit"));
   const cursor = decodeCursor(c.req.query("cursor"));
   const { items, nextCursor, burned } = await withDb(getEnv(c.env), async (db) => {
-    const found = await listPublicPosts(db, limit + 1, cursor);
     const living: PublicPostRecord[] = [];
-    const corpses: BurnedPrincipal[] = [];
-    const burnedOwners = new Set<string>();
-    for (const post of found) {
-      if (burnedOwners.has(post.ownerPrincipalId)) continue;
-      const result = await livingPublicPost(db, post);
-      if (result.burned) {
-        corpses.push(result.burned);
-        burnedOwners.add(post.ownerPrincipalId);
-        continue;
+    const expiredOwners = new Set<string>();
+    let scanCursor = cursor;
+    let exhausted = false;
+    let lastScanned: PublicPostRecord | undefined;
+    let scans = 0;
+
+    while (living.length <= limit && !exhausted && scans < MAX_PUBLIC_FEED_SCANS) {
+      scans += 1;
+      const found = await listPublicPosts(db, limit + 1, scanCursor);
+      if (found.length === 0) {
+        exhausted = true;
+        break;
       }
-      if (result.post) living.push(result.post);
+      for (const row of found) {
+        if (!isLivingOwner(row)) {
+          if (row.ownerKind) expiredOwners.add(row.ownerPrincipalId);
+          continue;
+        }
+        living.push(toPublicRecord(row));
+        if (living.length > limit) break;
+      }
+      const last = found[found.length - 1];
+      if (last) {
+        lastScanned = toPublicRecord(last);
+        scanCursor = publicPostCursor(last);
+      }
+      if (found.length <= limit) exhausted = true;
+      if (living.length > limit) break;
+    }
+
+    const corpses: BurnedPrincipal[] = [];
+    for (const ownerId of expiredOwners) {
+      const burnedOwner = await burnPrincipal(db, ownerId);
+      if (burnedOwner) corpses.push(burnedOwner);
     }
 
     const page = living.slice(0, limit);
-    const last = page.length === limit ? page[page.length - 1] : found[found.length - 1];
-    const nextCursor = found.length > limit && last ? encodeCursor(last) : null;
+    const hasMore = living.length > limit || (!exhausted && lastScanned);
+    const nextCursor = hasMore
+      ? encodeCursor(living.length > limit && page[page.length - 1] ? page[page.length - 1]! : lastScanned!)
+      : null;
     const grouped = groupAttachmentsByEntry(
       await listAttachmentsForEntries(
         db,
@@ -121,17 +173,13 @@ postRoutes.get("/", async (c) => {
 postRoutes.get("/random", async (c) => {
   const { payload, burned } = await withDb(getEnv(c.env), async (db) => {
     const corpses: BurnedPrincipal[] = [];
-    for (let attempt = 0; attempt < 3; attempt += 1) {
-      const found = await livingPublicPost(db, await getRandomPublicPost(db));
-      if (found.burned) corpses.push(found.burned);
-      if (!found.post) {
-        if (!found.burned) break;
-        continue;
-      }
-      const items = await listAttachmentsForEntry(db, found.post.id);
-      return { payload: toPublicPost(found.post, items), burned: corpses };
-    }
-    return { payload: null, burned: corpses };
+    const expired = await livingPublicPost(db, await getRandomExpiredPublicPost(db));
+    if (expired.burned) corpses.push(expired.burned);
+    const found = await livingPublicPost(db, await getRandomPublicPost(db));
+    if (found.burned) corpses.push(found.burned);
+    if (!found.post) return { payload: null, burned: corpses };
+    const items = await listAttachmentsForEntry(db, found.post.id);
+    return { payload: toPublicPost(found.post, items), burned: corpses };
   });
   await scheduleBurnCleanup(c, c.env, burned);
   return c.json(payload);

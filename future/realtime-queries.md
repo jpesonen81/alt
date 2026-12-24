@@ -84,7 +84,7 @@ The Worker stays the source of truth for **grants and identity**. The query payl
 
 ## Authentication for anonymous sessions
 
-The current gateway accepts Clerk JWTs only. Street username+password users and guests cannot use that verifier yet. They do **not** need OAuth to query. They need the gateway to accept a Worker-issued session (or a short-lived token exchanged from one). GitHub remains the durable-diary door, not a WebSocket requirement. See [`accounts.md`](./accounts.md).
+The gateway accepts Clerk JWTs and hashed Worker disposable sessions (`mnj_anon_…`). Query frames are still later. Linked and disposable users do **not** need OAuth to query. GitHub remains the durable-diary door, not a WebSocket requirement. See [`accounts.md`](./accounts.md).
 
 A future design needs one of these approaches:
 
