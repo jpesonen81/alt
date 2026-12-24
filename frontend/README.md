@@ -1,6 +1,6 @@
 # Munjuttu frontend
 
-Static browser-only diary for Munjuttu, built with SolidJS, TypeScript, and Vite. It deploys as Cloudflare Workers Static Assets. This directory has no server code and no provider secrets. Clerk session verification and durable diary data belong to the Worker API in [`../api/`](../api/). Realtime refresh uses the gateway in [`../ws-service/`](../ws-service/).
+Static browser-only diary for Munjuttu, built with SolidJS 2, TypeScript, and Vite. It deploys as Cloudflare Workers Static Assets. This directory has no server code and no provider secrets. Clerk session verification and durable diary data belong to the Worker API in [`../api/`](../api/). Realtime refresh uses the gateway in [`../ws-service/`](../ws-service/).
 
 This file is the product and implementation spec for `frontend/`. The repo overview is [`../README.md`](../README.md).
 

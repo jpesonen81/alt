@@ -51,15 +51,16 @@ Turso schema changes are versioned. Developers edit the owner schema file for th
 
 ### What this is
 
-A migration is a numbered SQL file generated from the combined Drizzle schema. The first file is [`drizzle/0000_init.sql`](./drizzle/0000_init.sql). Later schema edits produce the next file, such as `0001_add_something.sql`.
+A migration is a timestamped folder generated from the combined Drizzle schema. The first folder is [`drizzle/20261224103330_init/`](./drizzle/20261224103330_init/). Later schema edits produce the next folder, named from a UTC timestamp and the change name.
 
 The repo stores the intended history:
 
 - Owner schema files, currently [`../api/src/db/schema.ts`](../api/src/db/schema.ts), are what developers edit.
 - [`drizzle.config.ts`](./drizzle.config.ts) lists those schema files. Kit loads every listed file and diffs the combined schema.
-- `drizzle/*.sql` is the generated SQL for each version.
-- `drizzle/meta/_journal.json` lists those versions in order, with a timestamp for each.
-- `drizzle/meta/*_snapshot.json` records the schema after each version so the next generate can diff.
+- `drizzle/<timestamp>_<name>/migration.sql` is the generated SQL for each version.
+- `drizzle/<timestamp>_<name>/snapshot.json` records the schema after each version so the next generate can diff.
+
+Drizzle Kit 1.x replaced the old `0000_init.sql` plus `meta/_journal.json` layout. `drizzle-kit up` converted the existing history and kept the original SQL bytes.
 
 Kit concatenates the listed schema files. Table names must be unique across files. A foreign key may point at a table declared in another listed file. Each service imports only the schema file it owns.
 
@@ -80,7 +81,9 @@ Turso stores which of those files a particular database has already applied. Tha
 
 `__drizzle_migrations` is a table inside the Turso database. It is not a file in the repo, and it is not a web page.
 
-Drizzle creates that table the first time migrations are applied or baselined. Each row records one migration that this database has already applied: a SHA-256 hash of the migration SQL and the timestamp from the repo journal. On the next `db:migrate`, Drizzle reads this table, skips versions already recorded, and applies only the newer SQL files.
+Drizzle creates that table the first time migrations are applied or baselined. Each row records one migration that this database has already applied: a SHA-256 hash of the migration SQL, the folder timestamp, and the full folder name. On the next `db:migrate`, Drizzle reads this table, skips versions already recorded, and applies only the missing SQL folders.
+
+A database baselined under Drizzle 0.x still has the older journal columns. The first `db:migrate` after this upgrade adds `name` and `applied_at`, matches the existing row to `20261224103330_init`, and does not replay the initial SQL.
 
 Diary rows stay in `entries` and `attachments`. `__drizzle_migrations` only tracks schema versions.
 
@@ -97,7 +100,7 @@ Hand-applied SQL has no version table and no journal. A fresh database and an ol
 ### How versions work
 
 ```text
-owner schema.ts files  -->  npm run db:generate  -->  turso/drizzle journal and SQL
+owner schema.ts files  -->  npm run db:generate  -->  turso/drizzle migration folders
                                                          |
                                                          v
                                                npm run db:migrate
@@ -109,7 +112,7 @@ Existing live Turso with diary rows  -->  npm run db:baseline  -->  same journal
 ```
 
 1. Edit the owner schema file, currently [`../api/src/db/schema.ts`](../api/src/db/schema.ts).
-2. From `turso/`, run `npm run db:generate -- --name=<change>`. Drizzle Kit writes the next SQL file, snapshot, and journal entry.
+2. From `turso/`, run `npm run db:generate -- --name=<change>`. Drizzle Kit writes the next migration folder with SQL and a snapshot.
 3. Review the generated SQL and commit it with the schema change.
 4. Apply pending files with `npm run db:migrate`. The command reads `TURSO_DATABASE_URL` and `TURSO_AUTH_TOKEN` from the environment or repo-root `.dev.vars` and never prints those values.
 

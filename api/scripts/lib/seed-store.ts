@@ -5,7 +5,7 @@ import { createClient } from "@libsql/client";
 import { Bucket } from "@upstash/blob";
 import { eq, inArray, or, sql } from "drizzle-orm";
 import { drizzle } from "drizzle-orm/libsql";
-import { attachments, databaseSchema, entries } from "../../src/db/schema";
+import { attachments, entries } from "../../src/db/schema";
 import { blobObjectKey } from "../../src/lib/blob";
 import { MAX_ATTACHMENT_BYTES, WEBP_MEDIA_TYPE } from "../../src/lib/attachmentLimits";
 import {
@@ -20,7 +20,7 @@ import { normalizeTursoUrl, type SeedSecrets } from "./seed-env";
 import type { SeededClerkUser } from "./seed-clerk";
 
 export type SeedStore = {
-  db: ReturnType<typeof drizzle<typeof databaseSchema>>;
+  db: ReturnType<typeof drizzle>;
   close: () => void;
 };
 
@@ -30,7 +30,7 @@ export function openSeedStore(secrets: SeedSecrets): SeedStore {
     authToken: secrets.tursoAuthToken,
   });
   return {
-    db: drizzle(client, { schema: databaseSchema }),
+    db: drizzle({ client }),
     close: () => client.close(),
   };
 }

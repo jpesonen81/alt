@@ -10,9 +10,12 @@ import {
   migrateDatabase,
   MIGRATIONS_TABLE,
   normalizeTursoUrl,
+  readMigrationFiles,
   tableColumns,
   tableExists,
 } from "../../turso/scripts/lib/db-ops";
+
+const INIT_MIGRATION = "20261224103330_init";
 
 const schemaSql = readFileSync(
   join(dirname(fileURLToPath(import.meta.url)), "../../turso/schema.sql"),
@@ -39,7 +42,7 @@ describe("Turso migrations", () => {
   it("applies the initial migration to an empty database", async () => {
     const status = await migrateDatabase(client);
 
-    expect(status.applied).toEqual(["0000_init"]);
+    expect(status.applied).toEqual([INIT_MIGRATION]);
     expect(status.pending).toEqual([]);
     await expect(tableExists(client, "entries")).resolves.toBe(true);
     await expect(tableExists(client, "attachments")).resolves.toBe(true);
@@ -75,7 +78,7 @@ describe("Turso migrations", () => {
     });
 
     const status = await baselineDatabase(client);
-    expect(status.applied).toEqual(["0000_init"]);
+    expect(status.applied).toEqual([INIT_MIGRATION]);
     expect(status.pending).toEqual([]);
 
     const kept = await client.execute("SELECT id, title, body FROM entries");
@@ -88,7 +91,7 @@ describe("Turso migrations", () => {
     ]);
 
     await expect(migrateDatabase(client)).resolves.toMatchObject({
-      applied: ["0000_init"],
+      applied: [INIT_MIGRATION],
       pending: [],
     });
     const afterMigrate = await client.execute("SELECT COUNT(*) AS count FROM entries");
@@ -155,7 +158,7 @@ describe("Turso migrations", () => {
       journalPresent: false,
       entriesTablePresent: false,
       applied: [],
-      pending: ["0000_init"],
+      pending: [INIT_MIGRATION],
       unjournaled: false,
     });
 
@@ -164,9 +167,64 @@ describe("Turso migrations", () => {
     await expect(getMigrationStatus(client)).resolves.toMatchObject({
       journalPresent: true,
       entriesTablePresent: true,
-      applied: ["0000_init"],
+      applied: [INIT_MIGRATION],
       pending: [],
       unjournaled: false,
     });
+  });
+
+  it("upgrades a legacy journal row without replaying the initial SQL", async () => {
+    await client.executeMultiple(schemaSql);
+    await client.execute({
+      sql: `INSERT INTO entries (
+        id, clerk_user_id, title, body, mood, visibility, published_at, created_at, updated_at
+      ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+      args: [
+        "entry_legacy",
+        "user_1",
+        "Kept title",
+        "Kept body",
+        null,
+        "private",
+        null,
+        "2026-01-01T00:00:00.000Z",
+        "2026-01-01T00:00:00.000Z",
+      ],
+    });
+
+    const [initial] = await readMigrationFiles();
+    await client.execute(`
+      CREATE TABLE ${MIGRATIONS_TABLE} (
+        id INTEGER PRIMARY KEY AUTOINCREMENT,
+        hash text NOT NULL,
+        created_at numeric
+      )
+    `);
+    await client.execute({
+      sql: `INSERT INTO ${MIGRATIONS_TABLE} ("hash", "created_at") VALUES (?, ?)`,
+      args: [initial.hash, 1798108410613],
+    });
+
+    await expect(getMigrationStatus(client)).resolves.toMatchObject({
+      applied: [INIT_MIGRATION],
+      pending: [],
+    });
+
+    await expect(migrateDatabase(client)).resolves.toMatchObject({
+      applied: [INIT_MIGRATION],
+      pending: [],
+    });
+
+    const columns = await tableColumns(client, MIGRATIONS_TABLE);
+    expect(columns).toEqual(expect.arrayContaining(["name", "applied_at"]));
+    const rows = await journalRows(client);
+    expect(rows).toEqual([
+      expect.objectContaining({
+        hash: initial.hash,
+        name: INIT_MIGRATION,
+      }),
+    ]);
+    const kept = await client.execute("SELECT COUNT(*) AS count FROM entries");
+    expect(Number(kept.rows[0]?.count)).toBe(1);
   });
 });

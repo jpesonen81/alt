@@ -18,7 +18,6 @@ import {
   createEntryForUser,
   type CreateEntryInput,
 } from "../src/db/entries";
-import { databaseSchema } from "../src/db/schema";
 import { resetTestBlobStore } from "../src/lib/blob";
 
 const ENV = {
@@ -59,7 +58,7 @@ beforeEach(async () => {
   resetTestBlobStore();
   client = createClient({ url: ":memory:" });
   await migrateDatabase(client);
-  db = drizzle(client, { schema: databaseSchema });
+  db = drizzle({ client });
 
   vi.mocked(withDb).mockReset();
   vi.mocked(withDb).mockImplementation((async (

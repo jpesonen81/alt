@@ -116,7 +116,7 @@ docker run --rm -p 8080:8080 --env-file ../.dev.vars munjuttu-ws
 curl -i http://127.0.0.1:8080/healthz
 ```
 
-The production image is a multi-stage `scratch` build with CA certificates copied in for Clerk, Upstash, and Turso TLS. The builder image is `golang:1.26-alpine`. `go.mod` declares Go 1.26.0. The Docker build targets `linux/amd64`.
+The production image is a multi-stage `scratch` build with CA certificates copied in for Clerk, Upstash, and Turso TLS. The builder image is `golang:1.27-alpine`. `go.mod` declares Go 1.27.5. The Docker build targets `linux/amd64`.
 
 ## Render deploy
 
