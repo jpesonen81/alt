@@ -15,12 +15,12 @@ export type RealtimeEvent = {
 };
 
 export function entryChangedEvent(
-  clerkUserId: string,
+  ownerId: string,
   entryId: string,
   action: EntryChangeAction,
 ): RealtimeEvent {
   return {
-    target_user_id: clerkUserId,
+    target_user_id: ownerId,
     event_type: "ENTRY_CHANGED",
     data: { entryId, action },
   };

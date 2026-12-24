@@ -5,8 +5,8 @@
  * api/src/routes/entries.ts, api/src/routes/posts.ts,
  * api/src/middleware/cors.ts, api/src/lib/errors.ts, api/README.md.
  *
- * The frontend never sends a user/owner ID: the Worker derives clerk_user_id
- * from the verified Clerk session token.
+ * The frontend never sends a user/owner ID: the Worker derives the owner
+ * principal from a verified Clerk session token or a Worker-issued guest token.
  */
 
 import { logFrontendWarning } from "./sentry";
@@ -145,7 +145,7 @@ export class ApiError extends Error {
 export type ApiClientConfig = {
   /** API origin, e.g. "https://munjuttu-api.example.workers.dev". Empty means same-origin. */
   baseUrl?: string;
-  /** Returns a fresh Clerk session token, or null when signed out. */
+  /** Returns a fresh Clerk or guest session token, or null when signed out. */
   getToken: () => Promise<string | null>;
 };
 
@@ -154,9 +154,17 @@ export type ListEntriesOptions = {
   cursor?: string;
 };
 
+export type GuestSession = {
+  token: string;
+  sessionId: string;
+  expiresAt: string;
+};
+
 export type ApiClient = {
   healthLive: () => Promise<HealthResponse>;
   healthReady: () => Promise<HealthResponse>;
+  createGuestSession: () => Promise<GuestSession>;
+  revokeCurrentSession: () => Promise<void>;
   listEntries: (options?: ListEntriesOptions) => Promise<EntryListResponse>;
   getEntry: (id: string) => Promise<Entry>;
   getRandomPersonalPost: () => Promise<Entry | null>;
@@ -368,6 +376,9 @@ export function createApiClient(config: ApiClientConfig): ApiClient {
   return {
     healthLive: () => request<HealthResponse>("GET", "/health/live", { auth: false }),
     healthReady: () => request<HealthResponse>("GET", "/health/ready", { auth: false }),
+    createGuestSession: () =>
+      request<GuestSession>("POST", "/api/sessions/guest", { auth: false }),
+    revokeCurrentSession: () => request<void>("DELETE", "/api/sessions/current"),
 
     listEntries: async (options = {}) => {
       const params = new URLSearchParams();

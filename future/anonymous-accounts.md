@@ -11,7 +11,27 @@ These are separate product modes. A persistent anonymous diary needs durable own
 
 ## Current baseline
 
-Clerk sign-up and login work. The Worker currently derives a Clerk user ID from a verified session, and the entries and attachments tables use `clerk_user_id` as their owner column. The frontend API client and realtime client currently expect Clerk tokens. There is no anonymous principal or session implementation.
+Clerk sign-up and login work. The Worker derives an owner principal from a Clerk JWT or a hashed guest token. Entries and attachments use `owner_principal_id`. The frontend can send a Clerk token or a Worker guest token. Gateway guest tokens are still later.
+
+As of 2026-12-24, anonymous **guest login is un-deferred**. Clerk development sign-up is painful for testing: ordinary emails are already registered, and the instance is not a disposable test harness. Seed users (`munjuttu.seed.N+clerk_test@example.com`, email code `424242`) remain the Clerk-side test accounts. They do not replace a guest path.
+
+## First slice
+
+Ship **Continue without an account** that talks to the live Worker, not the mock API.
+
+Chosen for this slice:
+
+- Guest sessions **may create durable posts and attachments**. A write-less ephemeral session does not unblock testing.
+- No email, username, or Clerk user is required to start.
+- The Worker issues the session. The browser stores the token. Clearing site data or losing the token loses the diary until recovery exists.
+- Ownership uses an internal principal ID. Do not stuff anonymous strings into `clerk_user_id` as a fake Clerk subject.
+- Public posts from a guest still use the existing `PublicPost` allowlist (no owner id).
+- Clerk remains available (email code, GitHub, GitLab). Guest is an additional door, not a replacement.
+- Gateway fan-out for guests is optional in v1. HTTP CRUD is the requirement.
+
+Out of this slice: recovery codes, Clerk linking, invites, queries, memos, unique usernames, export. The intended next shape is a 7-day street username+password (Random creds) plus Clerk GitHub/GitLab for a real diary, with a full download of the user’s data; see [`accounts.md`](./accounts.md).
+
+Open question 1 is answered for v1: guests may create durable data. Expiry/cleanup policy is still open; until then, treat guest principals like any other owner row.
 
 ## Terms
 
@@ -29,18 +49,18 @@ Clerk sign-up and login work. The Worker currently derives a Clerk user ID from 
 
 ## Identity model
 
-Each user identity has two distinct parts:
+Each user identity has more than one lifetime. See [`identity.md`](./identity.md). Short version:
 
-- A unique principal ID used for ownership, authentication, database rows, and WebSocket routing.
+- A unique owner id used for diary rows, Blob keys, and (today) WebSocket routing.
+- A subject used only to authenticate (Clerk user id, later a recovery secret). It must not be the owner id.
+- A session token for this visit.
 - A non-unique display name used for presentation, such as `John Lennon`.
 
-An optional combined internal or UI label can contain both, for example `5345435km4335m2k3_tmp1/"John Lennon"`. The display name is not unique and the combined label is not a credential. The principal ID must remain the routing and ownership key.
+An optional combined internal label can contain owner id and display name, for example `5345435km4335m2k3_tmp1/"John Lennon"`. The display name is not unique and the combined label is not a credential. Do not mint a new owner id on every login if the diary is meant to survive. The frontend still must not send or store owner ids.
 
-The current frontend rules prohibit sending owner IDs. Therefore, exposing the combined label or principal ID in public API responses requires an explicit privacy and API decision; the default is to keep the internal principal ID server-side and expose only safe display projections.
+## Existing data
 
-## Empty-slate development model
-
-The database is empty and will be reset repeatedly during development. Do not design around preserving existing Clerk rows or performing a backfill. A clean generic principal and ownership schema can be introduced directly, with the Clerk adapter mapping a verified provider subject to a new internal principal ID. Reset scripts should recreate the schema and any seed data.
+The live testing Turso already has Clerk-owned seed and live-poster rows. The principals migration backfills those `clerk_user_id` values into `principals` / `identities` and renames the owner column to `owner_principal_id`. New Clerk users are mapped the same way at request time. Do not wipe the testing database to introduce guest login.
 
 ## Persistent anonymous diaries
 
@@ -74,7 +94,7 @@ Possible properties:
 - No persistent username, email address, or real-world identity is required.
 - The session can be revoked, and expiry should invalidate API and realtime access.
 - If no durable diary is created, no long-term owner record is needed. If temporary posts are created, the system needs an explicit temporary-workspace or cleanup policy.
-- Expiry behavior for posts, attachments, invitations, and chat messages must be defined. Possible choices are delete on expiry, retain temporarily for recovery, or require an explicit claim before expiry.
+- Expiry behavior for posts, attachments, invitations, and memos must be defined. Queries have no stored body. Possible choices for stored types are delete on expiry, retain temporarily for recovery, or require an explicit claim before expiry.
 - A user who wants to keep data can be offered an upgrade to a persistent anonymous principal or a verified account link before the session expires.
 
 Do not silently treat an ephemeral session as a persistent anonymous account. That would create unexpected retention and recovery obligations.
@@ -103,7 +123,7 @@ Additional token rules to consider:
 - Support revocation and rotation.
 - Refresh tokens before they expire where the product requires long-running sessions.
 - Avoid putting long-lived credentials in WebSocket URLs. The current frontend puts the token in the `token` query parameter; query strings can appear in logs, so a future design should evaluate headers, subprotocols, or another secure transport.
-- Never log session tokens, anonymous credentials, cookies, or entry/message bodies.
+- Never log session tokens, anonymous credentials, cookies, or entry/query/memo bodies.
 
 ## Ownership and schema implications
 
@@ -116,11 +136,11 @@ A future logical model could include:
 - `credentials`: anonymous credential hashes and rotation metadata, if applicable.
 - `sessions`: protected session references, principal, expiry, and revocation.
 - `entries` and `attachments`: a generic owner principal reference and visibility.
-- `invites`, `relationships`, and future chat tables, evaluated separately for privacy.
+- `invites`, `relationships`, and later memo tables, evaluated separately for privacy. Queries have no table.
 
-This is a logical sketch, not a proposed schema. Because the current database is empty and will be reset, no backfill is required. Define the generic owner-principal model directly. If durable data appears later, reassess whether a migration is needed.
+The first slice implemented `principals`, `identities`, `sessions`, and `owner_principal_id`, with a backfill of existing Clerk owners.
 
-Ephemeral sessions that create no durable data may avoid some ownership changes, but persistent anonymous diaries still need a generic ownership model. Under the current empty-slate assumption, that does not require migrating existing rows.
+Guest sessions in this slice create durable posts. Recovery, Clerk linking, and gateway guest tokens remain later.
 
 ## Privacy and deniability
 
@@ -132,7 +152,7 @@ Relevant risks and mitigations:
 - Device, browser, timing, and behavioral metadata can correlate activity.
 - Operational logs, analytics, Sentry, and provider records can contain identifiers.
 - A persistent anonymous principal is linkable across that user's own sessions by design.
-- A pairwise invite or chat relationship necessarily requires some server-side relationship record.
+- A pairwise invite or friend grant necessarily requires some server-side relationship record. A query does not add another.
 - Non-unique display names do not provide anonymity by themselves and can collide.
 
 To preserve the intended boundary:
@@ -146,7 +166,7 @@ To preserve the intended boundary:
 
 ## Open questions for anonymous accounts
 
-1. Should ephemeral sessions be completely non-durable, or may they create temporary posts and attachments?
+1. Should ephemeral sessions be completely non-durable, or may they create temporary posts and attachments? **First slice: guests may create durable posts and attachments.**
 2. What happens to ephemeral data when the session expires?
 3. Can an ephemeral user later claim or upgrade into a persistent anonymous diary?
 4. How are anonymous credentials generated, shown, hashed, recovered, rotated, and revoked?
@@ -155,4 +175,5 @@ To preserve the intended boundary:
 7. What session TTLs and renewal rules are appropriate for API and WebSocket use?
 8. How should token transport avoid query-string logging?
 9. What retention and deletion policy applies to anonymous principals and their data?
-10. Should the principal ID or combined identity label be visible to other users, or remain internal?
+10. Should the principal ID or combined identity label be visible to other users, or remain internal? **Default: internal.** See [`identity.md`](./identity.md).
+11. Is a Clerk sign-in a key to a durable diary, or only a way to start a throwaway session?

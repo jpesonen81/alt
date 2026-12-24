@@ -15,6 +15,13 @@ import { ApiError, createApiClient } from "./lib/api";
 import type { ApiClient, Entry, PublicPost, Visibility } from "./lib/api";
 import { createMockApiClient } from "./lib/mockApi";
 import {
+  clearGuestSession,
+  guestSessionIdentity,
+  loadGuestSession,
+  saveGuestSession,
+  type GuestSession,
+} from "./lib/guestSession";
+import {
   ACCEPTED_IMAGE_TYPES,
   MAX_IMAGES_PER_ENTRY,
   convertImageToWebp,
@@ -265,21 +272,38 @@ export default function App() {
   const [email, setEmail] = createSignal("");
   const [password, setPassword] = createSignal("");
   const [demoSignedIn, setDemoSignedIn] = createSignal(false);
+  const [guestSession, setGuestSession] = createSignal<GuestSession | null>(
+    useRealApi ? loadGuestSession() : null,
+  );
+  const [guestLoading, setGuestLoading] = createSignal(false);
+  const [guestError, setGuestError] = createSignal<string | null>(null);
   const [clerk, setClerk] = createSignal<ClerkInstance | null>(null);
   const [clerkUser, setClerkUser] = createSignal<ClerkUser | null>(null);
   const [clerkError, setClerkError] = createSignal<string | null>(null);
   const [clerkLoading, setClerkLoading] = createSignal(Boolean(publishableKey));
   const [status, setStatus] = createSignal<string | null>(null);
   const [realtimeStatus, setRealtimeStatus] = createSignal<RealtimeStatus>("connecting");
+  const getSessionToken = async (): Promise<string | null> => {
+    const guest = guestSession();
+    if (guest) return guest.token;
+    return (await clerk()?.session?.getToken()) ?? null;
+  };
+
   const [api, setApi] = createSignal<ApiClient>(
     useRealApi
-      ? createApiClient({ baseUrl: apiBaseUrl, getToken: async () => null })
+      ? createApiClient({ baseUrl: apiBaseUrl, getToken: getSessionToken })
       : createMockApiClient(),
   );
 
   // Derived state
-  const signedIn = createMemo(() => (clerkEnabled ? Boolean(clerkUser()) : demoSignedIn()));
+  const signedIn = createMemo(() => {
+    if (guestSession()) return true;
+    if (clerkEnabled) return Boolean(clerkUser());
+    return demoSignedIn();
+  });
   const sessionIdentity = createMemo(() => {
+    const guest = guestSession();
+    if (guest) return guestSessionIdentity(guest);
     if (clerkEnabled) return clerkUser()?.id ?? null;
     return demoSignedIn() ? "demo" : null;
   });
@@ -442,8 +466,7 @@ export default function App() {
           setApi(
             createApiClient({
               baseUrl: apiBaseUrl,
-              // Contract: Worker verifies this Clerk session token and derives clerk_user_id.
-              getToken: async () => (await instance.session?.getToken()) ?? null,
+              getToken: getSessionToken,
             }),
           );
         }
@@ -597,9 +620,9 @@ export default function App() {
   };
 
   createEffect(
-    () => [clerk(), clerkUser(), clerkLoading()] as const,
-    ([instance, user, loading]) => {
-      if (!useRealtime || loading || !instance || !user) {
+    () => [clerk(), clerkUser(), clerkLoading(), guestSession()] as const,
+    ([instance, user, loading, guest]) => {
+      if (!useRealtime || loading || !instance || !user || guest) {
         setRealtimeStatus("closed");
         return;
       }
@@ -880,6 +903,22 @@ export default function App() {
     }
   };
 
+  const handleGuestContinue = async () => {
+    if (!useRealApi || guestLoading()) return;
+    setGuestError(null);
+    setGuestLoading(true);
+    try {
+      const session = await api().createGuestSession();
+      saveGuestSession(session);
+      setGuestSession(session);
+    } catch (error) {
+      const apiError = asApiError(error);
+      setGuestError(apiError ? apiErrorMessage(apiError) : "Could not start a guest diary.");
+    } finally {
+      setGuestLoading(false);
+    }
+  };
+
   const handleSignOut = async () => {
     setStatus(null);
     setShareNote(null);
@@ -891,6 +930,16 @@ export default function App() {
     setSaving(false);
     cancelEdit();
     setComposerOpen(false);
+    const guest = guestSession();
+    if (guest) {
+      try {
+        await api().revokeCurrentSession();
+      } catch {
+        // Clearing the browser token still ends this device's access.
+      }
+      clearGuestSession();
+      setGuestSession(null);
+    }
     const instance = clerk();
     if (instance?.signOut && clerkUser()) {
       await instance.signOut();
@@ -909,12 +958,14 @@ export default function App() {
       when={currentPostId()}
       fallback={
         <main class="page-shell">
-          <header class="wordmark" aria-label="munjuttu home">
-            <span class="wordmark-mark" aria-hidden="true">
-              m
-            </span>
-            <span>munjuttu</span>
-          </header>
+          <Show when={!signedIn()}>
+            <header class="wordmark" aria-label="munjuttu home">
+              <span class="wordmark-mark" aria-hidden="true">
+                m
+              </span>
+              <span>munjuttu</span>
+            </header>
+          </Show>
 
           <Show
             when={signedIn()}
@@ -1003,14 +1054,34 @@ export default function App() {
                     New to munjuttu? <a href="#email">Create an account</a>
                   </p>
                 </Show>
+
+                <Show when={useRealApi}>
+                  <div class="guest-continue">
+                    <p class="auth-divider">or</p>
+                    <button
+                      class="secondary-button"
+                      type="button"
+                      disabled={guestLoading()}
+                      onClick={() => void handleGuestContinue()}
+                    >
+                      {guestLoading() ? "Opening a guest diary…" : "Continue without an account"}
+                    </button>
+                    <p class="quiet-note">
+                      Posts stay with this browser session. Clearing site data loses them until recovery exists.
+                    </p>
+                    <Show when={guestError()}>
+                      <p class="error-note" role="alert">{guestError()}</p>
+                    </Show>
+                  </div>
+                </Show>
               </section>
           }
           >
-            <section class="auth-card diary-home" aria-labelledby="welcome-title" aria-live="polite">
-              <header class="diary-head">
-                <div class="diary-head-copy">
+            <section class="diary-home" aria-labelledby="welcome-title" aria-live="polite">
+              <div class="diary-chrome">
+                <header class="diary-head">
                   <h1 id="welcome-title" ref={welcomeTitle} tabindex={-1}>
-                    {clerkUser() ? userName() : "Your diary"}
+                    {!guestSession() && clerkUser() ? userName() : "Your diary"}
                   </h1>
                   <div class="diary-head-tools">
                     <Show when={useRealtime}>
@@ -1031,11 +1102,23 @@ export default function App() {
                       {entriesLoading() ? "Loading…" : "Refresh"}
                     </button>
                     <button class="link-button" type="button" onClick={() => void handleSignOut()}>
-                      {clerkUser() ? "Sign out" : "Back to sign in"}
+                      {guestSession() || clerkUser() ? "Sign out" : "Back to sign in"}
                     </button>
                   </div>
+                </header>
+                <div class="list-toolbar">
+                  <FeedSwitch value={feed()} onChange={setFeed} />
+                  <button
+                    class="compose-button"
+                    type="button"
+                    aria-label="New post"
+                    disabled={saving()}
+                    onClick={openCreateComposer}
+                  >
+                    +
+                  </button>
                 </div>
-              </header>
+              </div>
 
               <Show when={status()}>
                 <p class="status-note" role="status">{status()}</p>
@@ -1046,19 +1129,6 @@ export default function App() {
                   Mock API: entries are stored in this browser only until the Worker API is wired up.
                 </p>
               </Show>
-
-              <div class="list-toolbar">
-                <FeedSwitch value={feed()} onChange={setFeed} />
-                <button
-                  class="compose-button"
-                  type="button"
-                  aria-label="New post"
-                  disabled={saving()}
-                  onClick={openCreateComposer}
-                >
-                  +
-                </button>
-              </div>
 
               <section class="api-panel" aria-label={feed() === "public" ? "Public posts" : "Your posts"}>
 

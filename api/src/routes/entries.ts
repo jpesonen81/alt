@@ -44,10 +44,10 @@ export const entryRoutes = new Hono<{ Bindings: EnvBindings; Variables: AuthVari
 async function entryAccessError(
   db: EntryDatabase,
   id: string,
-  clerkUserId: string,
+  ownerPrincipalId: string,
 ): Promise<AppError> {
   const ownerId = await getEntryOwnerId(db, id);
-  if (ownerId !== undefined && ownerId !== clerkUserId) {
+  if (ownerId !== undefined && ownerId !== ownerPrincipalId) {
     return new AppError(403, "forbidden", "You do not have access to this entry.");
   }
   return new AppError(404, "not_found", "Entry not found.");
@@ -56,26 +56,26 @@ async function entryAccessError(
 async function getEntryOrThrow(
   db: EntryDatabase,
   id: string,
-  clerkUserId: string,
+  ownerPrincipalId: string,
 ): Promise<Entry> {
-  const entry = await getEntryForUser(db, id, clerkUserId);
+  const entry = await getEntryForUser(db, id, ownerPrincipalId);
   if (entry) return entry;
-  throw await entryAccessError(db, id, clerkUserId);
+  throw await entryAccessError(db, id, ownerPrincipalId);
 }
 
-function toEntryJson(entry: Entry, items: Attachment[]) {
+function toEntryJson(entry: Entry, items: Attachment[], clerkUserId?: string) {
   return {
-    ...entry,
+    id: entry.id,
+    title: entry.title,
+    body: entry.body,
+    mood: entry.mood,
+    visibility: entry.visibility,
+    publishedAt: entry.publishedAt,
+    createdAt: entry.createdAt,
+    updatedAt: entry.updatedAt,
+    ...(clerkUserId ? { clerkUserId } : {}),
     attachments: items.map(toAttachmentSummary),
   };
-}
-
-async function entryJson(
-  db: EntryDatabase,
-  entry: Entry,
-) {
-  const items = await listAttachmentsForEntry(db, entry.id);
-  return toEntryJson(entry, items);
 }
 
 function bodyTooLarge(): AppError {
@@ -141,9 +141,13 @@ function imageResponse(body: ReadableStream<Uint8Array>): Response {
   });
 }
 
+function realtimeOwnerId(clerkUserId: string | undefined, principalId: string): string {
+  return clerkUserId ?? principalId;
+}
+
 async function publishEntryChange(
   env: EnvBindings,
-  clerkUserId: string,
+  ownerId: string,
   entry: Entry,
   action: "created" | "updated" | "deleted",
 ): Promise<void> {
@@ -156,7 +160,7 @@ async function publishEntryChange(
         ? [publicPostChangedEvent(entry.id, action === "created" ? "published" : "updated")]
         : [];
   await publishRealtimeEvents(env, [
-    entryChangedEvent(clerkUserId, entry.id, action),
+    entryChangedEvent(ownerId, entry.id, action),
     ...publicEvents,
   ]);
 }
@@ -166,15 +170,16 @@ entryRoutes.get("/", async (c) => {
     throw new AppError(400, "validation_error", "Cursor pagination is not implemented yet.");
   }
   const limit = parseEntryListLimit(c.req.query("limit"));
+  const clerkUserId = c.get("clerkUserId");
   const items = await withDb(getEnv(c.env), async (db) => {
-    const entries = await listEntriesForUser(db, c.get("clerkUserId"), limit);
+    const entries = await listEntriesForUser(db, c.get("principalId"), limit);
     const grouped = groupAttachmentsByEntry(
       await listAttachmentsForEntries(
         db,
         entries.map((entry) => entry.id),
       ),
     );
-    return entries.map((entry) => toEntryJson(entry, grouped.get(entry.id) ?? []));
+    return entries.map((entry) => toEntryJson(entry, grouped.get(entry.id) ?? [], clerkUserId));
   });
   return c.json({ items, nextCursor: null });
 });
@@ -182,8 +187,10 @@ entryRoutes.get("/", async (c) => {
 entryRoutes.post("/", async (c) => {
   const input = parseEntryCreateInput(await parseJsonBody(c.req.raw));
   const now = isoTimestamp();
+  const principalId = c.get("principalId");
+  const clerkUserId = c.get("clerkUserId");
   const entry = await withDb(getEnv(c.env), (db) =>
-    createEntryForUser(db, c.get("clerkUserId"), {
+    createEntryForUser(db, principalId, {
       id: createEntryId(),
       title: input.title,
       body: input.body,
@@ -195,10 +202,10 @@ entryRoutes.post("/", async (c) => {
     }),
   );
   await publishRealtimeEvents(c.env, [
-    entryChangedEvent(c.get("clerkUserId"), entry.id, "created"),
+    entryChangedEvent(realtimeOwnerId(clerkUserId, principalId), entry.id, "created"),
     ...(entry.visibility === "public" ? [publicPostChangedEvent(entry.id, "published")] : []),
   ]);
-  return c.json(toEntryJson(entry, []), 201);
+  return c.json(toEntryJson(entry, [], clerkUserId), 201);
 });
 
 entryRoutes.post("/:id/attachments", async (c) => {
@@ -212,14 +219,15 @@ entryRoutes.post("/:id/attachments", async (c) => {
 
   const env = getEnv(c.env);
   const blob = createBlobStore(env);
+  const principalId = c.get("principalId");
   const clerkUserId = c.get("clerkUserId");
   const entryId = c.req.param("id");
   const attachmentId = createAttachmentId();
-  const blobKey = blobObjectKey(clerkUserId, entryId, attachmentId);
+  const blobKey = blobObjectKey(principalId, entryId, attachmentId);
   const createdAt = isoTimestamp();
 
   const created = await withDb(env, async (db) => {
-    const entry = await getEntryOrThrow(db, entryId, clerkUserId);
+    const entry = await getEntryOrThrow(db, entryId, principalId);
     const count = await countAttachmentsForEntry(db, entry.id);
     if (count >= MAX_ATTACHMENTS_PER_ENTRY) {
       throw new AppError(400, "validation_error", `An entry can have at most ${MAX_ATTACHMENTS_PER_ENTRY} images.`);
@@ -228,7 +236,7 @@ entryRoutes.post("/:id/attachments", async (c) => {
     try {
       const attachment = await createAttachment(db, {
         id: attachmentId,
-        clerkUserId,
+        ownerPrincipalId: principalId,
         entryId: entry.id,
         blobKey,
         fileName: `${attachmentId}.webp`,
@@ -243,17 +251,17 @@ entryRoutes.post("/:id/attachments", async (c) => {
     }
   });
 
-  await publishEntryChange(c.env, clerkUserId, created.entry, "updated");
+  await publishEntryChange(c.env, realtimeOwnerId(clerkUserId, principalId), created.entry, "updated");
   return c.json(toAttachmentSummary(created.attachment), 201);
 });
 
 entryRoutes.get("/:id/attachments/:attachmentId", async (c) => {
   const env = getEnv(c.env);
-  const clerkUserId = c.get("clerkUserId");
+  const principalId = c.get("principalId");
   const attachment = await withDb(env, async (db) => {
-    await getEntryOrThrow(db, c.req.param("id"), clerkUserId);
+    await getEntryOrThrow(db, c.req.param("id"), principalId);
     const found = await getAttachmentForEntry(db, c.req.param("id"), c.req.param("attachmentId"));
-    if (!found || found.clerkUserId !== clerkUserId) {
+    if (!found || found.ownerPrincipalId !== principalId) {
       throw new AppError(404, "not_found", "Image not found.");
     }
     return found;
@@ -265,11 +273,12 @@ entryRoutes.get("/:id/attachments/:attachmentId", async (c) => {
 
 entryRoutes.delete("/:id/attachments/:attachmentId", async (c) => {
   const env = getEnv(c.env);
+  const principalId = c.get("principalId");
   const clerkUserId = c.get("clerkUserId");
   const deleted = await withDb(env, async (db) => {
-    const entry = await getEntryOrThrow(db, c.req.param("id"), clerkUserId);
+    const entry = await getEntryOrThrow(db, c.req.param("id"), principalId);
     const attachment = await getAttachmentForEntry(db, entry.id, c.req.param("attachmentId"));
-    if (!attachment || attachment.clerkUserId !== clerkUserId) {
+    if (!attachment || attachment.ownerPrincipalId !== principalId) {
       throw new AppError(404, "not_found", "Image not found.");
     }
     const removed = await deleteAttachmentForEntry(db, entry.id, attachment.id);
@@ -277,14 +286,16 @@ entryRoutes.delete("/:id/attachments/:attachmentId", async (c) => {
     return { entry, blobKey: removed.blobKey };
   });
   await createBlobStore(env).del([deleted.blobKey]).catch(() => undefined);
-  await publishEntryChange(c.env, clerkUserId, deleted.entry, "updated");
+  await publishEntryChange(c.env, realtimeOwnerId(clerkUserId, principalId), deleted.entry, "updated");
   return c.body(null, 204);
 });
 
 entryRoutes.get("/:id", async (c) => {
+  const clerkUserId = c.get("clerkUserId");
   const payload = await withDb(getEnv(c.env), async (db) => {
-    const entry = await getEntryOrThrow(db, c.req.param("id"), c.get("clerkUserId"));
-    return entryJson(db, entry);
+    const entry = await getEntryOrThrow(db, c.req.param("id"), c.get("principalId"));
+    const items = await listAttachmentsForEntry(db, entry.id);
+    return toEntryJson(entry, items, clerkUserId);
   });
   return c.json(payload);
 });
@@ -292,8 +303,10 @@ entryRoutes.get("/:id", async (c) => {
 entryRoutes.patch("/:id", async (c) => {
   const input = parseEntryUpdateInput(await parseJsonBody(c.req.raw));
   const updatedAt = isoTimestamp();
+  const principalId = c.get("principalId");
+  const clerkUserId = c.get("clerkUserId");
   const { entry, previousVisibility, attachments } = await withDb(getEnv(c.env), async (db) => {
-    const current = await getEntryOrThrow(db, c.req.param("id"), c.get("clerkUserId"));
+    const current = await getEntryOrThrow(db, c.req.param("id"), principalId);
     const visibility = input.visibility ?? current.visibility;
     const publishedAt =
       input.visibility === undefined
@@ -301,7 +314,7 @@ entryRoutes.patch("/:id", async (c) => {
         : visibility === "public"
           ? (current.publishedAt ?? updatedAt)
           : null;
-    const updated = await updateEntryForUser(db, c.req.param("id"), c.get("clerkUserId"), {
+    const updated = await updateEntryForUser(db, c.req.param("id"), principalId, {
       ...input,
       visibility,
       publishedAt,
@@ -314,7 +327,7 @@ entryRoutes.patch("/:id", async (c) => {
         attachments: await listAttachmentsForEntry(db, updated.id),
       };
     }
-    throw await entryAccessError(db, c.req.param("id"), c.get("clerkUserId"));
+    throw await entryAccessError(db, c.req.param("id"), principalId);
   });
   const publicEvents =
     previousVisibility !== "public" && entry.visibility === "public"
@@ -325,25 +338,26 @@ entryRoutes.patch("/:id", async (c) => {
           ? [publicPostChangedEvent(entry.id, "updated")]
           : [];
   await publishRealtimeEvents(c.env, [
-    entryChangedEvent(c.get("clerkUserId"), entry.id, "updated"),
+    entryChangedEvent(realtimeOwnerId(clerkUserId, principalId), entry.id, "updated"),
     ...publicEvents,
   ]);
-  return c.json(toEntryJson(entry, attachments));
+  return c.json(toEntryJson(entry, attachments, clerkUserId));
 });
 
 entryRoutes.delete("/:id", async (c) => {
   const env = getEnv(c.env);
+  const principalId = c.get("principalId");
   const clerkUserId = c.get("clerkUserId");
   const deleted = await withDb(env, async (db) => {
-    const result = await deleteEntryForUser(db, c.req.param("id"), clerkUserId);
+    const result = await deleteEntryForUser(db, c.req.param("id"), principalId);
     if (result) return result;
-    throw await entryAccessError(db, c.req.param("id"), clerkUserId);
+    throw await entryAccessError(db, c.req.param("id"), principalId);
   });
   if (deleted.blobKeys.length > 0) {
     await createBlobStore(env).del(deleted.blobKeys).catch(() => undefined);
   }
   await publishRealtimeEvents(c.env, [
-    entryChangedEvent(clerkUserId, deleted.entry.id, "deleted"),
+    entryChangedEvent(realtimeOwnerId(clerkUserId, principalId), deleted.entry.id, "deleted"),
     ...(deleted.entry.visibility === "public" ? [publicPostChangedEvent(deleted.entry.id, "unpublished")] : []),
   ]);
   return c.body(null, 204);

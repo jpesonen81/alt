@@ -14,7 +14,7 @@ import {
   updateEntryForUser,
   type CreateEntryInput,
 } from "../src/db/entries";
-import { attachments, entries } from "../src/db/schema";
+import { attachments, entries, identities, principals, relationships, sessions } from "../src/db/schema";
 
 let client: Client;
 let db: AppDatabase;
@@ -51,7 +51,7 @@ describe("owner-scoped entry queries", () => {
     const items = await listEntriesForUser(db, "user_1", 2);
 
     expect(items.map((entry) => entry.id)).toEqual(["entry_2", "entry_3"]);
-    expect(items.every((entry) => entry.clerkUserId === "user_1")).toBe(true);
+    expect(items.every((entry) => entry.ownerPrincipalId === "user_1")).toBe(true);
   });
 
   it("rejects invalid limits before querying", () => {
@@ -66,7 +66,7 @@ describe("owner-scoped entry queries", () => {
     await expect(getEntryForUser(db, "entry_1", "user_2")).resolves.toBeUndefined();
     await expect(getEntryForUser(db, "entry_1", "user_1")).resolves.toMatchObject({
       id: "entry_1",
-      clerkUserId: "user_1",
+      ownerPrincipalId: "user_1",
     });
   });
 
@@ -75,7 +75,7 @@ describe("owner-scoped entry queries", () => {
     const values = {
       title: "Updated",
       updatedAt: "2026-01-02T00:00:00.000Z",
-      clerkUserId: "user_2",
+      ownerPrincipalId: "user_2",
     };
 
     await expect(updateEntryForUser(db, "entry_1", "user_2", values)).resolves.toBeUndefined();
@@ -87,7 +87,7 @@ describe("owner-scoped entry queries", () => {
     await expect(updateEntryForUser(db, "entry_1", "user_1", values)).resolves.toMatchObject({
       title: "Updated",
       updatedAt: "2026-01-02T00:00:00.000Z",
-      clerkUserId: "user_1",
+      ownerPrincipalId: "user_1",
     });
   });
 
@@ -107,7 +107,7 @@ describe("owner-scoped entry queries", () => {
     await createEntryForUser(db, "user_1", entryInput("entry_1", "2026-01-01T00:00:00.000Z"));
     await db.insert(attachments).values({
       id: "attachment_1",
-      clerkUserId: "user_1",
+      ownerPrincipalId: "user_1",
       entryId: "entry_1",
       blobKey: "user_1/entry_1/attachment_1",
       fileName: "photo.jpg",
@@ -148,16 +148,30 @@ describe("owner-scoped entry queries", () => {
 describe("Drizzle schema metadata", () => {
   it("defines the planned indexes and attachment cascade", () => {
     expect(getTableConfig(entries).indexes.map((index) => index.config.name)).toEqual([
-      "idx_entries_user_created_at",
+      "idx_entries_owner_created_at",
       "idx_entries_visibility_published_at",
     ]);
 
     const attachmentConfig = getTableConfig(attachments);
     expect(attachmentConfig.indexes.map((index) => index.config.name)).toEqual([
       "idx_attachments_entry",
-      "idx_attachments_user",
+      "idx_attachments_owner",
     ]);
     expect(attachmentConfig.foreignKeys).toHaveLength(1);
     expect(attachmentConfig.foreignKeys[0]?.onDelete).toBe("cascade");
+
+    expect(getTableConfig(principals).name).toBe("principals");
+    expect(getTableConfig(identities).indexes.map((index) => index.config.name)).toEqual([
+      "idx_identities_provider_subject",
+      "idx_identities_principal",
+    ]);
+    expect(getTableConfig(sessions).indexes.map((index) => index.config.name)).toEqual([
+      "idx_sessions_token_hash",
+      "idx_sessions_principal",
+    ]);
+    expect(getTableConfig(relationships).indexes.map((index) => index.config.name)).toEqual([
+      "idx_relationships_from_to_kind",
+      "idx_relationships_to_kind",
+    ]);
   });
 });

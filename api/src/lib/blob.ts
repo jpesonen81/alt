@@ -23,8 +23,8 @@ export function resetTestBlobStore(): void {
   testObjects.clear();
 }
 
-export function blobObjectKey(clerkUserId: string, entryId: string, attachmentId: string): string {
-  return `${clerkUserId}/${entryId}/${attachmentId}.webp`;
+export function blobObjectKey(ownerPrincipalId: string, entryId: string, attachmentId: string): string {
+  return `${ownerPrincipalId}/${entryId}/${attachmentId}.webp`;
 }
 
 export function hasBlobConfig(env: AppEnv): boolean {

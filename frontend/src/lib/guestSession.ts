@@ -1,0 +1,55 @@
+export const GUEST_SESSION_STORAGE_KEY = "munjuttu.guest.session.v1";
+
+export type GuestSession = {
+  token: string;
+  sessionId: string;
+  expiresAt: string;
+};
+
+function isGuestSession(value: unknown): value is GuestSession {
+  if (typeof value !== "object" || value === null) return false;
+  const record = value as Record<string, unknown>;
+  return (
+    typeof record.token === "string" &&
+    record.token.length > 0 &&
+    typeof record.sessionId === "string" &&
+    record.sessionId.length > 0 &&
+    typeof record.expiresAt === "string" &&
+    record.expiresAt.length > 0
+  );
+}
+
+export function guestSessionIdentity(session: GuestSession): string {
+  return `guest:${session.sessionId}`;
+}
+
+export function loadGuestSession(): GuestSession | null {
+  try {
+    const raw = window.localStorage.getItem(GUEST_SESSION_STORAGE_KEY);
+    if (!raw) return null;
+    const parsed: unknown = JSON.parse(raw);
+    if (!isGuestSession(parsed)) {
+      clearGuestSession();
+      return null;
+    }
+    if (Date.parse(parsed.expiresAt) <= Date.now()) {
+      clearGuestSession();
+      return null;
+    }
+    return parsed;
+  } catch {
+    return null;
+  }
+}
+
+export function saveGuestSession(session: GuestSession): void {
+  window.localStorage.setItem(GUEST_SESSION_STORAGE_KEY, JSON.stringify(session));
+}
+
+export function clearGuestSession(): void {
+  try {
+    window.localStorage.removeItem(GUEST_SESSION_STORAGE_KEY);
+  } catch {
+    // Storage can be unavailable; in-memory sign-out still proceeds.
+  }
+}

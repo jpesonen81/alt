@@ -15,7 +15,7 @@ No invite or relationship implementation currently exists.
 
 ## Identity model
 
-Each user has a unique internal principal ID and a separate, non-unique display name. The combined internal label can contain both, such as `5345435km4335m2k3_tmp1/"John Lennon"`, but it is not a credential. Invite and relationship records should reference the principal ID, while public or invitee-facing responses should use safe display projections rather than owner IDs unless the exposure decision changes.
+Each user has a unique internal owner id and a separate, non-unique display name. The combined internal label can contain both, such as `5345435km4335m2k3_tmp1/"John Lennon"`, but it is not a credential. See [`identity.md`](./identity.md). Invite and relationship records may reference owner ids *inside Turso* so the feed query stays indexed; they must not be the thing a client types, stores, or shows. Friend-facing creation is a capability (invite), not "here is my principal id." Public or invitee-facing responses stay safe display projections.
 
 ## Account-only invite flow
 
@@ -49,7 +49,46 @@ These are candidate models, not decisions:
 | Mutual friendship | Separate and distinct | Friends-only posts after mutual acceptance | Depends on the communication policy |
 | Public post | Existing account remains distinct | Public through the public-post route | Not implied |
 
-The current application has no messaging or reply system. Communication and post visibility should be designed as separate permission axes rather than assumed to be the same thing.
+The current application has no query, memo, or reply system. Query permission, memo permission, and post visibility should be designed as separate axes rather than assumed to be the same thing.
+
+## v1 friend grants (chosen)
+
+v1 friendship is **asymmetric**. Putting someone on your list grants them read access to your `friends` posts. It does not subscribe you to theirs. They see your friends-only posts only if you listed them; you see theirs only if they listed you.
+
+That is an allowlist of readers, not Facebook-style mutual friendship and not a follow graph. English "friend" implies reciprocity, so keep the product copy honest later; the database row is a one-way grant.
+
+```text
+Alice lists Bob  ->  Bob may read Alice's friends-only posts
+Bob lists Alice  ->  Alice may read Bob's friends-only posts
+Either edge can exist without the other
+```
+
+Do **not** store that list as a JSON array of IDs on `principals.payload` (or any other TEXT column). SQLite has no array type. A JSON array is writable, and `json_each` can query it, but the feed query is a reverse lookup: "which owners listed me?" An array on the granter is cheap for "who did I grant?" and expensive for "who granted me?" Concurrent add/remove is a read-modify-write race. There is no foreign key, uniqueness, or index on membership. `payload` stays a bag for unrelated user JSON.
+
+Store one row per grant:
+
+```sql
+CREATE TABLE relationships (
+  id TEXT PRIMARY KEY,
+  from_principal_id TEXT NOT NULL REFERENCES principals(id), -- granter, owns the list
+  to_principal_id TEXT NOT NULL REFERENCES principals(id),   -- allowed reader
+  kind TEXT NOT NULL, -- 'friend' for this grant
+  created_at TEXT NOT NULL
+);
+
+CREATE UNIQUE INDEX idx_relationships_from_to_kind
+  ON relationships (from_principal_id, to_principal_id, kind);
+CREATE INDEX idx_relationships_to_kind
+  ON relationships (to_principal_id, kind);
+```
+
+`idx_relationships_to_kind` is the feed index: posts where `visibility = 'friends'` and a `kind = 'friend'` row has `to_principal_id = me`. `kind` keeps later memo or invite-only grants off this index. Queries use the living `friend` grant and never get their own table. The query frame is sender principal id, target principal id, payload; see [`realtime-queries.md`](./realtime-queries.md).
+
+The empty `relationships` table is in `api/src/db/schema.ts` and [`turso/drizzle/20261224163040_relationships/`](../turso/drizzle/20261224163040_relationships/) so the graph is not jammed into `payload` later. No HTTP routes, no `visibility = 'friends'` on entries, and no UI yet. Entry writes still reject `friends`. Public post routes must keep ignoring any future friends-only rows.
+
+How a grant is created: look up a **living** unique username, write owner ids only inside Turso. See [`accounts.md`](./accounts.md). Street death deletes grants in both directions, plus that user’s comments on other people’s posts, and frees the name; a later `bakaneko` is a different owner. Do not leave deleted-user stubs. Invites remain useful for first contact without a typed name. The frontend must not send or store owner ids on HTTP. Query frames are the exception (sender and target principal ids). Reject `from = to`. Mutual friendship, pending requests, and block lists stay later.
+
+The grant table pointing at owner ids does not make those ids social handles. If friend access should die when a persona rotates, grants should point at a persona/capability row instead; rotating `principals.id` on login is the wrong lever.
 
 ## Inviter-only and pairwise communication
 
@@ -61,13 +100,14 @@ Possible properties:
 - The inviter sees only the invitee's pseudonym, unless the product explicitly chooses otherwise.
 - The relationship grants communication with that one principal, not access to the inviter's diary or contacts.
 - It does not imply general friendship, public visibility, or permission to interact with other users.
-- Channel membership and message authorization must be checked server-side.
-- A pairwise chat relationship necessarily requires a private server-side record linking the two principals. Deniability comes from hiding real identities and minimizing metadata, not from having no record at all.
+- Query authorization must be checked server-side against the living grant. Queries are WebSocket frames; they do not create a second relationship row.
+- A friend grant (or a later invite-scoped grant) is already a private server-side record linking two principals. Deniability comes from hiding real identities and minimizing metadata, not from having no record at all.
 
 A useful distinction is:
 
 - **Post visibility:** who can read a diary post.
-- **Communication permission:** who can send or receive messages or replies.
+- **Query permission:** who may send WebSocket-only live 1:1 frames while both sockets are up. See [`realtime-queries.md`](./realtime-queries.md).
+- **Memo permission:** who may leave a persisted note. Separate product, later ladder rung.
 - **Identity linkage:** whether authentication methods belong to the same principal.
 
 None of these should be inferred from another without an explicit product decision.
@@ -85,16 +125,16 @@ Anonymous users need a persistent internal identity and a verified claim flow if
 
 ## Candidate visibility and authorization model
 
-A future model could use an internal user ID, verified identity records, relationship records, and entry visibility. The Worker would authorize every read and message server-side.
+A future model could use an internal user ID, verified identity records, relationship records, and entry visibility. The Worker would authorize every read and memo server-side. Query frames are authorized on the gateway against the living grant, never stored.
 
 Candidate visibility levels include:
 
 - `private`: owner only.
 - `inviter-only`: owner and a specifically authorized inviter relationship, if that grant is explicitly chosen.
-- `friends`: owner and accepted mutual friends.
-- `public`: the existing sanitized, unauthenticated public-post projection.
+- `friends`: owner and principals they listed as `kind = 'friend'` grants (one-directional; not mutual).
+- `public`: the existing sanitized, unauthenticated public-post projection, plus optional `username` when the author opts in on that post (default off).
 
-Friend-only and inviter-only posts must not leak through public routes. The frontend should receive safe author labels and post projections, not owner IDs or other private identity data.
+Friend-only and inviter-only posts must not leak through public routes. Public `username` is the living handle, never an owner id. Friends-only responses may show username to granted readers.
 
 Possible relationship states to evaluate:
 
@@ -114,7 +154,7 @@ To preserve the intended boundary:
 - Do not automatically create a friendship or other social-graph edge when an account-only invite is redeemed.
 - Do not return the inviter's identity or private data to the invitee.
 - Consider storing only invite redemption status, without a persistent inviter-to-invitee mapping, for account-only invites.
-- For pairwise chat, keep the required relationship record private and scoped, and separate it from public identity.
+- For queries, keep the friend grant private and scoped, and separate it from public identity. Do not add a query-channel table.
 - Minimize identifying metadata in logs, analytics, Sentry, and other operational records.
 
 Application-level separation can be enforced directly. Absolute unlinkability against someone with operator or log access is a stronger guarantee and requires a separate logging and retention design.
@@ -127,7 +167,7 @@ A future implementation might need records resembling:
 - invites with inviter, expiry, redemption state, and an optional scope.
 - relationships with two principals, a type, direction, and status.
 - entries with an owner principal and visibility.
-- future chat channels and messages tied to an authorized relationship.
+- later memos tied to an authorized relationship. Queries have no Turso table.
 
 This is not a proposed schema. Before choosing tables, evaluate:
 
@@ -149,16 +189,16 @@ Invite systems need controls beyond authentication:
 - Limits on invite creation per user and per time period.
 - Protection against using invites to spam, harass, or enumerate users.
 - Safe error responses that do not reveal whether an invite or account exists.
-- Careful logging that does not record invite codes, session tokens, or message bodies.
+- Careful logging that does not record invite codes, session tokens, or query/memo bodies.
 
 ## Open decisions
 
-1. Does an invite create only an anonymous account, or does it also create a pairwise chat or other scoped relationship?
-2. Is inviter-only access one-directional? Can the invitee see the inviter's non-public posts, or only communicate with the inviter?
-3. What does “communicate” mean: replies, comments, messages, a shared feed, or something else?
-4. Must friendships be mutual and explicitly accepted by both users?
+1. Does an invite create only an anonymous account, or does it also create a friend grant (and therefore query permission) or other scoped relationship?
+2. Is inviter-only access one-directional? Can the invitee see the inviter's non-public posts, or only query / memo the inviter?
+3. What does “communicate” mean: replies, comments, queries, memos, a shared feed, or something else? **Queries are WebSocket-only live 1:1. Memos are the persisted product.**
+4. Must friendships be mutual and explicitly accepted by both users? **v1: no.** A friend grant is one-directional. Mutual read access is two independent rows. No accept/pending state in this slice.
 5. Can an invitee recover access or link Clerk later without unexpectedly merging diaries?
 6. What invite redemption and pairwise-relationship metadata is retained, and who can access it?
 7. Which logs, analytics, and operational records are necessary, and how can they avoid creating a link between inviter and invitee?
-8. Should invites be revocable after redemption, and what happens to existing relationships or messages?
+8. Should invites be revocable after redemption, and what happens to existing relationships or memos? Queries have no stored body; revoke the grant and drop the socket.
 9. How are anonymous and invited users prevented from abusing public sharing or discovering one another?

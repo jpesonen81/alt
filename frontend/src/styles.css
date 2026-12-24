@@ -75,6 +75,7 @@ select {
 
 .page-shell:has(.diary-home) {
   width: min(100%, calc(var(--size-15) + var(--size-15)));
+  padding-block-start: 0;
 }
 
 .wordmark {
@@ -242,6 +243,32 @@ select:focus {
   font-size: var(--font-size-1);
 }
 
+.auth-divider {
+  display: flex;
+  align-items: center;
+  gap: var(--size-2);
+  margin-block: var(--size-fluid-2);
+  color: var(--quiet);
+  font-size: var(--font-size-1);
+}
+
+.auth-divider::before,
+.auth-divider::after {
+  content: "";
+  flex: 1 1 0;
+  border-block-start: var(--border-size-1) solid var(--line);
+}
+
+.guest-continue {
+  display: grid;
+  gap: var(--size-2);
+}
+
+.guest-continue .secondary-button {
+  width: 100%;
+  margin-top: 0;
+}
+
 .primary-button,
 .secondary-button {
   display: flex;
@@ -335,34 +362,49 @@ a:hover {
 }
 
 .diary-home {
-  margin-block: var(--size-4) auto;
+  flex: 1;
+  width: 100%;
+  min-width: 0;
+  margin-block: 0 auto;
   text-align: start;
 }
 
+.diary-chrome {
+  position: sticky;
+  top: 0;
+  z-index: var(--layer-2);
+  display: grid;
+  gap: var(--size-3);
+  margin-inline: calc(var(--size-fluid-2) * -1);
+  padding: var(--size-fluid-2);
+  background: var(--paper);
+  border-bottom: var(--border-size-1) solid var(--line);
+}
+
 .diary-home h1 {
+  min-width: 0;
+  flex: 1 1 auto;
   margin: 0;
+  overflow: hidden;
   font-size: var(--font-size-3);
+  text-overflow: ellipsis;
+  white-space: nowrap;
 }
 
 .diary-head {
   display: flex;
   flex-wrap: wrap;
-  align-items: flex-start;
+  align-items: center;
   justify-content: space-between;
   gap: var(--size-3);
 }
 
-.diary-head-copy {
-  display: grid;
-  min-width: 0;
-  flex: 1;
-  gap: var(--size-2);
-}
-
 .diary-head-tools {
   display: flex;
+  flex: none;
   flex-wrap: wrap;
   align-items: center;
+  justify-content: flex-end;
   gap: var(--size-3);
 }
 
@@ -370,7 +412,6 @@ a:hover {
   display: flex;
   align-items: center;
   gap: var(--size-3);
-  margin-top: var(--size-4);
 }
 
 .segmented-switch {

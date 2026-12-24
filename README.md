@@ -52,7 +52,7 @@ Browser
 
 | Concern | Service | Role |
 | --- | --- | --- |
-| Application identity and sessions | Clerk | User sign-in; supplies the verified user ID used for data ownership |
+| Application identity and sessions | Clerk, plus Worker guest sessions | Clerk sign-in, or Continue without an account; the Worker derives the owner principal |
 | Application API | Cloudflare Workers | Stateless HTTP endpoints for diary operations |
 | Frontend | SolidJS 2 + TypeScript | Static Cloudflare Workers Static Assets deploy |
 | Durable structured data | Turso + Drizzle ORM | Source of truth for entries and attachment metadata |
@@ -65,9 +65,9 @@ The Worker API stays the HTTP source of truth. Redis carries events; Turso holds
 
 ## Core application flow
 
-1. A user signs in through Clerk.
-2. The frontend calls the Worker API with the Clerk session.
-3. The Worker verifies the session and derives the Clerk user ID.
+1. A user signs in through Clerk, or continues without an account.
+2. The frontend calls the Worker API with the Clerk session or a Worker guest token.
+3. The Worker verifies the session and derives the owner principal.
 4. The Worker reads and writes diary records in Turso through Drizzle ORM, scoped to that user ID.
 5. After a successful write, the Worker publishes a Redis event. The WebSocket gateway delivers owner events to that user's sockets and public-post events to every signed-in socket.
 6. The browser converts chosen images to WebP. The Worker validates WebP under 2 MiB, stores bytes in private Blob, and keeps attachment metadata in Turso. Owners and public posts read images through the Worker.
