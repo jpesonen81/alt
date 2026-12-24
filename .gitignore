@@ -7,3 +7,5 @@ dist/
 .vite/
 .cloudflare/
 .dev.vars
+ws-service/.env
+ws-service/server

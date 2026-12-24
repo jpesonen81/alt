@@ -1,0 +1,154 @@
+package hub
+
+import (
+	"context"
+	"sync"
+	"time"
+
+	"github.com/coder/websocket"
+)
+
+const writeTimeout = 5 * time.Second
+
+// Hub is a thread-safe registry of WebSocket connections keyed by Clerk user ID.
+// A user may have multiple connections (for example, several browser tabs).
+type Hub struct {
+	mu      sync.RWMutex
+	clients map[string]map[*websocket.Conn]struct{}
+	writeMu sync.Map // *websocket.Conn -> *sync.Mutex
+}
+
+// New returns an empty Hub.
+func New() *Hub {
+	return &Hub{
+		clients: make(map[string]map[*websocket.Conn]struct{}),
+	}
+}
+
+// Register adds conn to the set of connections for userID.
+func (h *Hub) Register(userID string, conn *websocket.Conn) {
+	h.mu.Lock()
+	defer h.mu.Unlock()
+
+	conns, ok := h.clients[userID]
+	if !ok {
+		conns = make(map[*websocket.Conn]struct{})
+		h.clients[userID] = conns
+	}
+	conns[conn] = struct{}{}
+	h.mutexFor(conn)
+}
+
+// Unregister removes conn from userID and drops empty user entries.
+func (h *Hub) Unregister(userID string, conn *websocket.Conn) {
+	h.mu.Lock()
+	defer h.mu.Unlock()
+
+	conns, ok := h.clients[userID]
+	if !ok {
+		return
+	}
+	delete(conns, conn)
+	h.writeMu.Delete(conn)
+	if len(conns) == 0 {
+		delete(h.clients, userID)
+	}
+}
+
+// SendToUser writes payload to every connection registered for userID.
+func (h *Hub) SendToUser(userID string, payload []byte) {
+	h.mu.RLock()
+	conns := h.snapshotLocked(h.clients[userID])
+	h.mu.RUnlock()
+	h.writeAll(conns, payload)
+}
+
+// Broadcast writes payload to every connected client.
+func (h *Hub) Broadcast(payload []byte) {
+	h.mu.RLock()
+	var conns []*websocket.Conn
+	for _, userConns := range h.clients {
+		conns = append(conns, h.snapshotLocked(userConns)...)
+	}
+	h.mu.RUnlock()
+	h.writeAll(conns, payload)
+}
+
+// Ping sends a WebSocket ping on conn using the same per-connection write lock
+// as message delivery so keepalive cannot race with hub writes.
+func (h *Hub) Ping(ctx context.Context, conn *websocket.Conn) error {
+	mu := h.mutexFor(conn)
+	mu.Lock()
+	defer mu.Unlock()
+	return conn.Ping(ctx)
+}
+
+// CloseAll closes every registered connection. Used during graceful shutdown.
+func (h *Hub) CloseAll(reason string) {
+	h.mu.Lock()
+	var conns []*websocket.Conn
+	for _, userConns := range h.clients {
+		conns = append(conns, h.snapshotLocked(userConns)...)
+	}
+	h.clients = make(map[string]map[*websocket.Conn]struct{})
+	h.mu.Unlock()
+
+	for _, conn := range conns {
+		h.writeMu.Delete(conn)
+		_ = conn.Close(websocket.StatusGoingAway, reason)
+	}
+}
+
+// ConnectionCount returns the number of registered sockets. Intended for tests.
+func (h *Hub) ConnectionCount() int {
+	h.mu.RLock()
+	defer h.mu.RUnlock()
+	n := 0
+	for _, conns := range h.clients {
+		n += len(conns)
+	}
+	return n
+}
+
+// UserConnectionCount returns how many sockets are registered for userID.
+func (h *Hub) UserConnectionCount(userID string) int {
+	h.mu.RLock()
+	defer h.mu.RUnlock()
+	return len(h.clients[userID])
+}
+
+func (h *Hub) snapshotLocked(conns map[*websocket.Conn]struct{}) []*websocket.Conn {
+	if len(conns) == 0 {
+		return nil
+	}
+	out := make([]*websocket.Conn, 0, len(conns))
+	for conn := range conns {
+		out = append(out, conn)
+	}
+	return out
+}
+
+func (h *Hub) writeAll(conns []*websocket.Conn, payload []byte) {
+	for _, conn := range conns {
+		h.write(conn, payload)
+	}
+}
+
+func (h *Hub) write(conn *websocket.Conn, payload []byte) {
+	mu := h.mutexFor(conn)
+	mu.Lock()
+	defer mu.Unlock()
+
+	ctx, cancel := context.WithTimeout(context.Background(), writeTimeout)
+	defer cancel()
+	_ = conn.Write(ctx, websocket.MessageText, payload)
+}
+
+func (h *Hub) mutexFor(conn *websocket.Conn) *sync.Mutex {
+	if existing, ok := h.writeMu.Load(conn); ok {
+		return existing.(*sync.Mutex)
+	}
+	mu := &sync.Mutex{}
+	actual, _ := h.writeMu.LoadOrStore(conn, mu)
+	return actual.(*sync.Mutex)
+}
