@@ -23,7 +23,7 @@ Munjuttu is a quiet, private diary: fast to write in, easy to revisit, and expli
 - **Flashback** picks a random personal entry. **Discover** picks a random public post.
 - **Without `VITE_CLERK_PUBLISHABLE_KEY`:** a valid email and non-empty password opens the local diary. Nothing is authenticated or sent.
 - **With `VITE_CLERK_PUBLISHABLE_KEY`:** Clerk's hosted sign-in (`@clerk/clerk-js`) opens the same diary. With `VITE_API_BASE_URL` set, protected requests send `Authorization: Bearer <Clerk token>`. With `VITE_WS_BASE_URL` also set, the signed-in diary reconnects to the gateway and refetches after `ENTRY_CHANGED` or `PUBLIC_POST_CHANGED`.
-- **Cloudflare testing deploy:** `https://munjuttu-frontend.munjuttu.workers.dev` uses Clerk and the Worker at `https://munjuttu-api.munjuttu.workers.dev`. Clerk login works there. GitHub sign-in was confirmed, and a signed-in session can list private entries from the Worker. Public visibility, Discover, and `/p/:id` are live on that deploy. The gateway is hosted at `https://munjuttu-ws.onrender.com`. Live refresh starts after this frontend is rebuilt with that `VITE_WS_BASE_URL`.
+- **Cloudflare testing deploy:** `https://munjuttu-frontend.munjuttu.workers.dev` uses Clerk and the Worker at `https://munjuttu-api.munjuttu.workers.dev`. Clerk login works there. GitHub sign-in was confirmed, and a signed-in session can list private entries from the Worker. Public visibility, Discover, and `/p/:id` are live on that deploy. The gateway is hosted at `https://munjuttu-ws.onrender.com`. The 2026-12-24 testing deploy includes that `VITE_WS_BASE_URL`, so a signed-in Clerk session can open the gateway. Signed-out pages stay request/response.
 
 ## Screens
 
