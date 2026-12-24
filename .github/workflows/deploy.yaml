@@ -111,7 +111,11 @@ jobs:
         with:
           node-version: 24
           cache: npm
-          cache-dependency-path: api/package-lock.json
+          cache-dependency-path: |
+            api/package-lock.json
+            turso/package-lock.json
+      - run: npm ci
+        working-directory: turso
       - run: npm ci
       - run: npm test
       - run: npx cf deploy

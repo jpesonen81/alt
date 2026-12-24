@@ -24,6 +24,7 @@ import EntryImages from "./EntryImages";
 import PublicPostView from "./PublicPostView";
 
 type ClerkUser = {
+  id: string;
   primaryEmailAddress?: { emailAddress: string } | null;
   firstName?: string | null;
   username?: string | null;
@@ -136,23 +137,33 @@ export default function App() {
 
   // Derived state
   const signedIn = createMemo(() => (clerkEnabled ? Boolean(clerkUser()) : demoSignedIn()));
+  const sessionIdentity = createMemo(() => {
+    if (clerkEnabled) return clerkUser()?.id ?? null;
+    return demoSignedIn() ? "demo" : null;
+  });
   const userName = createMemo(() => displayName(clerkUser()));
   const currentPostId = createMemo(() => {
     const current = route();
     return current.kind === "post" ? current.id : null;
   });
 
-  // Entry list loads automatically when signed in and clears on sign-out.
+  // Entry list loads for the current identity and clears when that identity changes.
   const [entries, setEntries] = createSignal<Entry[]>([]);
   const [entriesLoading, setEntriesLoading] = createSignal(false);
   const [entriesError, setEntriesError] = createSignal<ApiError | null>(null);
   let entriesRequest = 0;
 
-  const loadEntries = async (client: ApiClient | null = signedIn() ? api() : null) => {
-    if (!client) {
-      setEntries([]);
-      setEntriesError(null);
-      setEntriesLoading(false);
+  const clearEntries = () => {
+    entriesRequest += 1;
+    setEntries([]);
+    setEntriesError(null);
+    setEntriesLoading(false);
+  };
+
+  const loadEntries = async (client: ApiClient | null = sessionIdentity() ? api() : null) => {
+    const identity = sessionIdentity();
+    if (!client || !identity) {
+      clearEntries();
       return;
     }
 
@@ -160,14 +171,16 @@ export default function App() {
     setEntriesLoading(true);
     try {
       const result = await client.listEntries();
-      if (requestId !== entriesRequest) return;
+      if (requestId !== entriesRequest || identity !== sessionIdentity()) return;
       setEntries(result.items);
       setEntriesError(null);
     } catch (error) {
-      if (requestId !== entriesRequest) return;
+      if (requestId !== entriesRequest || identity !== sessionIdentity()) return;
       setEntriesError(asApiError(error));
     } finally {
-      if (requestId === entriesRequest) setEntriesLoading(false);
+      if (requestId === entriesRequest && identity === sessionIdentity()) {
+        setEntriesLoading(false);
+      }
     }
   };
 
@@ -293,14 +306,12 @@ export default function App() {
   });
 
   createEffect(
-    () => signedIn() && api(),
-    (client) => {
-      if (!client) {
-        setEntries([]);
-        setEntriesError(null);
-        setEntriesLoading(false);
-        return;
-      }
+    () => [sessionIdentity(), api()] as const,
+    ([identity, client]) => {
+      clearEntries();
+      setFlashback(null);
+      setEditingId(null);
+      if (!identity) return;
       void loadEntries(client);
     },
   );
@@ -538,16 +549,19 @@ export default function App() {
   };
 
   const handleFlashback = async () => {
+    const identity = sessionIdentity();
     setFlashbackLoading(true);
     setRandomNote(null);
     try {
       const picked = await api().getRandomPersonalPost();
+      if (identity !== sessionIdentity()) return;
       setFlashback(picked);
       if (!picked) setRandomNote("No entries yet. Write your first one to get a memory.");
     } catch (error) {
+      if (identity !== sessionIdentity()) return;
       setRandomNote(apiErrorMessage(asApiError(error) ?? new ApiError(0, "network_error", "Network error")));
     } finally {
-      setFlashbackLoading(false);
+      if (identity === sessionIdentity()) setFlashbackLoading(false);
     }
   };
 

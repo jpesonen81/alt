@@ -154,7 +154,8 @@ Server-side verification uses `CLERK_SECRET_KEY`. Keep it server-only. Public po
 ## Quality checks
 
 ```bash
-cd api
+cd turso && npm install
+cd ../api
 npm run typecheck
 npm test
 npm run build
