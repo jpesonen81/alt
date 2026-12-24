@@ -1,3 +1,6 @@
+import { makeConnectivityListener } from "@solid-primitives/connectivity";
+import { makeEventListener } from "@solid-primitives/event-listener";
+import { makeWS } from "@solid-primitives/websocket";
 import { logFrontendWarning } from "./sentry";
 
 export type RealtimeEvent = {
@@ -9,6 +12,14 @@ export type RealtimeEvent = {
     action?: string;
   };
 };
+
+export type RealtimeStatus =
+  | "connecting"
+  | "connected"
+  | "reconnecting"
+  | "offline"
+  | "paused"
+  | "closed";
 
 export type RealtimeConnection = {
   close: () => void;
@@ -27,17 +38,34 @@ function websocketUrl(baseUrl: string, token: string): string {
   return url.toString();
 }
 
+function browserOnline(): boolean {
+  return typeof navigator === "undefined" || navigator.onLine !== false;
+}
+
+function pageVisible(): boolean {
+  return typeof document === "undefined" || document.visibilityState !== "hidden";
+}
+
 export function connectRealtime(options: {
   baseUrl: string;
   getToken: () => Promise<string | null>;
   onEvent: (event: RealtimeEvent) => void;
+  onStatus?: (status: RealtimeStatus) => void;
 }): RealtimeConnection {
   let closed = false;
+  let paused = false;
   let socket: WebSocket | null = null;
   let retryMs = INITIAL_RETRY_MS;
   let retryTimer: number | undefined;
   let stableTimer: number | undefined;
   let socketErrorLogged = false;
+  let status: RealtimeStatus | null = null;
+
+  const setStatus = (next: RealtimeStatus) => {
+    if (status === next) return;
+    status = next;
+    options.onStatus?.(next);
+  };
 
   const clearRetry = () => {
     if (retryTimer !== undefined) {
@@ -53,8 +81,10 @@ export function connectRealtime(options: {
     }
   };
 
+  const canConnect = () => !closed && browserOnline() && pageVisible();
+
   const scheduleReconnect = () => {
-    if (closed) return;
+    if (!canConnect() || paused) return;
     clearRetry();
     retryTimer = window.setTimeout(() => {
       void open();
@@ -63,22 +93,28 @@ export function connectRealtime(options: {
   };
 
   const open = async () => {
-    if (closed) return;
+    if (!canConnect() || paused || socket) return;
+    setStatus(status === "connected" || status === "reconnecting" ? "reconnecting" : "connecting");
     let token: string | null;
     try {
       token = await options.getToken();
     } catch {
       logFrontendWarning("realtime_token_failed");
+      setStatus("reconnecting");
       scheduleReconnect();
       return;
     }
-    if (!token || closed) {
-      scheduleReconnect();
+    if (!token || !canConnect() || paused || socket) {
+      if (!token) {
+        setStatus("reconnecting");
+        scheduleReconnect();
+      }
       return;
     }
 
-    socket = new WebSocket(websocketUrl(options.baseUrl, token));
+    socket = makeWS(websocketUrl(options.baseUrl, token));
     socket.addEventListener("open", () => {
+      setStatus("connected");
       // A handshake that dies immediately is still a failed connection.
       // Reset backoff and the warning flag only after the socket stays up.
       clearStable();
@@ -101,6 +137,7 @@ export function connectRealtime(options: {
     socket.addEventListener("close", () => {
       socket = null;
       clearStable();
+      if (!closed && canConnect() && !paused) setStatus("reconnecting");
       scheduleReconnect();
     });
     socket.addEventListener("error", () => {
@@ -112,15 +149,64 @@ export function connectRealtime(options: {
     });
   };
 
-  void open();
+  const pause = (reason: "offline" | "paused") => {
+    paused = true;
+    clearRetry();
+    clearStable();
+    socket?.close();
+    socket = null;
+    setStatus(reason);
+  };
+
+  const resume = () => {
+    if (!canConnect()) return;
+    paused = false;
+    if (!socket) {
+      clearRetry();
+      void open();
+    }
+  };
+
+  const clearConnectivity = makeConnectivityListener((online) => {
+    if (!online) {
+      pause("offline");
+      return;
+    }
+    resume();
+  });
+
+  const clearVisibility =
+    typeof document === "undefined"
+      ? () => undefined
+      : makeEventListener(document, "visibilitychange", () => {
+          if (document.visibilityState === "hidden") {
+            pause("paused");
+            return;
+          }
+          resume();
+        });
+
+  if (!browserOnline()) {
+    paused = true;
+    setStatus("offline");
+  } else if (!pageVisible()) {
+    paused = true;
+    setStatus("paused");
+  } else {
+    void open();
+  }
 
   return {
     close: () => {
       closed = true;
+      paused = true;
       clearRetry();
       clearStable();
+      clearConnectivity();
+      clearVisibility();
       socket?.close();
       socket = null;
+      setStatus("closed");
     },
   };
 }

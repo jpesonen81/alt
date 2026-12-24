@@ -49,6 +49,7 @@ This is the working plan and may change with user direction. The root [`README.m
 - The Clerk development instance offers email code, GitHub, GitLab, and Google. Google OAuth uses Clerk's shared development credentials and can fail in automated or embedded browsers with Google's "This browser or app may not be secure" page.
 - The Worker implements authenticated entry CRUD with `visibility`/`publishedAt`, image attachments, plus unauthenticated public post and public image reads. JSON is camelCase and private entry responses still include `clerkUserId`. Title/body/mood limits are 100/2,000/50. Images are WebP, 2 MiB each, 6 per entry. The Worker client maps that JSON, sends `visibility`, uploads converted WebP files, and loads `/p/:id` and Discover from the public post routes.
 - Static hosting in this repo is Cloudflare Workers Static Assets (`frontend/cloudflare.config.ts`, deployed with the `cf` CLI). Render Static Site remains an open alternative.
+- The signed-in gateway client uses the current Solid 2 primitives `@solid-primitives/websocket`, `@solid-primitives/connectivity`, and `@solid-primitives/event-listener`. When that gateway is configured, the diary shows the WebSocket status. Open Props stays on the current stable `1.7.23` release.
 - Frontend env may contain the Clerk publishable key, the API base URL, the WebSocket gateway URL, and the public Sentry DSN. Clerk secrets, provider credentials, and the Worker/gateway Sentry DSN stay in the Worker and gateway environments.
 
 ## Working conventions
