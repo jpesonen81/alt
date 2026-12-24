@@ -18,12 +18,29 @@ Clerk sign-up and login work. The Worker currently derives a Clerk user ID from 
 | Term | Meaning |
 | --- | --- |
 | Principal | The internal user identity that owns data, sessions, and relationships. |
+| Principal ID | The unique internal identifier used for ownership, API authentication, database rows, and WebSocket routing. |
+| Display name | A non-unique human-readable label, such as `John Lennon`. It is not an identity, login key, or owner ID. |
 | Persistent anonymous principal | A durable internal identity with no verified real-world identity. |
 | Ephemeral session | A short-lived authentication session without a durable account requirement. |
 | Anonymous credential | A high-entropy, server-generated secret used to authenticate a persistent anonymous principal. |
-| Pseudonym | A random, non-unique display label. It is not an identity, login key, or owner ID. |
+| Combined identity label | An optional internal or UI representation combining the principal ID and display name, such as `5345435km4335m2k3_tmp1/"John Lennon"`. It is not a credential. |
 | Session token | A short-lived credential presented to the API or realtime gateway after authentication. |
 | Identity linking | Connecting verified authentication methods to the same principal, such as linking Clerk later. |
+
+## Identity model
+
+Each user identity has two distinct parts:
+
+- A unique principal ID used for ownership, authentication, database rows, and WebSocket routing.
+- A non-unique display name used for presentation, such as `John Lennon`.
+
+An optional combined internal or UI label can contain both, for example `5345435km4335m2k3_tmp1/"John Lennon"`. The display name is not unique and the combined label is not a credential. The principal ID must remain the routing and ownership key.
+
+The current frontend rules prohibit sending owner IDs. Therefore, exposing the combined label or principal ID in public API responses requires an explicit privacy and API decision; the default is to keep the internal principal ID server-side and expose only safe display projections.
+
+## Empty-slate development model
+
+The database is empty and will be reset repeatedly during development. Do not design around preserving existing Clerk rows or performing a backfill. A clean generic principal and ownership schema can be introduced directly, with the Clerk adapter mapping a verified provider subject to a new internal principal ID. Reset scripts should recreate the schema and any seed data.
 
 ## Persistent anonymous diaries
 
@@ -34,7 +51,7 @@ Possible properties:
 - The server generates a unique internal principal ID.
 - The server generates a high-entropy anonymous credential, preferably with at least 128 bits of entropy.
 - The credential is shown to the user once and stored only as a suitable password hash if it is password-like; plaintext credentials should not be stored.
-- The random display name may be non-unique. It is only a label and must never be used as the ownership or authentication key.
+- The display name may be non-unique and can be user-chosen or generated. It is only a label and must never be used as the ownership or authentication key.
 - A unique internal account ID prevents display-name collisions from granting access to another user's data.
 - Sessions expire and can be revoked or rotated without changing the principal ID.
 - Recovery and later Clerk linking need an explicit verified flow. Losing the anonymous credential must not silently create a new empty diary or merge data with another account.
@@ -101,9 +118,9 @@ A future logical model could include:
 - `entries` and `attachments`: a generic owner principal reference and visibility.
 - `invites`, `relationships`, and future chat tables, evaluated separately for privacy.
 
-This is a logical sketch, not a proposed schema. A migration strategy must preserve existing Clerk-owned entries and attachments. Possible approaches include adding a generic owner key alongside the existing column, or migrating to `owner_id` plus `owner_type` with a safe backfill.
+This is a logical sketch, not a proposed schema. Because the current database is empty and will be reset, no backfill is required. Define the generic owner-principal model directly. If durable data appears later, reassess whether a migration is needed.
 
-Ephemeral sessions that create no durable data may avoid some of this migration, but persistent anonymous diaries cannot avoid an ownership-model change.
+Ephemeral sessions that create no durable data may avoid some ownership changes, but persistent anonymous diaries still need a generic ownership model. Under the current empty-slate assumption, that does not require migrating existing rows.
 
 ## Privacy and deniability
 
@@ -116,7 +133,7 @@ Relevant risks and mitigations:
 - Operational logs, analytics, Sentry, and provider records can contain identifiers.
 - A persistent anonymous principal is linkable across that user's own sessions by design.
 - A pairwise invite or chat relationship necessarily requires some server-side relationship record.
-- Random non-unique display names do not provide anonymity by themselves and can collide.
+- Non-unique display names do not provide anonymity by themselves and can collide.
 
 To preserve the intended boundary:
 
@@ -133,8 +150,9 @@ To preserve the intended boundary:
 2. What happens to ephemeral data when the session expires?
 3. Can an ephemeral user later claim or upgrade into a persistent anonymous diary?
 4. How are anonymous credentials generated, shown, hashed, recovered, rotated, and revoked?
-5. How are random non-unique display names disambiguated without exposing owner IDs?
+5. How are non-unique display names presented without exposing owner IDs?
 6. Should anonymous users be able to link Clerk later without merging diaries unexpectedly?
 7. What session TTLs and renewal rules are appropriate for API and WebSocket use?
 8. How should token transport avoid query-string logging?
 9. What retention and deletion policy applies to anonymous principals and their data?
+10. Should the principal ID or combined identity label be visible to other users, or remain internal?

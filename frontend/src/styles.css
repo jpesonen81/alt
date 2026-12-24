@@ -270,7 +270,10 @@ select:focus {
 }
 
 .primary-button:disabled,
-.secondary-button:disabled {
+.secondary-button:disabled,
+.compose-button:disabled,
+.file-picker-ui:disabled,
+.segmented-switch button:disabled {
   cursor: progress;
   opacity: 0.72;
 }

@@ -20,6 +20,11 @@ import {
   convertImageToWebp,
   isAcceptedImage,
 } from "./lib/image";
+import {
+  composerSaveIsCurrent,
+  snapshotComposerSave,
+  type ComposerSaveSnapshot,
+} from "./lib/composerSave";
 import { connectRealtime, type RealtimeEvent, type RealtimeStatus } from "./lib/realtime";
 import EntryImages from "./EntryImages";
 import PublicPostView from "./PublicPostView";
@@ -80,7 +85,7 @@ function clerkAppUrl(path: string): string {
   return new URL(path, window.location.origin).toString();
 }
 
-function ImageFilePicker(props: { onFiles: (files: File[]) => void }) {
+function ImageFilePicker(props: { onFiles: (files: File[]) => void; disabled?: boolean }) {
   const { selectFiles } = createFilePicker({
     multiple: true,
     accept: ACCEPTED_IMAGE_TYPES,
@@ -92,8 +97,10 @@ function ImageFilePicker(props: { onFiles: (files: File[]) => void }) {
       <button
         class="file-picker-ui"
         type="button"
+        disabled={props.disabled}
         onClick={() =>
           selectFiles((picked) => {
+            if (props.disabled) return;
             props.onFiles(picked.map((item) => item.file));
           })
         }
@@ -131,6 +138,7 @@ function VisibilitySwitch(props: {
   labelledBy: string;
   value: Visibility;
   onChange: (value: Visibility) => void;
+  disabled?: boolean;
 }) {
   return (
     <div class="segmented-switch" role="radiogroup" aria-labelledby={props.labelledBy}>
@@ -138,6 +146,7 @@ function VisibilitySwitch(props: {
         type="button"
         role="radio"
         aria-checked={props.value === "private" ? "true" : "false"}
+        disabled={props.disabled}
         onClick={() => props.onChange("private")}
       >
         Own
@@ -146,6 +155,7 @@ function VisibilitySwitch(props: {
         type="button"
         role="radio"
         aria-checked={props.value === "public" ? "true" : "false"}
+        disabled={props.disabled}
         onClick={() => props.onChange("public")}
       >
         Public
@@ -344,6 +354,7 @@ export default function App() {
   const [pendingCreateId, setPendingCreateId] = createSignal<string | null>(null);
 
   const [saving, setSaving] = createSignal(false);
+  let saveRequest = 0;
   const [saveError, setSaveError] = createSignal<string | null>(null);
   const [editingId, setEditingId] = createSignal<string | null>(null);
   const [feed, setFeed] = createSignal<Feed>("own");
@@ -467,6 +478,8 @@ export default function App() {
       clearEntries();
       setFlashback(null);
       setEditingId(null);
+      saveRequest += 1;
+      setSaving(false);
       setComposerOpen(false);
       if (!identity) return;
       void loadEntries(client);
@@ -629,55 +642,75 @@ export default function App() {
     }
   };
 
+  const saveIsCurrent = (snapshot: ComposerSaveSnapshot) =>
+    composerSaveIsCurrent(snapshot, {
+      requestId: saveRequest,
+      identity: sessionIdentity(),
+      editingId: editingId(),
+    });
+
   const handleCreate = async (event: SubmitEvent) => {
     event.preventDefault();
     const form = event.currentTarget as HTMLFormElement;
-    if (!form.reportValidity()) return;
+    if (!form.reportValidity() || saving()) return;
 
+    const snapshot = snapshotComposerSave({
+      requestId: ++saveRequest,
+      identity: sessionIdentity(),
+      entryId: null,
+      files: newImages(),
+    });
+    const write = {
+      title: newEntry.title.trim(),
+      body: newEntry.body.trim(),
+      mood: newEntry.mood.trim() || null,
+      visibility: newEntry.visibility,
+    };
     setSaving(true);
     setSaveError(null);
     setSaveNote(null);
     setShareNote(null);
     try {
-      const write = {
-        title: newEntry.title.trim(),
-        body: newEntry.body.trim(),
-        mood: newEntry.mood.trim() || null,
-        visibility: newEntry.visibility,
-      };
       let entryId = pendingCreateId();
       let visibility = write.visibility;
       if (!entryId) {
         const created = await api().createEntry(write);
         entryId = created.id;
         visibility = created.visibility;
-        setPendingCreateId(entryId);
+        if (saveIsCurrent(snapshot)) setPendingCreateId(entryId);
       } else {
         const updated = await api().updateEntry(entryId, write);
         visibility = updated.visibility;
       }
-      await uploadPendingImages(entryId, newImages(), (file) => {
+      await uploadPendingImages(entryId, snapshot.files, (file) => {
+        if (!saveIsCurrent(snapshot)) return;
         setNewImages((current) => current.filter((item) => item !== file));
       });
+      if (!saveIsCurrent(snapshot)) return;
+      setSaving(false);
       setPendingCreateId(null);
       setNewEntry(() => ({ title: "", body: "", mood: "", visibility: "private" }));
       setNewImages([]);
       setComposerOpen(false);
       setSaveNote(visibility === "public" ? "Public entry saved." : "Entry saved.");
       await loadEntries();
+      if (sessionIdentity() !== snapshot.identity) return;
       revealSavedEntry(entryId);
     } catch (error) {
+      if (!saveIsCurrent(snapshot)) return;
       setSaveError(
         error instanceof Error && !(error instanceof ApiError)
           ? error.message
           : apiErrorMessage(asApiError(error) ?? new ApiError(0, "network_error", "Network error")),
       );
     } finally {
-      setSaving(false);
+      if (snapshot.requestId === saveRequest) setSaving(false);
     }
   };
 
   const startEdit = (entry: Entry) => {
+    if (saving()) return;
+    saveRequest += 1;
     setEditingId(entry.id);
     setEditEntry(() => ({
       title: entry.title,
@@ -701,11 +734,23 @@ export default function App() {
   };
 
   const closeComposer = () => {
+    if (saving()) {
+      if (!composerOpen()) return;
+      queueMicrotask(() => {
+        if (saving() && composerOpen() && composerDialog && !composerDialog.open) {
+          composerDialog.showModal();
+        }
+      });
+      return;
+    }
+    saveRequest += 1;
     setComposerOpen(false);
     if (editingId()) cancelEdit();
   };
 
   const openCreateComposer = () => {
+    if (saving()) return;
+    saveRequest += 1;
     cancelEdit();
     setSaveError(null);
     if (!pendingCreateId() && !newEntry.title && !newEntry.body && !newEntry.mood) {
@@ -719,46 +764,60 @@ export default function App() {
   const handleUpdate = async (event: SubmitEvent) => {
     event.preventDefault();
     const form = event.currentTarget as HTMLFormElement;
-    if (!form.reportValidity()) return;
+    if (!form.reportValidity() || saving()) return;
     const id = editingId();
     if (!id) return;
 
+    const snapshot = snapshotComposerSave({
+      requestId: ++saveRequest,
+      identity: sessionIdentity(),
+      entryId: id,
+      files: editImages(),
+      removals: removedAttachmentIds(),
+    });
+    const write = {
+      title: editEntry.title.trim(),
+      body: editEntry.body.trim(),
+      mood: editEntry.mood.trim() || null,
+      visibility: editEntry.visibility,
+    };
     setSaving(true);
     setSaveError(null);
     setSaveNote(null);
     try {
-      const updated = await api().updateEntry(id, {
-        title: editEntry.title.trim(),
-        body: editEntry.body.trim(),
-        mood: editEntry.mood.trim() || null,
-        visibility: editEntry.visibility,
-      });
-      for (const attachmentId of [...removedAttachmentIds()]) {
+      const updated = await api().updateEntry(id, write);
+      for (const attachmentId of snapshot.removals) {
         try {
           await api().deleteAttachment(id, attachmentId);
         } catch (error) {
           if (!(error instanceof ApiError) || error.status !== 404) throw error;
         }
+        if (!saveIsCurrent(snapshot)) continue;
         setRemovedAttachmentIds((current) => current.filter((item) => item !== attachmentId));
       }
-      await uploadPendingImages(id, editImages(), (file) => {
+      await uploadPendingImages(id, snapshot.files, (file) => {
+        if (!saveIsCurrent(snapshot)) return;
         setEditImages((current) => current.filter((item) => item !== file));
       });
+      if (!saveIsCurrent(snapshot)) return;
+      setSaving(false);
       setEditingId(null);
       setEditImages([]);
       setRemovedAttachmentIds([]);
       setComposerOpen(false);
       setSaveNote(updated.visibility === "public" ? "Public entry updated." : "Entry updated.");
       await loadEntries();
+      if (sessionIdentity() !== snapshot.identity) return;
       revealSavedEntry(updated.id);
     } catch (error) {
+      if (!saveIsCurrent(snapshot)) return;
       setSaveError(
         error instanceof Error && !(error instanceof ApiError)
           ? error.message
           : apiErrorMessage(asApiError(error) ?? new ApiError(0, "network_error", "Network error")),
       );
     } finally {
-      setSaving(false);
+      if (snapshot.requestId === saveRequest) setSaving(false);
     }
   };
 
@@ -827,6 +886,8 @@ export default function App() {
     setDeleteError(null);
     setFlashback(null);
     setDiscover(null);
+    saveRequest += 1;
+    setSaving(false);
     cancelEdit();
     setComposerOpen(false);
     const instance = clerk();
@@ -991,6 +1052,7 @@ export default function App() {
                   class="compose-button"
                   type="button"
                   aria-label="New post"
+                  disabled={saving()}
                   onClick={openCreateComposer}
                 >
                   +
@@ -1162,7 +1224,12 @@ export default function App() {
                                     View
                                   </button>
                                 </Show>
-                                <button class="link-button" type="button" onClick={() => startEdit(entry)}>
+                                <button
+                                  class="link-button"
+                                  type="button"
+                                  disabled={saving()}
+                                  onClick={() => startEdit(entry)}
+                                >
                                   Edit
                                 </button>
                                 <button
@@ -1186,6 +1253,10 @@ export default function App() {
                 ref={composerDialog}
                 class="composer-dialog"
                 aria-labelledby="composer-title"
+                aria-busy={saving() ? "true" : undefined}
+                onCancel={(event) => {
+                  if (saving()) event.preventDefault();
+                }}
                 onClose={closeComposer}
                 onClick={(event) => {
                   if (event.target === event.currentTarget) closeComposer();
@@ -1194,7 +1265,7 @@ export default function App() {
                 <div class="composer-panel">
                 <div class="composer-head">
                   <h2 id="composer-title">{editingEntry() ? "Edit post" : "New post"}</h2>
-                  <button class="link-button" type="button" onClick={closeComposer}>
+                  <button class="link-button" type="button" disabled={saving()} onClick={closeComposer}>
                     Close
                   </button>
                 </div>
@@ -1212,6 +1283,7 @@ export default function App() {
                         maxlength={100}
                         placeholder="A small moment"
                         autofocus
+                        disabled={saving()}
                         value={newEntry.title}
                         onInput={(e) => setNewEntry((draft) => { draft.title = e.currentTarget.value; })}
                       />
@@ -1223,6 +1295,7 @@ export default function App() {
                         rows={4}
                         maxlength={2000}
                         placeholder="What would you like to remember?"
+                        disabled={saving()}
                         value={newEntry.body}
                         onInput={(e) => setNewEntry((draft) => { draft.body = e.currentTarget.value; })}
                       />
@@ -1233,6 +1306,7 @@ export default function App() {
                         type="text"
                         maxlength={40}
                         placeholder="calm, grateful, reflective…"
+                        disabled={saving()}
                         value={newEntry.mood}
                         onInput={(e) => setNewEntry((draft) => { draft.mood = e.currentTarget.value; })}
                       />
@@ -1240,9 +1314,11 @@ export default function App() {
                       <VisibilitySwitch
                         labelledBy="entry-visibility-label"
                         value={newEntry.visibility}
+                        disabled={saving()}
                         onChange={(value) => setNewEntry((draft) => { draft.visibility = value; })}
                       />
                       <ImageFilePicker
+                        disabled={saving()}
                         onFiles={(picked) => {
                           setNewImages((files) => addPendingImages(files, 0, picked));
                         }}
@@ -1256,6 +1332,7 @@ export default function App() {
                                 <button
                                   class="link-button"
                                   type="button"
+                                  disabled={saving()}
                                   onClick={() => setNewImages((files) => files.filter((_, i) => i !== index()))}
                                 >
                                   Remove
@@ -1289,6 +1366,7 @@ export default function App() {
                         required
                         maxlength={100}
                         autofocus
+                        disabled={saving()}
                         value={editEntry.title}
                         onInput={(e) => setEditEntry((draft) => { draft.title = e.currentTarget.value; })}
                       />
@@ -1298,6 +1376,7 @@ export default function App() {
                         required
                         rows={4}
                         maxlength={2000}
+                        disabled={saving()}
                         value={editEntry.body}
                         onInput={(e) => setEditEntry((draft) => { draft.body = e.currentTarget.value; })}
                       />
@@ -1306,6 +1385,7 @@ export default function App() {
                         id={`edit-mood-${entry().id}`}
                         type="text"
                         maxlength={40}
+                        disabled={saving()}
                         value={editEntry.mood}
                         onInput={(e) => setEditEntry((draft) => { draft.mood = e.currentTarget.value; })}
                       />
@@ -1313,6 +1393,7 @@ export default function App() {
                       <VisibilitySwitch
                         labelledBy={`edit-visibility-label-${entry().id}`}
                         value={editEntry.visibility}
+                        disabled={saving()}
                         onChange={(value) => setEditEntry((draft) => { draft.visibility = value; })}
                       />
                       <Show when={entry().attachments.length > 0}>
@@ -1321,13 +1402,14 @@ export default function App() {
                             {(attachment) => (
                               <li>
                                 <span>Saved image</span>
-                                <button
-                                  class="link-button danger-link"
-                                  type="button"
-                                  onClick={() =>
-                                    setRemovedAttachmentIds((ids) => [...ids, attachment.id])
-                                  }
-                                >
+                                          <button
+                                            class="link-button danger-link"
+                                            type="button"
+                                            disabled={saving()}
+                                            onClick={() =>
+                                              setRemovedAttachmentIds((ids) => [...ids, attachment.id])
+                                            }
+                                          >
                                   Remove
                                 </button>
                               </li>
@@ -1336,6 +1418,7 @@ export default function App() {
                         </ul>
                       </Show>
                       <ImageFilePicker
+                        disabled={saving()}
                         onFiles={(picked) => {
                           const remaining =
                             entry().attachments.length - removedAttachmentIds().length;
@@ -1351,6 +1434,7 @@ export default function App() {
                                 <button
                                   class="link-button"
                                   type="button"
+                                  disabled={saving()}
                                   onClick={() =>
                                     setEditImages((files) => files.filter((_, i) => i !== index()))
                                   }
@@ -1372,7 +1456,7 @@ export default function App() {
                         <button class="primary-button compact-button" type="submit" disabled={saving()}>
                           {saving() ? "Saving…" : "Save changes"}
                         </button>
-                        <button class="link-button" type="button" onClick={closeComposer}>
+                        <button class="link-button" type="button" disabled={saving()} onClick={closeComposer}>
                           Cancel
                         </button>
                       </div>

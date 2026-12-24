@@ -13,6 +13,10 @@ The desired starting point is:
 
 No invite or relationship implementation currently exists.
 
+## Identity model
+
+Each user has a unique internal principal ID and a separate, non-unique display name. The combined internal label can contain both, such as `5345435km4335m2k3_tmp1/"John Lennon"`, but it is not a credential. Invite and relationship records should reference the principal ID, while public or invitee-facing responses should use safe display projections rather than owner IDs unless the exposure decision changes.
+
 ## Account-only invite flow
 
 A minimal account-only flow could be:

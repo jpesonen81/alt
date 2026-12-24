@@ -55,7 +55,7 @@ A future design needs one of these approaches:
 
 The long-term anonymous credential should not be sent directly as the WebSocket password. Use a short-lived session token, and evaluate secure transport because the current frontend places tokens in the `token` query parameter.
 
-The gateway also needs to support more than a Clerk user ID as its connection key. A generic internal principal ID or a pseudonymous session/channel identity may be needed, while ensuring that public clients never receive owner IDs.
+The target model is for the API, database ownership, and WebSocket gateway to use the same internal principal ID. The current Clerk-user-ID connection registry must be generalized to that principal ID. Display names and session IDs must not be used as routing keys, and public clients must not receive owner IDs unless the separate identity-exposure decision explicitly changes that rule.
 
 ## Chat authorization
 
