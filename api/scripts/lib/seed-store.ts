@@ -3,7 +3,7 @@ import { dirname, join } from "node:path";
 import { fileURLToPath } from "node:url";
 import { createClient } from "@libsql/client";
 import { Bucket } from "@upstash/blob";
-import { eq, like, or } from "drizzle-orm";
+import { eq, inArray, or, sql } from "drizzle-orm";
 import { drizzle } from "drizzle-orm/libsql";
 import { attachments, databaseSchema, entries } from "../../src/db/schema";
 import { blobObjectKey } from "../../src/lib/blob";
@@ -11,6 +11,7 @@ import { MAX_ATTACHMENT_BYTES, WEBP_MEDIA_TYPE } from "../../src/lib/attachmentL
 import {
   fixturesForUser,
   hoursAgoIso,
+  isSeedEntryId,
   seedAttachmentId,
   seedEntryId,
   SEED_ID_PREFIX,
@@ -121,40 +122,35 @@ export async function upsertSeedEntries(
   return { entries: entryCount, attachments: attachmentCount };
 }
 
+function seedIdPrefixMatch(column: typeof entries.id | typeof attachments.id | typeof attachments.entryId) {
+  return sql`substr(${column}, 1, ${SEED_ID_PREFIX.length}) = ${SEED_ID_PREFIX}`;
+}
+
 export async function resetSeedEntries(
   store: SeedStore,
   blobToken: string,
 ): Promise<{ entries: number; attachments: number }> {
-  const seedEntries = await store.db
-    .select({ id: entries.id })
-    .from(entries)
-    .where(like(entries.id, `${SEED_ID_PREFIX}%`));
-  const seedAttachments = await store.db
-    .select({ id: attachments.id, blobKey: attachments.blobKey })
-    .from(attachments)
-    .where(
-      or(
-        like(attachments.id, `${SEED_ID_PREFIX}%`),
-        like(attachments.entryId, `${SEED_ID_PREFIX}%`),
-      ),
-    );
+  const seedEntries = (
+    await store.db.select({ id: entries.id }).from(entries).where(seedIdPrefixMatch(entries.id))
+  ).filter((row) => isSeedEntryId(row.id));
+  const seedAttachments = (
+    await store.db
+      .select({ id: attachments.id, blobKey: attachments.blobKey, entryId: attachments.entryId })
+      .from(attachments)
+      .where(or(seedIdPrefixMatch(attachments.id), seedIdPrefixMatch(attachments.entryId)))
+  ).filter((row) => isSeedEntryId(row.id) || isSeedEntryId(row.entryId));
 
   if (seedAttachments.length > 0) {
-    await store.db
-      .delete(attachments)
-      .where(
-        or(
-          like(attachments.id, `${SEED_ID_PREFIX}%`),
-          like(attachments.entryId, `${SEED_ID_PREFIX}%`),
-        ),
-      );
     const bucket = new Bucket({ token: blobToken });
     const keys = seedAttachments.map((item) => item.blobKey);
     await bucket.del(keys.length === 1 ? keys[0]! : keys);
+    await store.db
+      .delete(attachments)
+      .where(inArray(attachments.id, seedAttachments.map((item) => item.id)));
   }
 
   if (seedEntries.length > 0) {
-    await store.db.delete(entries).where(like(entries.id, `${SEED_ID_PREFIX}%`));
+    await store.db.delete(entries).where(inArray(entries.id, seedEntries.map((item) => item.id)));
   }
 
   return { entries: seedEntries.length, attachments: seedAttachments.length };
@@ -164,8 +160,8 @@ export async function countSeedEntries(store: SeedStore): Promise<number> {
   const rows = await store.db
     .select({ id: entries.id })
     .from(entries)
-    .where(like(entries.id, `${SEED_ID_PREFIX}%`));
-  return rows.length;
+    .where(seedIdPrefixMatch(entries.id));
+  return rows.filter((row) => isSeedEntryId(row.id)).length;
 }
 
 export async function readFixture(fileName: string): Promise<Uint8Array> {

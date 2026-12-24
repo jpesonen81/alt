@@ -14,7 +14,7 @@ import { faker } from "@faker-js/faker";
 import { setTimeout as delay } from "node:timers/promises";
 import {
   apiBaseUrl,
-  assertSeedTargetAllowed,
+  assertLivePostAllowed,
   loadSeedSecrets,
   loadSentryLogsCredential,
   parseSeedArgs,
@@ -68,15 +68,15 @@ type WorkerResult = {
 
 async function main(): Promise<void> {
   const options = parseSeedArgs(process.argv.slice(2));
-  assertSeedTargetAllowed(options);
   if (options.reset) {
     throw new Error("seed:live does not reset data. Use npm run seed:reset.");
   }
+  const baseUrl = apiBaseUrl(options.target, options.apiUrl);
+  assertLivePostAllowed(options, baseUrl);
 
   const secrets = await loadSeedSecrets();
   const clerk = createSeedClerkClient(secrets.clerkSecretKey);
   const users = await requireSeedUsers(clerk);
-  const baseUrl = apiBaseUrl(options.target, options.apiUrl);
   const tokens = new Map<string, string>();
   const state: LiveCli = { stop: false };
 

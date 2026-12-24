@@ -1,6 +1,8 @@
 const SENTRY_LOGS_URL = "https://de.sentry.io/api/0/organizations/munjuttu/events/";
 const SENTRY_PROJECT = "munjuttu";
 const POLL_MS = 1_000;
+const LOG_LOOKBACK_MS = 60_000;
+const MAX_LOG_PAGES = 20;
 const REQUEST_ID_PATTERN = /^[A-Za-z0-9][A-Za-z0-9._-]{0,63}$/;
 
 export const SENTRY_LOG_FIELDS = [
@@ -49,6 +51,7 @@ export function sentryLogsQueryUrl(options: {
   environment: string;
   startIso: string;
   endIso?: string;
+  cursor?: string;
 }): string {
   const params = new URLSearchParams();
   params.set("dataset", "logs");
@@ -58,8 +61,21 @@ export function sentryLogsQueryUrl(options: {
   params.set("query", `service:api environment:${options.environment}`);
   params.set("sort", "timestamp");
   params.set("per_page", "100");
+  if (options.cursor) params.set("cursor", options.cursor);
   for (const field of SENTRY_LOG_FIELDS) params.append("field", field);
   return `${SENTRY_LOGS_URL}?${params.toString()}`;
+}
+
+export function sentryNextCursor(linkHeader: string | null): string | undefined {
+  if (!linkHeader) return undefined;
+  for (const part of linkHeader.split(/,\s*(?=<)/)) {
+    if (!/rel="next"/.test(part) || /results="false"/.test(part)) continue;
+    const named = part.match(/cursor="([^"]+)"/)?.[1];
+    const fromUrl = part.match(/[?&]cursor=([^&>]+)/)?.[1];
+    const cursor = named ?? fromUrl;
+    if (cursor) return decodeURIComponent(cursor);
+  }
+  return undefined;
 }
 
 export function parseSentryLogRow(raw: unknown): SentryLogRow | null {
@@ -109,18 +125,29 @@ export async function fetchSentryLogs(
   options: { environment: string; startIso: string },
   fetchImpl: typeof fetch = fetch,
 ): Promise<SentryLogRow[]> {
-  const response = await fetchImpl(sentryLogsQueryUrl(options), {
-    headers: {
-      Authorization: `Bearer ${token}`,
-      Accept: "application/json",
-    },
-  });
-  if (!response.ok) {
-    throw new Error(`Sentry log query failed (${response.status}).`);
+  const endIso = nowIso();
+  const collected: SentryLogRow[] = [];
+  let cursor: string | undefined;
+
+  for (let page = 0; page < MAX_LOG_PAGES; page += 1) {
+    const response = await fetchImpl(sentryLogsQueryUrl({ ...options, endIso, cursor }), {
+      headers: {
+        Authorization: `Bearer ${token}`,
+        Accept: "application/json",
+      },
+    });
+    if (!response.ok) {
+      throw new Error(`Sentry log query failed (${response.status}).`);
+    }
+    const payload = (await response.json()) as { data?: unknown };
+    const rows = Array.isArray(payload.data) ? payload.data : [];
+    collected.push(...rows.map(parseSentryLogRow).filter((row): row is SentryLogRow => row !== null));
+    const next = sentryNextCursor(response.headers.get("link"));
+    if (!next) return collected;
+    cursor = next;
   }
-  const payload = (await response.json()) as { data?: unknown };
-  const rows = Array.isArray(payload.data) ? payload.data : [];
-  return rows.map(parseSentryLogRow).filter((row): row is SentryLogRow => row !== null);
+
+  throw new Error("Sentry log query exceeded the page limit.");
 }
 
 export async function assertSentryLogsReadable(
@@ -206,7 +233,7 @@ export class SentryLogTail {
     try {
       const rows = await fetchSentryLogs(
         this.options.token,
-        { environment: this.options.environment, startIso: this.options.startIso },
+        { environment: this.options.environment, startIso: this.queryStartIso() },
         this.options.fetchImpl ?? fetch,
       );
       for (const row of rows) {
@@ -229,6 +256,11 @@ export class SentryLogTail {
     } finally {
       this.polling = false;
     }
+  }
+
+  private queryStartIso(): string {
+    const lookback = new Date(Date.now() - LOG_LOOKBACK_MS).toISOString();
+    return lookback > this.options.startIso ? lookback : this.options.startIso;
   }
 
   private removeWaiter(requestId: string, waiter: (found: boolean) => void): void {

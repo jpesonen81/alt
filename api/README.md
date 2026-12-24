@@ -181,14 +181,14 @@ The API package includes a TypeScript seeder for Clerk development users and dia
 
 Set `SEED_USER_PASSWORD` in the gitignored repo-root `.dev.vars`. The seeder also needs `CLERK_SECRET_KEY`, `TURSO_DATABASE_URL`, `TURSO_AUTH_TOKEN`, and `UPSTASH_BLOB_TOKEN`. It refuses Clerk production secrets (`sk_live_...`).
 
-`--target local` is the default. `--target testing` writes the same development Clerk instance and the live testing Turso/Blob stack, and it refuses to run without `--confirm`. Local and testing currently share that development data plane; the flag is the safety switch.
+`--target local` is the default. Local and testing currently share that development Clerk, Turso, and Blob data plane, so a real `npm run seed` or `npm run seed:reset` refuses to run without `--confirm`. `--dry-run` stays available without confirmation. `--target testing` uses the same shared stack.
 
 ```bash
 cd api
 npm run seed -- --target local --dry-run
-npm run seed -- --target local
-npm run seed -- --target local          # re-run updates the same seed rows
-npm run seed:reset -- --target local
+npm run seed -- --target local --confirm
+npm run seed -- --target local --confirm  # re-run updates the same seed rows
+npm run seed:reset -- --target local --confirm
 npm run seed -- --target testing --confirm
 ```
 
@@ -211,7 +211,7 @@ npm run seed:live -- --target local --count 1
 npm run seed:live -- --target testing --confirm
 ```
 
-Local live posts need `cf dev`. This Worker currently serves that on `http://localhost:5173`. Pass `--api-url` if the local origin differs. Local Sentry logs use environment `development` and need `SENTRY_DSN` on the local Worker. Testing live posts use `https://munjuttu-api.munjuttu.workers.dev` and Sentry environment `testing`. Live rows are ordinary Worker entries, so `seed:reset` does not remove them.
+Local live posts need `cf dev`. This Worker currently serves that on `http://localhost:5173`. Pass `--api-url` only for another loopback origin. Local Sentry logs use environment `development` and need `SENTRY_DSN` on the local Worker. Testing live posts use `https://munjuttu-api.munjuttu.workers.dev`, need `--confirm`, and use Sentry environment `testing`. Live rows are ordinary Worker entries, so `seed:reset` does not remove them.
 
 ## Manual smoke script
 

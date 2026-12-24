@@ -4,15 +4,15 @@
  * Create Clerk development seed users and write backdated diary entries.
  *
  * Usage:
- *   npm run seed -- --target local
  *   npm run seed -- --target local --dry-run
- *   npm run seed:reset -- --target local
+ *   npm run seed -- --target local --confirm
+ *   npm run seed:reset -- --target local --confirm
  *   npm run seed -- --target testing --confirm
  */
 
 import {
   apiBaseUrl,
-  assertSeedTargetAllowed,
+  assertSeedWriteAllowed,
   loadSeedSecrets,
   parseSeedArgs,
 } from "./lib/seed-env";
@@ -27,7 +27,7 @@ import {
 
 async function main(): Promise<void> {
   const options = parseSeedArgs(process.argv.slice(2));
-  assertSeedTargetAllowed(options);
+  assertSeedWriteAllowed(options);
 
   const secrets = await loadSeedSecrets();
   const users = seedUserSpecs();

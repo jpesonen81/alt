@@ -23,11 +23,12 @@ export type SeedSecrets = {
 
 export type SentryLogsCredential = {
   token: string;
-  source: "SENTRY_LOGS_TOKEN" | "SENTRY_AUTH_TOKEN";
+  source: "SENTRY_LOGS_TOKEN";
 };
 
 const LOCAL_API_URL = "http://localhost:5173";
-const TESTING_API_URL = "https://munjuttu-api.munjuttu.workers.dev";
+export const TESTING_API_URL = "https://munjuttu-api.munjuttu.workers.dev";
+const LOOPBACK_HOSTS = new Set(["localhost", "127.0.0.1", "::1", "[::1]"]);
 
 export function parseSeedArgs(argv: string[]): SeedCliOptions {
   const getArg = (name: string): string | undefined => {
@@ -56,15 +57,63 @@ export function parseSeedArgs(argv: string[]): SeedCliOptions {
   };
 }
 
-export function assertSeedTargetAllowed(options: SeedCliOptions): void {
-  if (options.target === "testing" && !options.confirm) {
-    throw new Error("Refusing to write the testing stack without --confirm.");
+export function assertSeedWriteAllowed(options: SeedCliOptions): void {
+  if (options.dryRun) return;
+  if (!options.confirm) {
+    throw new Error(
+      "Refusing to write the shared development Turso/Blob stack without --confirm.",
+    );
+  }
+}
+
+export function assertLivePostAllowed(options: SeedCliOptions, baseUrl: string): void {
+  if (baseUrl === TESTING_API_URL && !options.confirm) {
+    throw new Error("Refusing to post to the testing Worker without --confirm.");
   }
 }
 
 export function apiBaseUrl(target: SeedTarget, override?: string): string {
-  if (override?.trim()) return override.trim().replace(/\/$/, "");
-  return target === "testing" ? TESTING_API_URL : LOCAL_API_URL;
+  if (!override?.trim()) {
+    return target === "testing" ? TESTING_API_URL : LOCAL_API_URL;
+  }
+
+  const origin = normalizeApiOrigin(override);
+  if (target === "local") {
+    if (!isLoopbackOrigin(origin)) {
+      throw new Error(
+        "Local --api-url must be a loopback origin. Use --target testing --confirm for the testing Worker.",
+      );
+    }
+    return origin;
+  }
+  if (origin !== TESTING_API_URL) {
+    throw new Error(`Testing --api-url must be ${TESTING_API_URL}.`);
+  }
+  return TESTING_API_URL;
+}
+
+function normalizeApiOrigin(raw: string): string {
+  let parsed: URL;
+  try {
+    parsed = new URL(raw.trim());
+  } catch {
+    throw new Error(`Invalid API URL: ${raw}`);
+  }
+  if (parsed.username || parsed.password) {
+    throw new Error("API URL must not include credentials.");
+  }
+  if (parsed.search || parsed.hash || (parsed.pathname !== "/" && parsed.pathname !== "")) {
+    throw new Error("API URL must be an origin without a path, query, or hash.");
+  }
+  return parsed.origin;
+}
+
+function isLoopbackOrigin(origin: string): boolean {
+  const parsed = new URL(origin);
+  return (
+    (parsed.protocol === "http:" || parsed.protocol === "https:") &&
+    LOOPBACK_HOSTS.has(parsed.hostname)
+  );
 }
 
 export function parseDevVars(content: string): Record<string, string> {
@@ -107,8 +156,6 @@ export async function loadSentryLogsCredential(
   const read = await loadDevVarMap(env, readFileImpl);
   const logsToken = read("SENTRY_LOGS_TOKEN");
   if (logsToken) return { token: logsToken, source: "SENTRY_LOGS_TOKEN" };
-  const authToken = read("SENTRY_AUTH_TOKEN");
-  if (authToken) return { token: authToken, source: "SENTRY_AUTH_TOKEN" };
   throw new Error(
     "Missing SENTRY_LOGS_TOKEN. Sentry log queries need a token with org:read.",
   );

@@ -37,7 +37,7 @@ export async function requireSeedUsers(clerk: ClerkClient): Promise<SeededClerkU
     const existing = await findUserByEmail(clerk, spec.email);
     if (!existing) {
       throw new Error(
-        `Seed user ${spec.email} is missing. Run npm run seed -- --target local first.`,
+        `Seed user ${spec.email} is missing. Run npm run seed -- --target local --confirm first.`,
       );
     }
     users.push({ ...spec, clerkUserId: existing.id });
