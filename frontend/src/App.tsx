@@ -40,7 +40,11 @@ declare global {
   }
 }
 
-type Route = { kind: "home" } | { kind: "post"; id: string };
+type Route =
+  | { kind: "home" }
+  | { kind: "sign-in" }
+  | { kind: "sign-up" }
+  | { kind: "post"; id: string };
 type EntryForm = { title: string; body: string; mood: string; visibility: Visibility };
 
 const publishableKey = import.meta.env.VITE_CLERK_PUBLISHABLE_KEY?.trim();
@@ -57,7 +61,34 @@ const clerkAppearance = {
     fontFamily: '"IBM Plex Mono", ui-monospace, monospace',
     fontSize: "1rem",
   },
+  elements: {
+    rootBox: { width: "100%", maxWidth: "100%" },
+    cardBox: { width: "100%", maxWidth: "100%" },
+    card: {
+      width: "100%",
+      maxWidth: "100%",
+      paddingInline: "var(--size-fluid-2)",
+    },
+    modalBackdrop: { width: "100%", maxWidth: "100%" },
+    modalContent: { maxWidth: "100%" },
+  },
 };
+
+function clerkAppUrl(path: string): string {
+  return new URL(path, window.location.origin).toString();
+}
+
+function clerkRedirectOptions() {
+  const homeUrl = clerkAppUrl("/");
+  return {
+    signInUrl: homeUrl,
+    signUpUrl: clerkAppUrl("/sign-up"),
+    signInFallbackRedirectUrl: homeUrl,
+    signUpFallbackRedirectUrl: homeUrl,
+    afterSignOutUrl: homeUrl,
+    allowedRedirectOrigins: [window.location.origin],
+  };
+}
 
 function parseRoute(pathname: string): Route {
   const match = /^\/p\/([^/]+)\/?$/.exec(pathname);
@@ -67,6 +98,12 @@ function parseRoute(pathname: string): Route {
     } catch {
       return { kind: "home" };
     }
+  }
+  if (pathname === "/sign-up" || pathname.startsWith("/sign-up/")) {
+    return { kind: "sign-up" };
+  }
+  if (pathname === "/sign-in" || pathname.startsWith("/sign-in/")) {
+    return { kind: "sign-in" };
   }
   return { kind: "home" };
 }
@@ -248,17 +285,29 @@ export default function App() {
 
   let welcomeTitle: HTMLHeadingElement | undefined;
   let signInMount: HTMLDivElement | undefined;
-  let signInMounted = false;
+  let clerkMounted: "sign-in" | "sign-up" | null = null;
   let unsubscribe: (() => void) | undefined;
 
-  const navigate = (path: string) => {
-    if (window.location.pathname !== path) {
-      window.history.pushState({}, "", path);
+  const applyLocation = (path: string, options?: { replace?: boolean; scroll?: boolean }) => {
+    const url = new URL(path, window.location.origin);
+    const next = `${url.pathname}${url.search}${url.hash}`;
+    const current = `${window.location.pathname}${window.location.search}${window.location.hash}`;
+    if (url.origin !== window.location.origin) {
+      window.location.assign(url.toString());
+      return;
     }
-    setRoute(parseRoute(path));
-    setShareNote(null);
-    window.scrollTo(0, 0);
+    if (current !== next) {
+      if (options?.replace) window.history.replaceState({}, "", next);
+      else window.history.pushState({}, "", next);
+    }
+    setRoute(parseRoute(url.pathname));
+    if (options?.scroll !== false) {
+      setShareNote(null);
+      window.scrollTo(0, 0);
+    }
   };
+
+  const navigate = (path: string) => applyLocation(path);
 
   const onPopState = () => setRoute(parseRoute(window.location.pathname));
 
@@ -288,6 +337,9 @@ export default function App() {
         const loadOptions = {
           appearance: clerkAppearance,
           ui: { ClerkUI: window.__internal_ClerkUICtor },
+          ...clerkRedirectOptions(),
+          routerPush: (to: string) => applyLocation(to, { scroll: false }),
+          routerReplace: (to: string) => applyLocation(to, { replace: true, scroll: false }),
         };
         await instance.load(loadOptions);
         setClerk(instance);
@@ -317,8 +369,11 @@ export default function App() {
     return () => {
       unsubscribe?.();
       const instance = clerk();
-      if (instance?.unmountSignIn && signInMount && signInMounted) {
+      if (signInMount && clerkMounted === "sign-in" && instance?.unmountSignIn) {
         instance.unmountSignIn(signInMount);
+      }
+      if (signInMount && clerkMounted === "sign-up" && instance?.unmountSignUp) {
+        instance.unmountSignUp(signInMount);
       }
     };
   });
@@ -335,28 +390,53 @@ export default function App() {
   );
 
   createEffect(
-    () => [clerk(), clerkUser(), clerkLoading()] as const,
-    ([instance, user, loading]) => {
+    () => [clerk(), clerkUser(), clerkLoading(), route()] as const,
+    ([instance, user, loading, currentRoute]) => {
       const node = signInMount;
-      if (loading || !instance || !node || !instance.mountSignIn) return;
+      if (loading || !instance || !node) return;
+
+      const unmountClerk = () => {
+        if (clerkMounted === "sign-in" && instance.unmountSignIn) {
+          instance.unmountSignIn(node);
+        }
+        if (clerkMounted === "sign-up" && instance.unmountSignUp) {
+          instance.unmountSignUp(node);
+        }
+        clerkMounted = null;
+      };
 
       if (user) {
-        if (signInMounted && instance.unmountSignIn) {
-          instance.unmountSignIn(node);
-          signInMounted = false;
-        }
+        unmountClerk();
         return;
       }
 
-      if (!signInMounted) {
-        node.innerHTML = "";
-        instance.mountSignIn(node, {
-          // Draft wiring: Clerk handles auth UI/flow. Backend API must still verify
-          // the Clerk session/JWT and derive user identity server-side.
+      const nextMount = currentRoute.kind === "sign-up" ? "sign-up" : "sign-in";
+      if (clerkMounted === nextMount) return;
+
+      unmountClerk();
+      const redirects = clerkRedirectOptions();
+      if (nextMount === "sign-up" && instance.mountSignUp) {
+        instance.mountSignUp(node, {
           appearance: clerkAppearance,
+          routing: "hash",
+          signInUrl: redirects.signInUrl,
+          fallbackRedirectUrl: redirects.signUpFallbackRedirectUrl,
         });
-        signInMounted = true;
+        clerkMounted = "sign-up";
+        return;
       }
+
+      if (!instance.mountSignIn) return;
+      instance.mountSignIn(node, {
+        // Draft wiring: Clerk handles auth UI/flow. Backend API must still verify
+        // the Clerk session/JWT and derive user identity server-side.
+        appearance: clerkAppearance,
+        routing: "hash",
+        signUpUrl: redirects.signUpUrl,
+        fallbackRedirectUrl: redirects.signInFallbackRedirectUrl,
+        signUpFallbackRedirectUrl: redirects.signUpFallbackRedirectUrl,
+      });
+      clerkMounted = "sign-in";
     },
   );
 
@@ -654,8 +734,14 @@ export default function App() {
                   <span class="eyebrow-dot" />
                   A little space for you
                 </div>
-                <h1 id="login-title">Welcome back.</h1>
-                <p class="intro">Pick up where your thoughts left off.</p>
+                <h1 id="login-title">
+                  {route().kind === "sign-up" ? "Create your account." : "Welcome back."}
+                </h1>
+                <p class="intro">
+                  {route().kind === "sign-up"
+                    ? "Start a private diary, then share only what you choose."
+                    : "Pick up where your thoughts left off."}
+                </p>
 
                 <Show when={clerkEnabled}>
                   <Show
@@ -672,7 +758,11 @@ export default function App() {
                         </p>
                       }
                     >
-                      <div class="clerk-mount" ref={signInMount} aria-label="Clerk sign in" />
+                      <div
+                        class="clerk-mount"
+                        ref={signInMount}
+                        aria-label={route().kind === "sign-up" ? "Clerk sign up" : "Clerk sign in"}
+                      />
                       <p class="prototype-note">
                         Clerk draft: this UI mounts Clerk sign-in when <code>VITE_CLERK_PUBLISHABLE_KEY</code> is set.
                         The API must verify Clerk tokens and derive the user ID server-side.
