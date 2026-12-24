@@ -60,12 +60,19 @@ export function connectRealtime(options: {
   let stableTimer: number | undefined;
   let socketErrorLogged = false;
   let status: RealtimeStatus | null = null;
+  let generation = 0;
 
   const setStatus = (next: RealtimeStatus) => {
     if (status === next) return;
     status = next;
     options.onStatus?.(next);
   };
+
+  const invalidatePending = () => {
+    generation += 1;
+  };
+
+  const isCurrent = (attempt: number) => attempt === generation;
 
   const clearRetry = () => {
     if (retryTimer !== undefined) {
@@ -83,6 +90,12 @@ export function connectRealtime(options: {
 
   const canConnect = () => !closed && browserOnline() && pageVisible();
 
+  const pauseReason = (): "offline" | "paused" | null => {
+    if (!browserOnline()) return "offline";
+    if (!pageVisible()) return "paused";
+    return null;
+  };
+
   const scheduleReconnect = () => {
     if (!canConnect() || paused) return;
     clearRetry();
@@ -94,16 +107,19 @@ export function connectRealtime(options: {
 
   const open = async () => {
     if (!canConnect() || paused || socket) return;
+    const attempt = ++generation;
     setStatus(status === "connected" || status === "reconnecting" ? "reconnecting" : "connecting");
     let token: string | null;
     try {
       token = await options.getToken();
     } catch {
+      if (!isCurrent(attempt)) return;
       logFrontendWarning("realtime_token_failed");
       setStatus("reconnecting");
       scheduleReconnect();
       return;
     }
+    if (!isCurrent(attempt)) return;
     if (!token || !canConnect() || paused || socket) {
       if (!token) {
         setStatus("reconnecting");
@@ -112,8 +128,10 @@ export function connectRealtime(options: {
       return;
     }
 
-    socket = makeWS(websocketUrl(options.baseUrl, token));
-    socket.addEventListener("open", () => {
+    const next = makeWS(websocketUrl(options.baseUrl, token));
+    socket = next;
+    next.addEventListener("open", () => {
+      if (!isCurrent(attempt) || socket !== next) return;
       setStatus("connected");
       // A handshake that dies immediately is still a failed connection.
       // Reset backoff and the warning flag only after the socket stays up.
@@ -123,7 +141,8 @@ export function connectRealtime(options: {
         socketErrorLogged = false;
       }, STABLE_CONNECTION_MS);
     });
-    socket.addEventListener("message", (event) => {
+    next.addEventListener("message", (event) => {
+      if (!isCurrent(attempt) || socket !== next) return;
       if (typeof event.data !== "string") return;
       try {
         const parsed = JSON.parse(event.data) as RealtimeEvent;
@@ -134,22 +153,27 @@ export function connectRealtime(options: {
         // Ignore malformed gateway payloads.
       }
     });
-    socket.addEventListener("close", () => {
-      socket = null;
+    next.addEventListener("close", () => {
+      if (socket === next) socket = null;
+      if (!isCurrent(attempt)) return;
       clearStable();
       if (!closed && canConnect() && !paused) setStatus("reconnecting");
       scheduleReconnect();
     });
-    socket.addEventListener("error", () => {
+    next.addEventListener("error", () => {
+      if (!isCurrent(attempt) || socket !== next) return;
       if (!socketErrorLogged) {
         logFrontendWarning("realtime_socket_error");
         socketErrorLogged = true;
       }
-      socket?.close();
+      next.close();
     });
   };
 
-  const pause = (reason: "offline" | "paused") => {
+  const pause = () => {
+    const reason = pauseReason();
+    if (!reason) return;
+    invalidatePending();
     paused = true;
     clearRetry();
     clearStable();
@@ -159,7 +183,11 @@ export function connectRealtime(options: {
   };
 
   const resume = () => {
-    if (!canConnect()) return;
+    if (closed) return;
+    if (!canConnect()) {
+      pause();
+      return;
+    }
     paused = false;
     if (!socket) {
       clearRetry();
@@ -167,31 +195,30 @@ export function connectRealtime(options: {
     }
   };
 
-  const clearConnectivity = makeConnectivityListener((online) => {
-    if (!online) {
-      pause("offline");
+  const syncConnection = () => {
+    if (closed) return;
+    if (pauseReason()) {
+      pause();
       return;
     }
     resume();
+  };
+
+  const clearConnectivity = makeConnectivityListener(() => {
+    syncConnection();
   });
 
   const clearVisibility =
     typeof document === "undefined"
       ? () => undefined
       : makeEventListener(document, "visibilitychange", () => {
-          if (document.visibilityState === "hidden") {
-            pause("paused");
-            return;
-          }
-          resume();
+          syncConnection();
         });
 
-  if (!browserOnline()) {
+  const initialPause = pauseReason();
+  if (initialPause) {
     paused = true;
-    setStatus("offline");
-  } else if (!pageVisible()) {
-    paused = true;
-    setStatus("paused");
+    setStatus(initialPause);
   } else {
     void open();
   }
@@ -200,6 +227,7 @@ export function connectRealtime(options: {
     close: () => {
       closed = true;
       paused = true;
+      invalidatePending();
       clearRetry();
       clearStable();
       clearConnectivity();

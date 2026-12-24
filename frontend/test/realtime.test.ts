@@ -207,6 +207,163 @@ describe("connectRealtime", () => {
     expect(statuses.at(-1)).toBe("closed");
   });
 
+  it("ignores a token that settles after pause, resume, or close", async () => {
+    const pending: Array<{
+      resolve: (token: string | null) => void;
+      reject: (error: Error) => void;
+    }> = [];
+    const statuses: string[] = [];
+    const connection = connectRealtime({
+      baseUrl: "https://gateway.example",
+      getToken: () =>
+        new Promise<string | null>((resolve, reject) => {
+          pending.push({ resolve, reject });
+        }),
+      onEvent: () => undefined,
+      onStatus: (status) => statuses.push(status),
+    });
+
+    await flushOpen();
+    expect(pending).toHaveLength(1);
+    expect(statuses).toEqual(["connecting"]);
+
+    documentTarget.visibilityState = "hidden";
+    documentTarget.dispatch("visibilitychange");
+    expect(statuses.at(-1)).toBe("paused");
+
+    pending[0]?.resolve("stale-token");
+    await flushOpen();
+    expect(FakeWebSocket.instances).toHaveLength(0);
+    expect(statuses.at(-1)).toBe("paused");
+
+    documentTarget.visibilityState = "visible";
+    documentTarget.dispatch("visibilitychange");
+    await flushOpen();
+    expect(pending).toHaveLength(2);
+
+    pending[1]?.resolve("fresh-token");
+    await flushOpen();
+    expect(FakeWebSocket.instances).toHaveLength(1);
+    expect(FakeWebSocket.instances[0]?.url).toContain("token=fresh-token");
+
+    connection.close();
+    expect(statuses.at(-1)).toBe("closed");
+  });
+
+  it("does not let an obsolete token failure overwrite paused or closed status", async () => {
+    const pending: Array<{
+      resolve: (token: string | null) => void;
+      reject: (error: Error) => void;
+    }> = [];
+    const statuses: string[] = [];
+    const connection = connectRealtime({
+      baseUrl: "https://gateway.example",
+      getToken: () =>
+        new Promise<string | null>((resolve, reject) => {
+          pending.push({ resolve, reject });
+        }),
+      onEvent: () => undefined,
+      onStatus: (status) => statuses.push(status),
+    });
+
+    await flushOpen();
+    navigatorState.onLine = false;
+    windowTarget.dispatch("offline");
+    expect(statuses.at(-1)).toBe("offline");
+
+    pending[0]?.reject(new Error("token failed"));
+    await flushOpen();
+    expect(statuses.at(-1)).toBe("offline");
+    expect(FakeWebSocket.instances).toHaveLength(0);
+    await vi.advanceTimersByTimeAsync(15000);
+    await flushOpen();
+    expect(pending).toHaveLength(1);
+
+    navigatorState.onLine = true;
+    windowTarget.dispatch("online");
+    await flushOpen();
+    expect(pending).toHaveLength(2);
+
+    connection.close();
+    pending[1]?.reject(new Error("token failed"));
+    await flushOpen();
+    expect(statuses.at(-1)).toBe("closed");
+    expect(FakeWebSocket.instances).toHaveLength(0);
+    expect(logFrontendWarning).not.toHaveBeenCalled();
+  });
+
+  it("keeps Offline when an offline page is hidden and shown again", async () => {
+    const statuses: string[] = [];
+    const connection = connectRealtime({
+      baseUrl: "https://gateway.example",
+      getToken: async () => "token",
+      onEvent: () => undefined,
+      onStatus: (status) => statuses.push(status),
+    });
+
+    await flushOpen();
+    FakeWebSocket.instances[0]?.dispatch("open");
+    expect(statuses.at(-1)).toBe("connected");
+
+    navigatorState.onLine = false;
+    windowTarget.dispatch("offline");
+    expect(statuses.at(-1)).toBe("offline");
+    expect(FakeWebSocket.instances[0]?.readyState).toBe(3);
+
+    documentTarget.visibilityState = "hidden";
+    documentTarget.dispatch("visibilitychange");
+    expect(statuses.at(-1)).toBe("offline");
+
+    documentTarget.visibilityState = "visible";
+    documentTarget.dispatch("visibilitychange");
+    expect(statuses.at(-1)).toBe("offline");
+    await vi.advanceTimersByTimeAsync(15000);
+    await flushOpen();
+    expect(FakeWebSocket.instances).toHaveLength(1);
+
+    navigatorState.onLine = true;
+    windowTarget.dispatch("online");
+    await flushOpen();
+    expect(FakeWebSocket.instances).toHaveLength(2);
+    expect(statuses.at(-1)).toBe("connecting");
+
+    connection.close();
+  });
+
+  it("prefers Offline over Paused while a hidden page is offline", async () => {
+    const statuses: string[] = [];
+    const connection = connectRealtime({
+      baseUrl: "https://gateway.example",
+      getToken: async () => "token",
+      onEvent: () => undefined,
+      onStatus: (status) => statuses.push(status),
+    });
+
+    await flushOpen();
+    FakeWebSocket.instances[0]?.dispatch("open");
+
+    documentTarget.visibilityState = "hidden";
+    documentTarget.dispatch("visibilitychange");
+    expect(statuses.at(-1)).toBe("paused");
+
+    navigatorState.onLine = false;
+    windowTarget.dispatch("offline");
+    expect(statuses.at(-1)).toBe("offline");
+
+    navigatorState.onLine = true;
+    windowTarget.dispatch("online");
+    expect(statuses.at(-1)).toBe("paused");
+    await flushOpen();
+    expect(FakeWebSocket.instances).toHaveLength(1);
+
+    documentTarget.visibilityState = "visible";
+    documentTarget.dispatch("visibilitychange");
+    await flushOpen();
+    expect(FakeWebSocket.instances).toHaveLength(2);
+
+    connection.close();
+  });
+
   it("pauses the socket while the page is hidden and reconnects when it is visible", async () => {
     const connection = connectRealtime({
       baseUrl: "https://gateway.example",
