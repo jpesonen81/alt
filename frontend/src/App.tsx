@@ -10,15 +10,29 @@ import {
   onSettled,
 } from "solid-js";
 import type { Clerk as ClerkInstance } from "@clerk/clerk-js";
+import { createFilePicker } from "@solid-primitives/upload";
 import { ApiError, createApiClient } from "./lib/api";
 import type { ApiClient, Entry, PublicPost, Visibility } from "./lib/api";
 import { createMockApiClient } from "./lib/mockApi";
+import {
+  clearGuestSession,
+  guestSessionIdentity,
+  loadGuestSession,
+  saveGuestSession,
+  type GuestSession,
+} from "./lib/guestSession";
 import {
   ACCEPTED_IMAGE_TYPES,
   MAX_IMAGES_PER_ENTRY,
   convertImageToWebp,
   isAcceptedImage,
 } from "./lib/image";
+import { isComposerBackdropClick } from "./lib/composerDialog";
+import {
+  composerSaveIsCurrent,
+  snapshotComposerSave,
+  type ComposerSaveSnapshot,
+} from "./lib/composerSave";
 import { connectRealtime, type RealtimeEvent, type RealtimeStatus } from "./lib/realtime";
 import EntryImages from "./EntryImages";
 import PublicPostView from "./PublicPostView";
@@ -45,6 +59,7 @@ type Route =
   | { kind: "sign-in" }
   | { kind: "sign-up" }
   | { kind: "post"; id: string };
+type Feed = "own" | "public";
 type EntryForm = { title: string; body: string; mood: string; visibility: Visibility };
 
 const publishableKey = import.meta.env.VITE_CLERK_PUBLISHABLE_KEY?.trim();
@@ -76,6 +91,85 @@ const clerkAppearance = {
 
 function clerkAppUrl(path: string): string {
   return new URL(path, window.location.origin).toString();
+}
+
+function ImageFilePicker(props: { onFiles: (files: File[]) => void; disabled?: boolean }) {
+  const { selectFiles } = createFilePicker({
+    multiple: true,
+    accept: ACCEPTED_IMAGE_TYPES,
+  });
+
+  return (
+    <div class="file-picker">
+      <span>Images (optional)</span>
+      <button
+        class="file-picker-ui"
+        type="button"
+        disabled={props.disabled}
+        onClick={() =>
+          selectFiles((picked) => {
+            if (props.disabled) return;
+            props.onFiles(picked.map((item) => item.file));
+          })
+        }
+      >
+        Choose images
+      </button>
+    </div>
+  );
+}
+
+function FeedSwitch(props: { value: Feed; onChange: (value: Feed) => void }) {
+  return (
+    <div class="segmented-switch" role="radiogroup" aria-label="Post list">
+      <button
+        type="button"
+        role="radio"
+        aria-checked={props.value === "own" ? "true" : "false"}
+        onClick={() => props.onChange("own")}
+      >
+        Own
+      </button>
+      <button
+        type="button"
+        role="radio"
+        aria-checked={props.value === "public" ? "true" : "false"}
+        onClick={() => props.onChange("public")}
+      >
+        Public
+      </button>
+    </div>
+  );
+}
+
+function VisibilitySwitch(props: {
+  labelledBy: string;
+  value: Visibility;
+  onChange: (value: Visibility) => void;
+  disabled?: boolean;
+}) {
+  return (
+    <div class="segmented-switch" role="radiogroup" aria-labelledby={props.labelledBy}>
+      <button
+        type="button"
+        role="radio"
+        aria-checked={props.value === "private" ? "true" : "false"}
+        disabled={props.disabled}
+        onClick={() => props.onChange("private")}
+      >
+        Own
+      </button>
+      <button
+        type="button"
+        role="radio"
+        aria-checked={props.value === "public" ? "true" : "false"}
+        disabled={props.disabled}
+        onClick={() => props.onChange("public")}
+      >
+        Public
+      </button>
+    </div>
+  );
 }
 
 function clerkRedirectOptions() {
@@ -178,21 +272,38 @@ export default function App() {
   const [email, setEmail] = createSignal("");
   const [password, setPassword] = createSignal("");
   const [demoSignedIn, setDemoSignedIn] = createSignal(false);
+  const [guestSession, setGuestSession] = createSignal<GuestSession | null>(
+    useRealApi ? loadGuestSession() : null,
+  );
+  const [guestLoading, setGuestLoading] = createSignal(false);
+  const [guestError, setGuestError] = createSignal<string | null>(null);
   const [clerk, setClerk] = createSignal<ClerkInstance | null>(null);
   const [clerkUser, setClerkUser] = createSignal<ClerkUser | null>(null);
   const [clerkError, setClerkError] = createSignal<string | null>(null);
   const [clerkLoading, setClerkLoading] = createSignal(Boolean(publishableKey));
   const [status, setStatus] = createSignal<string | null>(null);
   const [realtimeStatus, setRealtimeStatus] = createSignal<RealtimeStatus>("connecting");
+  const getSessionToken = async (): Promise<string | null> => {
+    const guest = guestSession();
+    if (guest) return guest.token;
+    return (await clerk()?.session?.getToken()) ?? null;
+  };
+
   const [api, setApi] = createSignal<ApiClient>(
     useRealApi
-      ? createApiClient({ baseUrl: apiBaseUrl, getToken: async () => null })
+      ? createApiClient({ baseUrl: apiBaseUrl, getToken: getSessionToken })
       : createMockApiClient(),
   );
 
   // Derived state
-  const signedIn = createMemo(() => (clerkEnabled ? Boolean(clerkUser()) : demoSignedIn()));
+  const signedIn = createMemo(() => {
+    if (guestSession()) return true;
+    if (clerkEnabled) return Boolean(clerkUser());
+    return demoSignedIn();
+  });
   const sessionIdentity = createMemo(() => {
+    const guest = guestSession();
+    if (guest) return guestSessionIdentity(guest);
     if (clerkEnabled) return clerkUser()?.id ?? null;
     return demoSignedIn() ? "demo" : null;
   });
@@ -268,8 +379,15 @@ export default function App() {
   const [pendingCreateId, setPendingCreateId] = createSignal<string | null>(null);
 
   const [saving, setSaving] = createSignal(false);
+  let saveRequest = 0;
   const [saveError, setSaveError] = createSignal<string | null>(null);
   const [editingId, setEditingId] = createSignal<string | null>(null);
+  const [feed, setFeed] = createSignal<Feed>("own");
+  const [composerOpen, setComposerOpen] = createSignal(false);
+  const visibleEntries = createMemo(() =>
+    feed() === "public" ? entries().filter((entry) => entry.visibility === "public") : entries(),
+  );
+  const editingEntry = createMemo(() => entries().find((entry) => entry.id === editingId()) ?? null);
   const [flashback, setFlashback] = createSignal<Entry | null>(null);
   const [discover, setDiscover] = createSignal<PublicPost | null>(null);
   const [flashbackLoading, setFlashbackLoading] = createSignal(false);
@@ -285,6 +403,7 @@ export default function App() {
 
   let welcomeTitle: HTMLHeadingElement | undefined;
   let signInMount: HTMLDivElement | undefined;
+  let composerDialog: HTMLDialogElement | undefined;
   let clerkMounted: "sign-in" | "sign-up" | null = null;
   let unsubscribe: (() => void) | undefined;
 
@@ -347,8 +466,7 @@ export default function App() {
           setApi(
             createApiClient({
               baseUrl: apiBaseUrl,
-              // Contract: Worker verifies this Clerk session token and derives clerk_user_id.
-              getToken: async () => (await instance.session?.getToken()) ?? null,
+              getToken: getSessionToken,
             }),
           );
         }
@@ -384,6 +502,9 @@ export default function App() {
       clearEntries();
       setFlashback(null);
       setEditingId(null);
+      saveRequest += 1;
+      setSaving(false);
+      setComposerOpen(false);
       if (!identity) return;
       void loadEntries(client);
     },
@@ -448,6 +569,21 @@ export default function App() {
   );
 
   createEffect(
+    () => composerOpen(),
+    (open) => {
+      queueMicrotask(() => {
+        const node = composerDialog;
+        if (!node) return;
+        if (open) {
+          if (!node.open) node.showModal();
+          return;
+        }
+        if (node.open) node.close();
+      });
+    },
+  );
+
+  createEffect(
     () => [signedIn(), route()] as const,
     ([isSignedIn, currentRoute]) => {
       if (!isSignedIn) return;
@@ -484,9 +620,9 @@ export default function App() {
   };
 
   createEffect(
-    () => [clerk(), clerkUser(), clerkLoading()] as const,
-    ([instance, user, loading]) => {
-      if (!useRealtime || loading || !instance || !user) {
+    () => [clerk(), clerkUser(), clerkLoading(), guestSession()] as const,
+    ([instance, user, loading, guest]) => {
+      if (!useRealtime || loading || !instance || !user || guest) {
         setRealtimeStatus("closed");
         return;
       }
@@ -512,10 +648,10 @@ export default function App() {
     setDemoSignedIn(true);
   };
 
-  const addPendingImages = (current: File[], existingCount: number, list: FileList | null) => {
-    const incoming = [...(list ?? [])].filter(isAcceptedImage);
+  const addPendingImages = (current: File[], existingCount: number, incoming: File[]) => {
+    const accepted = incoming.filter(isAcceptedImage);
     const room = Math.max(0, MAX_IMAGES_PER_ENTRY - existingCount - current.length);
-    return [...current, ...incoming.slice(0, room)];
+    return [...current, ...accepted.slice(0, room)];
   };
 
   const uploadPendingImages = async (
@@ -530,54 +666,75 @@ export default function App() {
     }
   };
 
+  const saveIsCurrent = (snapshot: ComposerSaveSnapshot) =>
+    composerSaveIsCurrent(snapshot, {
+      requestId: saveRequest,
+      identity: sessionIdentity(),
+      editingId: editingId(),
+    });
+
   const handleCreate = async (event: SubmitEvent) => {
     event.preventDefault();
     const form = event.currentTarget as HTMLFormElement;
-    if (!form.reportValidity()) return;
+    if (!form.reportValidity() || saving()) return;
 
+    const snapshot = snapshotComposerSave({
+      requestId: ++saveRequest,
+      identity: sessionIdentity(),
+      entryId: null,
+      files: newImages(),
+    });
+    const write = {
+      title: newEntry.title.trim(),
+      body: newEntry.body.trim(),
+      mood: newEntry.mood.trim() || null,
+      visibility: newEntry.visibility,
+    };
     setSaving(true);
     setSaveError(null);
     setSaveNote(null);
     setShareNote(null);
     try {
-      const write = {
-        title: newEntry.title.trim(),
-        body: newEntry.body.trim(),
-        mood: newEntry.mood.trim() || null,
-        visibility: newEntry.visibility,
-      };
       let entryId = pendingCreateId();
       let visibility = write.visibility;
       if (!entryId) {
         const created = await api().createEntry(write);
         entryId = created.id;
         visibility = created.visibility;
-        setPendingCreateId(entryId);
+        if (saveIsCurrent(snapshot)) setPendingCreateId(entryId);
       } else {
         const updated = await api().updateEntry(entryId, write);
         visibility = updated.visibility;
       }
-      await uploadPendingImages(entryId, newImages(), (file) => {
+      await uploadPendingImages(entryId, snapshot.files, (file) => {
+        if (!saveIsCurrent(snapshot)) return;
         setNewImages((current) => current.filter((item) => item !== file));
       });
+      if (!saveIsCurrent(snapshot)) return;
+      setSaving(false);
       setPendingCreateId(null);
       setNewEntry(() => ({ title: "", body: "", mood: "", visibility: "private" }));
       setNewImages([]);
+      setComposerOpen(false);
       setSaveNote(visibility === "public" ? "Public entry saved." : "Entry saved.");
       await loadEntries();
+      if (sessionIdentity() !== snapshot.identity) return;
       revealSavedEntry(entryId);
     } catch (error) {
+      if (!saveIsCurrent(snapshot)) return;
       setSaveError(
         error instanceof Error && !(error instanceof ApiError)
           ? error.message
           : apiErrorMessage(asApiError(error) ?? new ApiError(0, "network_error", "Network error")),
       );
     } finally {
-      setSaving(false);
+      if (snapshot.requestId === saveRequest) setSaving(false);
     }
   };
 
   const startEdit = (entry: Entry) => {
+    if (saving()) return;
+    saveRequest += 1;
     setEditingId(entry.id);
     setEditEntry(() => ({
       title: entry.title,
@@ -590,6 +747,7 @@ export default function App() {
     setSaveError(null);
     setSaveNote(null);
     setShareNote(null);
+    setComposerOpen(true);
   };
 
   const cancelEdit = () => {
@@ -599,48 +757,91 @@ export default function App() {
     setSaveError(null);
   };
 
+  const closeComposer = () => {
+    if (saving()) {
+      if (!composerOpen()) return;
+      queueMicrotask(() => {
+        if (saving() && composerOpen() && composerDialog && !composerDialog.open) {
+          composerDialog.showModal();
+        }
+      });
+      return;
+    }
+    saveRequest += 1;
+    setComposerOpen(false);
+    if (editingId()) cancelEdit();
+  };
+
+  const openCreateComposer = () => {
+    if (saving()) return;
+    saveRequest += 1;
+    cancelEdit();
+    setSaveError(null);
+    if (!pendingCreateId() && !newEntry.title && !newEntry.body && !newEntry.mood) {
+      setNewEntry((draft) => {
+        draft.visibility = feed() === "public" ? "public" : "private";
+      });
+    }
+    setComposerOpen(true);
+  };
+
   const handleUpdate = async (event: SubmitEvent) => {
     event.preventDefault();
     const form = event.currentTarget as HTMLFormElement;
-    if (!form.reportValidity()) return;
+    if (!form.reportValidity() || saving()) return;
     const id = editingId();
     if (!id) return;
 
+    const snapshot = snapshotComposerSave({
+      requestId: ++saveRequest,
+      identity: sessionIdentity(),
+      entryId: id,
+      files: editImages(),
+      removals: removedAttachmentIds(),
+    });
+    const write = {
+      title: editEntry.title.trim(),
+      body: editEntry.body.trim(),
+      mood: editEntry.mood.trim() || null,
+      visibility: editEntry.visibility,
+    };
     setSaving(true);
     setSaveError(null);
     setSaveNote(null);
     try {
-      const updated = await api().updateEntry(id, {
-        title: editEntry.title.trim(),
-        body: editEntry.body.trim(),
-        mood: editEntry.mood.trim() || null,
-        visibility: editEntry.visibility,
-      });
-      for (const attachmentId of [...removedAttachmentIds()]) {
+      const updated = await api().updateEntry(id, write);
+      for (const attachmentId of snapshot.removals) {
         try {
           await api().deleteAttachment(id, attachmentId);
         } catch (error) {
           if (!(error instanceof ApiError) || error.status !== 404) throw error;
         }
+        if (!saveIsCurrent(snapshot)) continue;
         setRemovedAttachmentIds((current) => current.filter((item) => item !== attachmentId));
       }
-      await uploadPendingImages(id, editImages(), (file) => {
+      await uploadPendingImages(id, snapshot.files, (file) => {
+        if (!saveIsCurrent(snapshot)) return;
         setEditImages((current) => current.filter((item) => item !== file));
       });
+      if (!saveIsCurrent(snapshot)) return;
+      setSaving(false);
       setEditingId(null);
       setEditImages([]);
       setRemovedAttachmentIds([]);
+      setComposerOpen(false);
       setSaveNote(updated.visibility === "public" ? "Public entry updated." : "Entry updated.");
       await loadEntries();
+      if (sessionIdentity() !== snapshot.identity) return;
       revealSavedEntry(updated.id);
     } catch (error) {
+      if (!saveIsCurrent(snapshot)) return;
       setSaveError(
         error instanceof Error && !(error instanceof ApiError)
           ? error.message
           : apiErrorMessage(asApiError(error) ?? new ApiError(0, "network_error", "Network error")),
       );
     } finally {
-      setSaving(false);
+      if (snapshot.requestId === saveRequest) setSaving(false);
     }
   };
 
@@ -702,6 +903,22 @@ export default function App() {
     }
   };
 
+  const handleGuestContinue = async () => {
+    if (!useRealApi || guestLoading()) return;
+    setGuestError(null);
+    setGuestLoading(true);
+    try {
+      const session = await api().createGuestSession();
+      setGuestSession(session);
+      saveGuestSession(session);
+    } catch (error) {
+      const apiError = asApiError(error);
+      setGuestError(apiError ? apiErrorMessage(apiError) : "Could not start a guest diary.");
+    } finally {
+      setGuestLoading(false);
+    }
+  };
+
   const handleSignOut = async () => {
     setStatus(null);
     setShareNote(null);
@@ -709,7 +926,20 @@ export default function App() {
     setDeleteError(null);
     setFlashback(null);
     setDiscover(null);
+    saveRequest += 1;
+    setSaving(false);
     cancelEdit();
+    setComposerOpen(false);
+    const guest = guestSession();
+    if (guest) {
+      clearGuestSession();
+      setGuestSession(null);
+      try {
+        await api().revokeCurrentSession(guest.token);
+      } catch {
+        // Local sign-out already happened; a hung revoke must not keep this tab in the diary.
+      }
+    }
     const instance = clerk();
     if (instance?.signOut && clerkUser()) {
       await instance.signOut();
@@ -728,12 +958,14 @@ export default function App() {
       when={currentPostId()}
       fallback={
         <main class="page-shell">
-          <header class="wordmark" aria-label="munjuttu home">
-            <span class="wordmark-mark" aria-hidden="true">
-              m
-            </span>
-            <span>munjuttu</span>
-          </header>
+          <Show when={!signedIn()}>
+            <header class="wordmark" aria-label="munjuttu home">
+              <span class="wordmark-mark" aria-hidden="true">
+                m
+              </span>
+              <span>munjuttu</span>
+            </header>
+          </Show>
 
           <Show
             when={signedIn()}
@@ -822,37 +1054,36 @@ export default function App() {
                     New to munjuttu? <a href="#email">Create an account</a>
                   </p>
                 </Show>
+
+                <Show when={useRealApi}>
+                  <div class="guest-continue">
+                    <p class="auth-divider">or</p>
+                    <button
+                      class="secondary-button"
+                      type="button"
+                      disabled={guestLoading()}
+                      onClick={() => void handleGuestContinue()}
+                    >
+                      {guestLoading() ? "Opening a guest diary…" : "Continue without an account"}
+                    </button>
+                    <p class="quiet-note">
+                      Posts stay with this browser session. Clearing site data loses them until recovery exists.
+                    </p>
+                    <Show when={guestError()}>
+                      <p class="error-note" role="alert">{guestError()}</p>
+                    </Show>
+                  </div>
+                </Show>
               </section>
           }
           >
-            <section class="auth-card welcome-card" aria-labelledby="welcome-title" aria-live="polite">
-              <div class="welcome-icon" aria-hidden="true">
-                ✦
-              </div>
-              <div class="eyebrow">
-                <span class="eyebrow-dot" />
-                Your space is ready
-              </div>
-              <h1 id="welcome-title" ref={welcomeTitle} tabindex={-1}>
-                Welcome{clerkUser() ? `, ${userName()}` : " world"}!
-              </h1>
-              <p class="intro">
-                {clerkUser()
-                  ? useRealApi
-                    ? "You’re signed in with Clerk. Entries load from the Worker API using your verified session."
-                    : "You’re signed in with Clerk. Entries are kept in this browser while the API is mocked."
-                  : "A fresh page is waiting for you."}
-              </p>
-
-              <Show when={status()}>
-                <p class="status-note" role="status">{status()}</p>
-              </Show>
-
-              <div class="diary-layout">
-              <section class="api-panel" aria-label="Your entries">
-                <div class="api-panel-head">
-                  <h2>Your entries</h2>
-                  <div class="api-panel-tools">
+            <section class="diary-home" aria-labelledby="welcome-title" aria-live="polite">
+              <div class="diary-chrome">
+                <header class="diary-head">
+                  <h1 id="welcome-title" ref={welcomeTitle} tabindex={-1}>
+                    {!guestSession() && clerkUser() ? userName() : "Your diary"}
+                  </h1>
+                  <div class="diary-head-tools">
                     <Show when={useRealtime}>
                       <p
                         class={`realtime-status realtime-status-${realtimeStatus()}`}
@@ -870,14 +1101,36 @@ export default function App() {
                     >
                       {entriesLoading() ? "Loading…" : "Refresh"}
                     </button>
+                    <button class="link-button" type="button" onClick={() => void handleSignOut()}>
+                      {guestSession() || clerkUser() ? "Sign out" : "Back to sign in"}
+                    </button>
                   </div>
+                </header>
+                <div class="list-toolbar">
+                  <FeedSwitch value={feed()} onChange={setFeed} />
+                  <button
+                    class="compose-button"
+                    type="button"
+                    aria-label="New post"
+                    disabled={saving()}
+                    onClick={openCreateComposer}
+                  >
+                    +
+                  </button>
                 </div>
+              </div>
 
-                <Show when={!useRealApi}>
-                  <p class="prototype-note">
-                    Mock API: entries are stored in this browser only until the Worker API is wired up.
-                  </p>
-                </Show>
+              <Show when={status()}>
+                <p class="status-note" role="status">{status()}</p>
+              </Show>
+
+              <Show when={!useRealApi}>
+                <p class="prototype-note">
+                  Mock API: entries are stored in this browser only until the Worker API is wired up.
+                </p>
+              </Show>
+
+              <section class="api-panel" aria-label={feed() === "public" ? "Public posts" : "Your posts"}>
 
                 <div class="random-bar" aria-label="Discover and revisit">
                   <button
@@ -984,185 +1237,81 @@ export default function App() {
                 <Switch
                   fallback={
                     <p class="status-note">
-                      {entriesLoading() ? "Loading entries…" : "No entries yet. Write your first one below."}
+                      {entriesLoading()
+                        ? "Loading posts…"
+                        : feed() === "public"
+                          ? entries().length > 0
+                            ? "No public posts yet. Mark one Public, or write a new one."
+                            : "No posts yet. Tap + to write one."
+                          : "No posts yet. Tap + to write one."}
                     </p>
                   }
                 >
                   <Match when={entriesError()}>
                     {(error) => <p class="error-note" role="alert">{apiErrorMessage(error())}</p>}
                   </Match>
-                  <Match when={entries().length > 0}>
+                  <Match when={visibleEntries().length > 0}>
                     <ul class="entry-list">
-                      <For each={entries()}>
+                      <For each={visibleEntries()}>
                         {(entry) => (
                           <li class="entry-item" id={`entry-${entry.id}`} tabindex={-1}>
-                            <Show
-                              when={editingId() === entry.id}
-                              fallback={
-                                <>
-                                  <div class="entry-item-head">
-                                    <span class="entry-title">{entry.title}</span>
-                                    <time class="quiet-note" datetime={entry.created_at}>
-                                      {formatEntryDate(entry.created_at)}
-                                    </time>
-                                  </div>
-                                  <p class="entry-preview">{entry.body}</p>
-                                  <EntryImages
-                                    api={api()}
-                                    entryId={entry.id}
-                                    attachments={entry.attachments}
-                                    kind="owner"
-                                    alt={entry.title}
-                                  />
-                                  <div class="entry-item-foot">
-                                    <div class="entry-badges">
-                                      <span class={`visibility-badge ${entry.visibility}`}>
-                                        {entry.visibility === "public" ? "Public" : "Private"}
-                                      </span>
-                                      <Show when={entry.mood}>
-                                        <span class="entry-mood">{entry.mood}</span>
-                                      </Show>
-                                    </div>
-                                    <div class="entry-actions">
-                                      <Show when={entry.visibility === "public"}>
-                                        <button
-                                          class="link-button"
-                                          type="button"
-                                          onClick={() => copyShareLink(entry)}
-                                        >
-                                          Share
-                                        </button>
-                                        <button
-                                          class="link-button"
-                                          type="button"
-                                          onClick={() => navigate(`/p/${encodeURIComponent(entry.id)}`)}
-                                        >
-                                          View
-                                        </button>
-                                      </Show>
-                                      <button class="link-button" type="button" onClick={() => startEdit(entry)}>
-                                        Edit
-                                      </button>
-                                      <button
-                                        class="link-button danger-link"
-                                        type="button"
-                                        onClick={() => handleDelete(entry)}
-                                      >
-                                        Delete
-                                      </button>
-                                    </div>
-                                  </div>
-                                </>
-                              }
-                            >
-                              <form class="entry-form inline-form" onSubmit={handleUpdate}>
-                                <h3>Edit entry</h3>
-                                <label for={`edit-title-${entry.id}`}>Title</label>
-                                <input
-                                  id={`edit-title-${entry.id}`}
-                                  type="text"
-                                  required
-                                  maxlength={100}
-                                  value={editEntry.title}
-                                  onInput={(e) => setEditEntry((draft) => { draft.title = e.currentTarget.value; })}
-                                />
-                                <label for={`edit-body-${entry.id}`}>Body</label>
-                                <textarea
-                                  id={`edit-body-${entry.id}`}
-                                  required
-                                  rows={4}
-                                  maxlength={2000}
-                                  value={editEntry.body}
-                                  onInput={(e) => setEditEntry((draft) => { draft.body = e.currentTarget.value; })}
-                                />
-                                <label for={`edit-mood-${entry.id}`}>Mood (optional)</label>
-                                <input
-                                  id={`edit-mood-${entry.id}`}
-                                  type="text"
-                                  maxlength={40}
-                                  value={editEntry.mood}
-                                  onInput={(e) => setEditEntry((draft) => { draft.mood = e.currentTarget.value; })}
-                                />
-                                <label for={`edit-visibility-${entry.id}`}>Visibility</label>
-                                <select
-                                  id={`edit-visibility-${entry.id}`}
-                                  value={editEntry.visibility}
-                                  onChange={(e) => setEditEntry((draft) => { draft.visibility = e.currentTarget.value as Visibility; })}
+                            <div class="entry-item-head">
+                              <span class="entry-title">{entry.title}</span>
+                              <time class="quiet-note" datetime={entry.created_at}>
+                                {formatEntryDate(entry.created_at)}
+                              </time>
+                            </div>
+                            <p class="entry-preview">{entry.body}</p>
+                            <EntryImages
+                              api={api()}
+                              entryId={entry.id}
+                              attachments={entry.attachments}
+                              kind="owner"
+                              alt={entry.title}
+                            />
+                            <div class="entry-item-foot">
+                              <div class="entry-badges">
+                                <span class={`visibility-badge ${entry.visibility}`}>
+                                  {entry.visibility === "public" ? "Public" : "Own"}
+                                </span>
+                                <Show when={entry.mood}>
+                                  <span class="entry-mood">{entry.mood}</span>
+                                </Show>
+                              </div>
+                              <div class="entry-actions">
+                                <Show when={entry.visibility === "public"}>
+                                  <button
+                                    class="link-button"
+                                    type="button"
+                                    onClick={() => copyShareLink(entry)}
+                                  >
+                                    Share
+                                  </button>
+                                  <button
+                                    class="link-button"
+                                    type="button"
+                                    onClick={() => navigate(`/p/${encodeURIComponent(entry.id)}`)}
+                                  >
+                                    View
+                                  </button>
+                                </Show>
+                                <button
+                                  class="link-button"
+                                  type="button"
+                                  disabled={saving()}
+                                  onClick={() => startEdit(entry)}
                                 >
-                                  <option value="private">Private — only you</option>
-                                  <option value="public">Public — shareable and discoverable</option>
-                                </select>
-                                <Show when={entry.attachments.length > 0}>
-                                  <ul class="pending-images">
-                                    <For each={entry.attachments.filter((item) => !removedAttachmentIds().includes(item.id))}>
-                                      {(attachment) => (
-                                        <li>
-                                          <span>Saved image</span>
-                                          <button
-                                            class="link-button danger-link"
-                                            type="button"
-                                            onClick={() =>
-                                              setRemovedAttachmentIds((ids) => [...ids, attachment.id])
-                                            }
-                                          >
-                                            Remove
-                                          </button>
-                                        </li>
-                                      )}
-                                    </For>
-                                  </ul>
-                                </Show>
-                                <label for={`edit-images-${entry.id}`}>Images (optional)</label>
-                                <input
-                                  id={`edit-images-${entry.id}`}
-                                  type="file"
-                                  accept={ACCEPTED_IMAGE_TYPES}
-                                  multiple
-                                  onChange={(e) => {
-                                    const remaining =
-                                      entry.attachments.length - removedAttachmentIds().length;
-                                    setEditImages((files) =>
-                                      addPendingImages(files, remaining, e.currentTarget.files),
-                                    );
-                                    e.currentTarget.value = "";
-                                  }}
-                                />
-                                <Show when={editImages().length > 0}>
-                                  <ul class="pending-images">
-                                    <For each={editImages()}>
-                                      {(file, index) => (
-                                        <li>
-                                          <span>{file.name}</span>
-                                          <button
-                                            class="link-button"
-                                            type="button"
-                                            onClick={() =>
-                                              setEditImages((files) => files.filter((_, i) => i !== index()))
-                                            }
-                                          >
-                                            Remove
-                                          </button>
-                                        </li>
-                                      )}
-                                    </For>
-                                  </ul>
-                                </Show>
-                                <p class="quiet-note">
-                                  Up to 6 images. JPEG, PNG, WebP, or GIF. Each image is converted to WebP under 2 MiB.
-                                </p>
-                                <Show when={saveError()}>
-                                  <p class="error-note" role="alert">{saveError()}</p>
-                                </Show>
-                                <div class="entry-actions">
-                                  <button class="primary-button compact-button" type="submit" disabled={saving()}>
-                                    {saving() ? "Saving…" : "Save changes"}
-                                  </button>
-                                  <button class="link-button" type="button" onClick={cancelEdit}>
-                                    Cancel
-                                  </button>
-                                </div>
-                              </form>
-                            </Show>
+                                  Edit
+                                </button>
+                                <button
+                                  class="link-button danger-link"
+                                  type="button"
+                                  onClick={() => handleDelete(entry)}
+                                >
+                                  Delete
+                                </button>
+                              </div>
+                            </div>
                           </li>
                         )}
                       </For>
@@ -1171,98 +1320,224 @@ export default function App() {
                 </Switch>
               </section>
 
-                <form class="entry-form" onSubmit={handleCreate} aria-label="New entry">
-                  <h3>New entry</h3>
-                  <label for="entry-title">Title</label>
-                  <input
-                    id="entry-title"
-                    name="title"
-                    type="text"
-                    required
-                    maxlength={100}
-                    placeholder="A small moment"
-                    value={newEntry.title}
-                    onInput={(e) => setNewEntry((draft) => { draft.title = e.currentTarget.value; })}
-                  />
-                  <label for="entry-body">Body</label>
-                  <textarea
-                    id="entry-body"
-                    name="body"
-                    required
-                    rows={4}
-                    maxlength={2000}
-                    placeholder="What would you like to remember?"
-                    value={newEntry.body}
-                    onInput={(e) => setNewEntry((draft) => { draft.body = e.currentTarget.value; })}
-                  />
-                  <label for="entry-mood">Mood (optional)</label>
-                  <input
-                    id="entry-mood"
-                    name="mood"
-                    type="text"
-                    maxlength={40}
-                    placeholder="calm, grateful, reflective…"
-                    value={newEntry.mood}
-                    onInput={(e) => setNewEntry((draft) => { draft.mood = e.currentTarget.value; })}
-                  />
-                  <label for="entry-visibility">Visibility</label>
-                  <select
-                    id="entry-visibility"
-                    name="visibility"
-                    value={newEntry.visibility}
-                    onChange={(e) => setNewEntry((draft) => { draft.visibility = e.currentTarget.value as Visibility; })}
-                  >
-                    <option value="private">Private — only you</option>
-                    <option value="public">Public — shareable and discoverable</option>
-                  </select>
-                  <label for="entry-images">Images (optional)</label>
-                  <input
-                    id="entry-images"
-                    name="images"
-                    type="file"
-                    accept={ACCEPTED_IMAGE_TYPES}
-                    multiple
-                    onChange={(e) => {
-                      setNewImages((files) => addPendingImages(files, 0, e.currentTarget.files));
-                      e.currentTarget.value = "";
-                    }}
-                  />
-                  <Show when={newImages().length > 0}>
-                    <ul class="pending-images">
-                      <For each={newImages()}>
-                        {(file, index) => (
-                          <li>
-                            <span>{file.name}</span>
-                            <button
-                              class="link-button"
-                              type="button"
-                              onClick={() => setNewImages((files) => files.filter((_, i) => i !== index()))}
-                            >
-                              Remove
-                            </button>
-                          </li>
-                        )}
-                      </For>
-                    </ul>
-                  </Show>
-                  <p class="quiet-note">
-                    Up to 6 images. JPEG, PNG, WebP, or GIF. Each image is converted to WebP under 2 MiB.
-                  </p>
-                  <p class="quiet-note">
-                    Public entries can be read by anyone with the link and can appear in Discover.
-                  </p>
-                  <Show when={saveError()}>
-                    <p class="error-note" role="alert">{saveError()}</p>
-                  </Show>
-                  <button class="primary-button" type="submit" disabled={saving()}>
-                    {saving() ? "Saving…" : "Save entry"}
+              <dialog
+                ref={composerDialog}
+                class="composer-dialog"
+                aria-labelledby="composer-title"
+                aria-busy={saving() ? "true" : undefined}
+                onCancel={(event) => {
+                  if (saving()) event.preventDefault();
+                }}
+                onClose={closeComposer}
+                onClick={(event) => {
+                  if (isComposerBackdropClick(event, event.currentTarget.getBoundingClientRect())) {
+                    closeComposer();
+                  }
+                }}
+              >
+                <div class="composer-panel">
+                <div class="composer-head">
+                  <h2 id="composer-title">{editingEntry() ? "Edit post" : "New post"}</h2>
+                  <button class="link-button" type="button" disabled={saving()} onClick={closeComposer}>
+                    Close
                   </button>
-                </form>
-              </div>
+                </div>
 
-              <button class="secondary-button" type="button" onClick={handleSignOut}>
-                {clerkUser() ? "Sign out" : "Back to sign in"}
-              </button>
+                <Show
+                  when={editingEntry()}
+                  fallback={
+                    <form class="entry-form" onSubmit={handleCreate} aria-label="New post">
+                      <label for="entry-title">Title</label>
+                      <input
+                        id="entry-title"
+                        name="title"
+                        type="text"
+                        required
+                        maxlength={100}
+                        placeholder="A small moment"
+                        autofocus
+                        disabled={saving()}
+                        value={newEntry.title}
+                        onInput={(e) => setNewEntry((draft) => { draft.title = e.currentTarget.value; })}
+                      />
+                      <label for="entry-body">Body</label>
+                      <textarea
+                        id="entry-body"
+                        name="body"
+                        required
+                        rows={4}
+                        maxlength={2000}
+                        placeholder="What would you like to remember?"
+                        disabled={saving()}
+                        value={newEntry.body}
+                        onInput={(e) => setNewEntry((draft) => { draft.body = e.currentTarget.value; })}
+                      />
+                      <label for="entry-mood">Mood (optional)</label>
+                      <input
+                        id="entry-mood"
+                        name="mood"
+                        type="text"
+                        maxlength={40}
+                        placeholder="calm, grateful, reflective…"
+                        disabled={saving()}
+                        value={newEntry.mood}
+                        onInput={(e) => setNewEntry((draft) => { draft.mood = e.currentTarget.value; })}
+                      />
+                      <span class="field-label" id="entry-visibility-label">Visibility</span>
+                      <VisibilitySwitch
+                        labelledBy="entry-visibility-label"
+                        value={newEntry.visibility}
+                        disabled={saving()}
+                        onChange={(value) => setNewEntry((draft) => { draft.visibility = value; })}
+                      />
+                      <ImageFilePicker
+                        disabled={saving()}
+                        onFiles={(picked) => {
+                          setNewImages((files) => addPendingImages(files, 0, picked));
+                        }}
+                      />
+                      <Show when={newImages().length > 0}>
+                        <ul class="pending-images">
+                          <For each={newImages()}>
+                            {(file, index) => (
+                              <li>
+                                <span>{file.name}</span>
+                                <button
+                                  class="link-button"
+                                  type="button"
+                                  disabled={saving()}
+                                  onClick={() => setNewImages((files) => files.filter((_, i) => i !== index()))}
+                                >
+                                  Remove
+                                </button>
+                              </li>
+                            )}
+                          </For>
+                        </ul>
+                      </Show>
+                      <p class="quiet-note">
+                        Up to 6 images. JPEG, PNG, WebP, or GIF. Each image is converted to WebP under 2 MiB.
+                      </p>
+                      <p class="quiet-note">
+                        Public posts can be read by anyone with the link and can appear in Discover.
+                      </p>
+                      <Show when={saveError()}>
+                        <p class="error-note" role="alert">{saveError()}</p>
+                      </Show>
+                      <button class="primary-button" type="submit" disabled={saving()}>
+                        {saving() ? "Saving…" : "Save post"}
+                      </button>
+                    </form>
+                  }
+                >
+                  {(entry) => (
+                    <form class="entry-form" onSubmit={handleUpdate} aria-label="Edit post">
+                      <label for={`edit-title-${entry().id}`}>Title</label>
+                      <input
+                        id={`edit-title-${entry().id}`}
+                        type="text"
+                        required
+                        maxlength={100}
+                        autofocus
+                        disabled={saving()}
+                        value={editEntry.title}
+                        onInput={(e) => setEditEntry((draft) => { draft.title = e.currentTarget.value; })}
+                      />
+                      <label for={`edit-body-${entry().id}`}>Body</label>
+                      <textarea
+                        id={`edit-body-${entry().id}`}
+                        required
+                        rows={4}
+                        maxlength={2000}
+                        disabled={saving()}
+                        value={editEntry.body}
+                        onInput={(e) => setEditEntry((draft) => { draft.body = e.currentTarget.value; })}
+                      />
+                      <label for={`edit-mood-${entry().id}`}>Mood (optional)</label>
+                      <input
+                        id={`edit-mood-${entry().id}`}
+                        type="text"
+                        maxlength={40}
+                        disabled={saving()}
+                        value={editEntry.mood}
+                        onInput={(e) => setEditEntry((draft) => { draft.mood = e.currentTarget.value; })}
+                      />
+                      <span class="field-label" id={`edit-visibility-label-${entry().id}`}>Visibility</span>
+                      <VisibilitySwitch
+                        labelledBy={`edit-visibility-label-${entry().id}`}
+                        value={editEntry.visibility}
+                        disabled={saving()}
+                        onChange={(value) => setEditEntry((draft) => { draft.visibility = value; })}
+                      />
+                      <Show when={entry().attachments.length > 0}>
+                        <ul class="pending-images">
+                          <For each={entry().attachments.filter((item) => !removedAttachmentIds().includes(item.id))}>
+                            {(attachment) => (
+                              <li>
+                                <span>Saved image</span>
+                                          <button
+                                            class="link-button danger-link"
+                                            type="button"
+                                            disabled={saving()}
+                                            onClick={() =>
+                                              setRemovedAttachmentIds((ids) => [...ids, attachment.id])
+                                            }
+                                          >
+                                  Remove
+                                </button>
+                              </li>
+                            )}
+                          </For>
+                        </ul>
+                      </Show>
+                      <ImageFilePicker
+                        disabled={saving()}
+                        onFiles={(picked) => {
+                          const remaining =
+                            entry().attachments.length - removedAttachmentIds().length;
+                          setEditImages((files) => addPendingImages(files, remaining, picked));
+                        }}
+                      />
+                      <Show when={editImages().length > 0}>
+                        <ul class="pending-images">
+                          <For each={editImages()}>
+                            {(file, index) => (
+                              <li>
+                                <span>{file.name}</span>
+                                <button
+                                  class="link-button"
+                                  type="button"
+                                  disabled={saving()}
+                                  onClick={() =>
+                                    setEditImages((files) => files.filter((_, i) => i !== index()))
+                                  }
+                                >
+                                  Remove
+                                </button>
+                              </li>
+                            )}
+                          </For>
+                        </ul>
+                      </Show>
+                      <p class="quiet-note">
+                        Up to 6 images. JPEG, PNG, WebP, or GIF. Each image is converted to WebP under 2 MiB.
+                      </p>
+                      <Show when={saveError()}>
+                        <p class="error-note" role="alert">{saveError()}</p>
+                      </Show>
+                      <div class="entry-actions">
+                        <button class="primary-button compact-button" type="submit" disabled={saving()}>
+                          {saving() ? "Saving…" : "Save changes"}
+                        </button>
+                        <button class="link-button" type="button" disabled={saving()} onClick={closeComposer}>
+                          Cancel
+                        </button>
+                      </div>
+                    </form>
+                  )}
+                </Show>
+                </div>
+              </dialog>
             </section>
           </Show>
 

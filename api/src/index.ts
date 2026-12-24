@@ -2,7 +2,7 @@ import * as Sentry from "@sentry/cloudflare";
 import { Hono } from "hono";
 import { HTTPException } from "hono/http-exception";
 import { corsMiddleware } from "./middleware/cors";
-import { requireClerkAuth, type AuthVariables } from "./middleware/auth";
+import { requireAuth, type AuthVariables } from "./middleware/auth";
 import { requestContext } from "./middleware/requestContext";
 import { AppError, errorBody } from "./lib/errors";
 import type { EnvBindings } from "./lib/env";
@@ -10,6 +10,7 @@ import { logApi } from "./lib/log";
 import { healthRoutes } from "./routes/health";
 import { entryRoutes } from "./routes/entries";
 import { postRoutes } from "./routes/posts";
+import { sessionRoutes } from "./routes/sessions";
 
 export const app = new Hono<{ Bindings: EnvBindings; Variables: AuthVariables }>();
 
@@ -25,6 +26,7 @@ app.get("/", (c) => {
       "/health/live",
       "/health/ready",
       "/api/entries (auth required)",
+      "/api/sessions/guest",
       "/api/posts/:id",
       "/api/posts/random",
       "/api/posts/:id/attachments/:attachmentId",
@@ -43,20 +45,27 @@ function isPublicPostRead(method: string, pathname: string): boolean {
   );
 }
 
-// Public post reads skip Clerk auth. Every other /api/* route still requires a verified session.
+function isGuestSessionCreate(method: string, pathname: string): boolean {
+  return method === "POST" && pathname === "/api/sessions/guest";
+}
+
+// Public post reads and guest session creation skip auth.
+// Every other /api/* route still requires a verified Clerk or guest session.
 app.use("/api/*", async (c, next) => {
-  if (isPublicPostRead(c.req.method, new URL(c.req.url).pathname)) {
+  const pathname = new URL(c.req.url).pathname;
+  if (isPublicPostRead(c.req.method, pathname) || isGuestSessionCreate(c.req.method, pathname)) {
     await next();
     return;
   }
-  return requireClerkAuth()(c, next);
+  return requireAuth()(c, next);
 });
+app.route("/api/sessions", sessionRoutes);
 app.route("/api/entries", entryRoutes);
 app.route("/api/posts", postRoutes);
 
 // Other API routes remain planned.
 app.all("/api/*", (c) => {
-  // Auth has already passed (clerkUserId is set by middleware).
+  // Auth has already passed (principalId is set by middleware).
   throw new AppError(
     501,
     "not_implemented",

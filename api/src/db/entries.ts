@@ -21,7 +21,7 @@ export type PublicPostRecord = Pick<Entry, "id" | "title" | "body" | "mood" | "p
 
 export function listEntriesForUser(
   db: EntryDatabase,
-  clerkUserId: string,
+  ownerPrincipalId: string,
   limit: number,
 ) {
   if (!Number.isInteger(limit) || limit < 1 || limit > MAX_ENTRY_LIST_LIMIT) {
@@ -31,7 +31,7 @@ export function listEntriesForUser(
   return db
     .select()
     .from(entries)
-    .where(eq(entries.clerkUserId, clerkUserId))
+    .where(eq(entries.ownerPrincipalId, ownerPrincipalId))
     .orderBy(desc(entries.createdAt))
     .limit(limit);
 }
@@ -39,12 +39,12 @@ export function listEntriesForUser(
 export async function getEntryForUser(
   db: EntryDatabase,
   id: string,
-  clerkUserId: string,
+  ownerPrincipalId: string,
 ): Promise<Entry | undefined> {
   const [entry] = await db
     .select()
     .from(entries)
-    .where(and(eq(entries.id, id), eq(entries.clerkUserId, clerkUserId)))
+    .where(and(eq(entries.id, id), eq(entries.ownerPrincipalId, ownerPrincipalId)))
     .limit(1);
   return entry;
 }
@@ -54,23 +54,23 @@ export async function getEntryOwnerId(
   id: string,
 ): Promise<string | undefined> {
   const [entry] = await db
-    .select({ clerkUserId: entries.clerkUserId })
+    .select({ ownerPrincipalId: entries.ownerPrincipalId })
     .from(entries)
     .where(eq(entries.id, id))
     .limit(1);
-  return entry?.clerkUserId;
+  return entry?.ownerPrincipalId;
 }
 
 export async function createEntryForUser(
   db: EntryDatabase,
-  clerkUserId: string,
+  ownerPrincipalId: string,
   input: CreateEntryInput,
 ): Promise<Entry> {
   const [entry] = await db
     .insert(entries)
     .values({
       ...input,
-      clerkUserId,
+      ownerPrincipalId,
       visibility: input.visibility ?? "private",
       publishedAt: input.publishedAt ?? null,
     })
@@ -81,7 +81,7 @@ export async function createEntryForUser(
 export async function updateEntryForUser(
   db: EntryDatabase,
   id: string,
-  clerkUserId: string,
+  ownerPrincipalId: string,
   values: EntryPatch,
 ): Promise<Entry | undefined> {
   const patch: EntryPatch = { updatedAt: values.updatedAt };
@@ -94,7 +94,7 @@ export async function updateEntryForUser(
   const [entry] = await db
     .update(entries)
     .set(patch)
-    .where(and(eq(entries.id, id), eq(entries.clerkUserId, clerkUserId)))
+    .where(and(eq(entries.id, id), eq(entries.ownerPrincipalId, ownerPrincipalId)))
     .returning();
   return entry;
 }
@@ -107,13 +107,13 @@ export type DeletedEntry = {
 export async function deleteEntryForUser(
   db: EntryDatabase,
   id: string,
-  clerkUserId: string,
+  ownerPrincipalId: string,
 ): Promise<DeletedEntry | undefined> {
   return db.transaction(async (tx) => {
     const [entry] = await tx
       .select()
       .from(entries)
-      .where(and(eq(entries.id, id), eq(entries.clerkUserId, clerkUserId)))
+      .where(and(eq(entries.id, id), eq(entries.ownerPrincipalId, ownerPrincipalId)))
       .limit(1);
     if (!entry) return undefined;
 
@@ -124,7 +124,7 @@ export async function deleteEntryForUser(
 
     await tx
       .delete(entries)
-      .where(and(eq(entries.id, id), eq(entries.clerkUserId, clerkUserId)));
+      .where(and(eq(entries.id, id), eq(entries.ownerPrincipalId, ownerPrincipalId)));
     await tx.delete(attachments).where(eq(attachments.entryId, id));
     return { entry, blobKeys: items.map((item) => item.blobKey) };
   });

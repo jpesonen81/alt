@@ -32,6 +32,8 @@ Store these as GitHub Actions environment secrets on the `testing` environment. 
 | --- | --- |
 | `CLOUDFLARE_API_TOKEN` | `cf` deploy auth; local `cf` browser login cannot be reused in CI |
 | `CLOUDFLARE_ACCOUNT_ID` | Selects the Cloudflare account |
+| `TURSO_DATABASE_URL` | Apply pending Turso migrations before an API deploy |
+| `TURSO_AUTH_TOKEN` | Turso auth for that migrate step |
 | `SENTRY_AUTH_TOKEN` | Frontend and API source-map upload |
 | `RENDER_API_KEY` | Deploy the new gateway image |
 | `DOCKERHUB_USERNAME` | Push the private gateway image |

@@ -1,11 +1,53 @@
 import { sql } from "drizzle-orm";
-import { index, integer, sqliteTable, text } from "drizzle-orm/sqlite-core";
+import { index, integer, sqliteTable, text, uniqueIndex } from "drizzle-orm/sqlite-core";
+
+export const principals = sqliteTable("principals", {
+  id: text("id").primaryKey(),
+  kind: text("kind").notNull(),
+  createdAt: text("created_at").notNull(),
+  payload: text("payload"),
+});
+
+export const identities = sqliteTable(
+  "identities",
+  {
+    id: text("id").primaryKey(),
+    principalId: text("principal_id")
+      .notNull()
+      .references(() => principals.id),
+    provider: text("provider").notNull(),
+    subject: text("subject").notNull(),
+    createdAt: text("created_at").notNull(),
+  },
+  (table) => [
+    uniqueIndex("idx_identities_provider_subject").on(table.provider, table.subject),
+    index("idx_identities_principal").on(table.principalId),
+  ],
+);
+
+export const sessions = sqliteTable(
+  "sessions",
+  {
+    id: text("id").primaryKey(),
+    principalId: text("principal_id")
+      .notNull()
+      .references(() => principals.id),
+    tokenHash: text("token_hash").notNull(),
+    expiresAt: text("expires_at").notNull(),
+    revokedAt: text("revoked_at"),
+    createdAt: text("created_at").notNull(),
+  },
+  (table) => [
+    uniqueIndex("idx_sessions_token_hash").on(table.tokenHash),
+    index("idx_sessions_principal").on(table.principalId),
+  ],
+);
 
 export const entries = sqliteTable(
   "entries",
   {
     id: text("id").primaryKey(),
-    clerkUserId: text("clerk_user_id").notNull(),
+    ownerPrincipalId: text("owner_principal_id").notNull(),
     title: text("title").notNull(),
     body: text("body").notNull(),
     mood: text("mood"),
@@ -15,8 +57,31 @@ export const entries = sqliteTable(
     updatedAt: text("updated_at").notNull(),
   },
   (table) => [
-    index("idx_entries_user_created_at").on(table.clerkUserId, sql`${table.createdAt} desc`),
+    index("idx_entries_owner_created_at").on(table.ownerPrincipalId, sql`${table.createdAt} desc`),
     index("idx_entries_visibility_published_at").on(table.visibility, sql`${table.publishedAt} desc`),
+  ],
+);
+
+export const relationships = sqliteTable(
+  "relationships",
+  {
+    id: text("id").primaryKey(),
+    fromPrincipalId: text("from_principal_id")
+      .notNull()
+      .references(() => principals.id),
+    toPrincipalId: text("to_principal_id")
+      .notNull()
+      .references(() => principals.id),
+    kind: text("kind").notNull(),
+    createdAt: text("created_at").notNull(),
+  },
+  (table) => [
+    uniqueIndex("idx_relationships_from_to_kind").on(
+      table.fromPrincipalId,
+      table.toPrincipalId,
+      table.kind,
+    ),
+    index("idx_relationships_to_kind").on(table.toPrincipalId, table.kind),
   ],
 );
 
@@ -24,7 +89,7 @@ export const attachments = sqliteTable(
   "attachments",
   {
     id: text("id").primaryKey(),
-    clerkUserId: text("clerk_user_id").notNull(),
+    ownerPrincipalId: text("owner_principal_id").notNull(),
     entryId: text("entry_id")
       .notNull()
       .references(() => entries.id, { onDelete: "cascade" }),
@@ -36,14 +101,29 @@ export const attachments = sqliteTable(
   },
   (table) => [
     index("idx_attachments_entry").on(table.entryId),
-    index("idx_attachments_user").on(table.clerkUserId),
+    index("idx_attachments_owner").on(table.ownerPrincipalId),
   ],
 );
 
-export const databaseSchema = { entries, attachments };
+export const databaseSchema = {
+  principals,
+  identities,
+  sessions,
+  entries,
+  attachments,
+  relationships,
+};
 export type DatabaseSchema = typeof databaseSchema;
 
+export type Principal = typeof principals.$inferSelect;
+export type NewPrincipal = typeof principals.$inferInsert;
+export type Identity = typeof identities.$inferSelect;
+export type NewIdentity = typeof identities.$inferInsert;
+export type Session = typeof sessions.$inferSelect;
+export type NewSession = typeof sessions.$inferInsert;
 export type Entry = typeof entries.$inferSelect;
 export type NewEntry = typeof entries.$inferInsert;
 export type Attachment = typeof attachments.$inferSelect;
 export type NewAttachment = typeof attachments.$inferInsert;
+export type Relationship = typeof relationships.$inferSelect;
+export type NewRelationship = typeof relationships.$inferInsert;

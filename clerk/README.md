@@ -11,13 +11,12 @@ The repo overview is [`../README.md`](../README.md). The Worker verifies Clerk t
 ## Munjuttu usage
 
 - The frontend uses `@clerk/clerk-js` when `VITE_CLERK_PUBLISHABLE_KEY` is set. Without that key, demo sign-in stays local.
-- The Worker verifies `Authorization: Bearer <token>` with `CLERK_SECRET_KEY` and derives `clerkUserId` from the verified token (`sub`).
+- The Worker verifies Clerk `Authorization: Bearer <token>` with `CLERK_SECRET_KEY` and maps `sub` to an internal principal. Guest sessions are Worker-issued and do not use Clerk.
 - The WebSocket gateway verifies `GET /ws?token=<clerk_jwt>` with the same Clerk secret.
-- The Clerk development instance offers email code, GitHub, GitLab, and Google.
-- Google OAuth on that development instance uses Clerk's shared credentials and can fail in automated or embedded browsers.
+- The Clerk development instance offers email code, GitHub, and GitLab. Google is not a sign-in option.
 - Diary sign-in and sign-up stay on the frontend origin. `/sign-up` mounts Clerk sign-up, and fallback redirects return to `/`.
 - The Clerk instance allowlists `https://munjuttu-frontend.munjuttu.workers.dev`, `http://localhost:5173`, and `http://127.0.0.1:5173` as redirect URLs and allowed origins.
-- Diary ownership uses the verified Clerk user ID stored as `clerk_user_id` in Turso. Passwords and Clerk session secrets stay out of Turso.
+- Diary ownership uses `owner_principal_id`. Clerk users map to a principal through `identities`; guest diaries use a Worker session. Passwords and Clerk session secrets stay out of Turso.
 
 ```text
 Browser / Clerk UI

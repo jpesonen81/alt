@@ -119,6 +119,8 @@ describe("entries routes", () => {
       visibility: "private",
       publishedAt: null,
     });
+    expect(created).not.toHaveProperty("ownerPrincipalId");
+    expect(created).not.toHaveProperty("payload");
     expect(created.id).toEqual(expect.any(String));
     expect(created.createdAt).toBe(created.updatedAt);
 
@@ -205,6 +207,14 @@ describe("entries routes", () => {
     });
     expect(ownerField.status).toBe(400);
     expect(((await ownerField.json()) as ErrorResponse).error.code).toBe("validation_error");
+
+    const payloadField = await apiRequest("POST", "/api/entries", "user_1", {
+      title: "Title",
+      body: "Body",
+      payload: "{\"offline\":true}",
+    });
+    expect(payloadField.status).toBe(400);
+    expect(((await payloadField.json()) as ErrorResponse).error.code).toBe("validation_error");
 
     const emptyPatch = await apiRequest("PATCH", "/api/entries/entry_1", "user_1", {});
     expect(emptyPatch.status).toBe(400);

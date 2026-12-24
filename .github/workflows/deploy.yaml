@@ -118,6 +118,18 @@ jobs:
         working-directory: turso
       - run: npm ci
       - run: npm test
+      - name: Apply pending Turso migrations
+        working-directory: turso
+        env:
+          TURSO_DATABASE_URL: ${{ secrets.TURSO_DATABASE_URL }}
+          TURSO_AUTH_TOKEN: ${{ secrets.TURSO_AUTH_TOKEN }}
+        run: |
+          set -euo pipefail
+          if [[ -z "${TURSO_DATABASE_URL:-}" || -z "${TURSO_AUTH_TOKEN:-}" ]]; then
+            echo "API deploys require TURSO_DATABASE_URL and TURSO_AUTH_TOKEN so the Worker cannot ship ahead of the schema." >&2
+            exit 1
+          fi
+          npm run db:migrate
       - run: npx cf deploy
 
   build-ws-service:

@@ -14,17 +14,26 @@ The repo overview is [`../README.md`](../README.md). The Worker contract is [`..
 
 - One Turso database holds diary records.
 - The Worker reads and writes owner-scoped entries. Public post reads use the same table with `visibility = 'public'`.
-- Owner schema files stay with the service that owns those tables. The current Worker tables live in [`../api/src/db/schema.ts`](../api/src/db/schema.ts). Drizzle Kit in this directory combines the listed schema files and generates SQL under [`drizzle/`](./drizzle/). Operators apply those files with `npm run db:migrate` from `turso/`.
+- Owner schema files stay with the service that owns those tables. The current Worker tables live in [`../api/src/db/schema.ts`](../api/src/db/schema.ts). Drizzle Kit in this directory combines the listed schema files and generates SQL under [`drizzle/`](./drizzle/). Operators apply those files with `npm run db:migrate` from `turso/`. Testing API deploys also run `db:migrate` before shipping the Worker so `owner_principal_id` cannot go live on an unmigrated database.
 - Local secrets use `TURSO_DATABASE_URL` and `TURSO_AUTH_TOKEN` in repo-root `.dev.vars`.
 - Redis carries realtime Pub/Sub. Turso remains authoritative for entry content.
 - The live testing database already had `entries`, `attachments`, `visibility`, and `published_at` before versioned migrations. On 2026-12-24 that database was baselined. Existing diary rows were left in place.
 
-Current entries schema:
+`schema.sql` and `db:baseline` still describe the initial tables that use `clerk_user_id`. After [`drizzle/20261224161549_principals/`](./drizzle/20261224161549_principals/), entries and attachments store `owner_principal_id`, and Turso also has `principals`, `identities`, and `sessions`. That migration backfills a Clerk principal for each existing `clerk_user_id`. [`drizzle/20261224162142_payload/`](./drizzle/20261224162142_payload/) adds a nullable `payload` TEXT column on `principals` for arbitrary JSON about the user. SQLite TEXT has no length cap. `payload` is storage only; it is not in the Worker HTTP contract. [`drizzle/20261224163040_relationships/`](./drizzle/20261224163040_relationships/) adds the friend-grant edge table (`from_principal_id` listed `to_principal_id`, `kind = 'friend'`). Do not store friend IDs in `payload`. Apply pending versions with `npm run db:migrate` from this directory. The live testing database was baselined on the initial schema; it still needs the later versions before guest login can write.
+
+Current owner schema (after the principals and payload migrations):
 
 ```sql
-CREATE TABLE IF NOT EXISTS entries (
+CREATE TABLE principals (
   id TEXT PRIMARY KEY,
-  clerk_user_id TEXT NOT NULL,
+  kind TEXT NOT NULL, -- 'clerk' | 'guest'
+  created_at TEXT NOT NULL,
+  payload TEXT
+);
+
+CREATE TABLE entries (
+  id TEXT PRIMARY KEY,
+  owner_principal_id TEXT NOT NULL,
   title TEXT NOT NULL,
   body TEXT NOT NULL,
   mood TEXT,
@@ -34,11 +43,16 @@ CREATE TABLE IF NOT EXISTS entries (
   updated_at TEXT NOT NULL
 );
 
-CREATE INDEX IF NOT EXISTS idx_entries_user_created_at
-  ON entries (clerk_user_id, created_at DESC);
+CREATE INDEX idx_entries_owner_created_at
+  ON entries (owner_principal_id, created_at DESC);
 
-CREATE INDEX IF NOT EXISTS idx_entries_visibility_published_at
-  ON entries (visibility, published_at DESC);
+CREATE TABLE relationships (
+  id TEXT PRIMARY KEY,
+  from_principal_id TEXT NOT NULL REFERENCES principals(id),
+  to_principal_id TEXT NOT NULL REFERENCES principals(id),
+  kind TEXT NOT NULL,
+  created_at TEXT NOT NULL
+);
 ```
 
 The `attachments` table stores image metadata: id, owner, entry, Blob object key, file name, media type, byte size, and created time. Media bytes live in private Upstash Blob. The Worker accepts WebP only.
@@ -47,7 +61,7 @@ For this diary app, a plain remote database is the current design. Local-first s
 
 ## Schema migrations
 
-Turso schema changes are versioned. Developers edit the owner schema file for the tables they are changing. Operators apply the generated SQL from `turso/`. The Worker does not migrate on request, and GitHub Actions does not touch Turso. Runtime Turso secrets stay off GitHub.
+Turso schema changes are versioned. Developers edit the owner schema file for the tables they are changing. Operators apply the generated SQL from `turso/`. The Worker does not migrate on request. Testing API deploys apply pending migrations before `cf deploy`, using `TURSO_DATABASE_URL` and `TURSO_AUTH_TOKEN` on the GitHub `testing` environment.
 
 ### What this is
 

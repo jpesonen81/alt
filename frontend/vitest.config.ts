@@ -25,6 +25,7 @@ export default defineConfig({
           "@solidjs/web",
           "@solid-primitives/connectivity",
           "@solid-primitives/event-listener",
+          "@solid-primitives/upload",
           "@solid-primitives/websocket",
         ],
       },

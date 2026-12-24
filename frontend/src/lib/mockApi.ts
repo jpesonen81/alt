@@ -327,6 +327,15 @@ export function createMockApiClient(options: MockApiOptions = {}): MockApiClient
       return { status: "ok", ready: true, service: "munjuttu-frontend-mock", now: nowIso() };
     },
 
+    createGuestSession: async () => {
+      await wait();
+      throw new ApiError(501, "not_implemented", "Guest sessions need the Worker API.");
+    },
+
+    revokeCurrentSession: async () => {
+      await wait();
+    },
+
     listEntries: async (listOptions: ListEntriesOptions = {}): Promise<EntryListResponse> => {
       await wait();
       const sorted = sortEntries(entries);

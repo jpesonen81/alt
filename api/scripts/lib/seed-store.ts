@@ -6,6 +6,7 @@ import { Bucket } from "@upstash/blob";
 import { eq, inArray, or, sql } from "drizzle-orm";
 import { drizzle } from "drizzle-orm/libsql";
 import { attachments, entries } from "../../src/db/schema";
+import { ensureClerkPrincipal } from "../../src/db/principals";
 import { blobObjectKey } from "../../src/lib/blob";
 import { MAX_ATTACHMENT_BYTES, WEBP_MEDIA_TYPE } from "../../src/lib/attachmentLimits";
 import {
@@ -46,6 +47,7 @@ export async function upsertSeedEntries(
   let attachmentCount = 0;
 
   for (const user of users) {
+    const ownerPrincipalId = await ensureClerkPrincipal(store.db, user.clerkUserId);
     const fixtures = fixturesForUser(user.index);
     for (const [offset, fixture] of fixtures.entries()) {
       const entryIndex = offset + 1;
@@ -57,7 +59,7 @@ export async function upsertSeedEntries(
         .insert(entries)
         .values({
           id: entryId,
-          clerkUserId: user.clerkUserId,
+          ownerPrincipalId,
           title: fixture.title,
           body: fixture.body,
           mood: fixture.mood,
@@ -69,7 +71,7 @@ export async function upsertSeedEntries(
         .onConflictDoUpdate({
           target: entries.id,
           set: {
-            clerkUserId: user.clerkUserId,
+            ownerPrincipalId,
             title: fixture.title,
             body: fixture.body,
             mood: fixture.mood,
@@ -84,7 +86,7 @@ export async function upsertSeedEntries(
       if (!fixture.imageFixture) continue;
 
       const attachmentId = seedAttachmentId(user.index, entryIndex);
-      const blobKey = blobObjectKey(user.clerkUserId, entryId, attachmentId);
+      const blobKey = blobObjectKey(ownerPrincipalId, entryId, attachmentId);
       const bytes = await readFixture(fixture.imageFixture);
       await bucket.put(blobKey, bytes, {
         contentType: WEBP_MEDIA_TYPE,
@@ -95,7 +97,7 @@ export async function upsertSeedEntries(
         .insert(attachments)
         .values({
           id: attachmentId,
-          clerkUserId: user.clerkUserId,
+          ownerPrincipalId,
           entryId,
           blobKey,
           fileName: fixture.imageFixture,
@@ -106,7 +108,7 @@ export async function upsertSeedEntries(
         .onConflictDoUpdate({
           target: attachments.id,
           set: {
-            clerkUserId: user.clerkUserId,
+            ownerPrincipalId,
             entryId,
             blobKey,
             fileName: fixture.imageFixture,
@@ -174,9 +176,9 @@ export async function findEntryOwner(
   entryId: string,
 ): Promise<string | undefined> {
   const [row] = await store.db
-    .select({ clerkUserId: entries.clerkUserId })
+    .select({ ownerPrincipalId: entries.ownerPrincipalId })
     .from(entries)
     .where(eq(entries.id, entryId))
     .limit(1);
-  return row?.clerkUserId;
+  return row?.ownerPrincipalId;
 }

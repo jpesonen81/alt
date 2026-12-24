@@ -1,22 +1,81 @@
 import type { MiddlewareHandler } from "hono";
-import { verifyClerkRequestToken } from "../lib/clerk";
+import { withDb } from "../db";
+import {
+  ensureClerkPrincipal,
+  getActiveSessionByTokenHash,
+} from "../db/principals";
+import { getBearerToken, verifyClerkRequestToken } from "../lib/clerk";
 import { getEnv, type EnvBindings } from "../lib/env";
+import { AppError } from "../lib/errors";
+import { hashToken, isGuestToken } from "../lib/guestToken";
+import { isMissingSchemaError } from "../lib/schemaErrors";
 import type { AppVariables } from "./requestContext";
 
+export type AuthKind = "clerk" | "guest";
+
 export type AuthVariables = AppVariables & {
-  clerkUserId: string;
+  principalId: string;
+  authKind: AuthKind;
+  clerkUserId?: string;
   clerkSessionId?: string;
 };
 
-export const requireClerkAuth = (): MiddlewareHandler<{
+export const requireAuth = (): MiddlewareHandler<{
   Bindings: EnvBindings;
   Variables: AuthVariables;
 }> => {
   return async (c, next) => {
     const env = getEnv(c.env);
+    const token = getBearerToken(c.req.header("Authorization"));
+    if (!token) {
+      throw new AppError(401, "unauthorized", "Missing or invalid Authorization bearer token.");
+    }
+
+    if (isGuestToken(token)) {
+      const tokenHash = await hashToken(token);
+      let session;
+      try {
+        session = await withDb(env, (db) => getActiveSessionByTokenHash(db, tokenHash));
+      } catch (error) {
+        if (isMissingSchemaError(error)) {
+          throw new AppError(
+            503,
+            "internal_error",
+            "Diary storage is being upgraded. Try again shortly.",
+          );
+        }
+        throw error;
+      }
+      if (!session) {
+        throw new AppError(401, "unauthorized", "Invalid or expired authentication token.");
+      }
+      c.set("principalId", session.principalId);
+      c.set("authKind", "guest");
+      await next();
+      return;
+    }
+
     const auth = await verifyClerkRequestToken(c.req.header("Authorization"), env);
+    let principalId: string;
+    try {
+      principalId = await withDb(env, (db) => ensureClerkPrincipal(db, auth.clerkUserId));
+    } catch (error) {
+      if (isMissingSchemaError(error)) {
+        throw new AppError(
+          503,
+          "internal_error",
+          "Diary storage is being upgraded. Try again shortly.",
+        );
+      }
+      throw error;
+    }
+    c.set("principalId", principalId);
+    c.set("authKind", "clerk");
     c.set("clerkUserId", auth.clerkUserId);
     if (auth.sessionId) c.set("clerkSessionId", auth.sessionId);
     await next();
   };
 };
+
+/** @deprecated Use requireAuth. Clerk remains one accepted credential. */
+export const requireClerkAuth = requireAuth;
