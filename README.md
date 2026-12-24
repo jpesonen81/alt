@@ -16,7 +16,7 @@ The root README is the architecture overview. Each service directory keeps its o
 | [`upstash/`](./upstash/) | [`upstash/README.md`](./upstash/README.md) | Upstash Redis and Blob notes |
 | [`render/`](./render/) | [`render/README.md`](./render/README.md) | Render hosting notes for the WebSocket gateway |
 
-Agent working rules live in [`AGENTS.md`](./AGENTS.md). Frontend-only rules live in [`frontend/AGENTS.md`](./frontend/AGENTS.md).
+Agent working rules live in [`AGENTS.md`](./AGENTS.md). Frontend-only rules live in [`frontend/AGENTS.md`](./frontend/AGENTS.md). Online services and GitHub Actions secrets are listed in [`CI.md`](./CI.md).
 
 ## Current architecture
 
