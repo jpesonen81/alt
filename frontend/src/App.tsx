@@ -1338,15 +1338,31 @@ export default function App() {
                 <div class="composer-panel">
                 <div class="composer-head">
                   <h2 id="composer-title">{editingEntry() ? "Edit post" : "New post"}</h2>
-                  <button class="link-button" type="button" disabled={saving()} onClick={closeComposer}>
-                    Close
-                  </button>
+                  <div class="composer-head-actions">
+                    <button
+                      class="primary-button compact-button"
+                      type="submit"
+                      form={editingEntry() ? "edit-post-form" : "new-post-form"}
+                      disabled={saving()}
+                    >
+                      {saving() ? "Saving…" : editingEntry() ? "Save changes" : "Save post"}
+                    </button>
+                    <button class="link-button" type="button" disabled={saving()} onClick={closeComposer}>
+                      Close
+                    </button>
+                  </div>
                 </div>
 
                 <Show
                   when={editingEntry()}
                   fallback={
-                    <form class="entry-form" onSubmit={handleCreate} aria-label="New post">
+                    <form
+                      id="new-post-form"
+                      class="entry-form"
+                      onSubmit={handleCreate}
+                      aria-label="New post"
+                    >
+                      <div class="composer-fields">
                       <label for="entry-title">Title</label>
                       <input
                         id="entry-title"
@@ -1421,17 +1437,26 @@ export default function App() {
                       <p class="quiet-note">
                         Public posts can be read by anyone with the link and can appear in Discover.
                       </p>
+                      </div>
+                      <div class="composer-actions">
                       <Show when={saveError()}>
                         <p class="error-note" role="alert">{saveError()}</p>
                       </Show>
                       <button class="primary-button" type="submit" disabled={saving()}>
                         {saving() ? "Saving…" : "Save post"}
                       </button>
+                      </div>
                     </form>
                   }
                 >
                   {(entry) => (
-                    <form class="entry-form" onSubmit={handleUpdate} aria-label="Edit post">
+                    <form
+                      id="edit-post-form"
+                      class="entry-form"
+                      onSubmit={handleUpdate}
+                      aria-label="Edit post"
+                    >
+                      <div class="composer-fields">
                       <label for={`edit-title-${entry().id}`}>Title</label>
                       <input
                         id={`edit-title-${entry().id}`}
@@ -1522,6 +1547,8 @@ export default function App() {
                       <p class="quiet-note">
                         Up to 6 images. JPEG, PNG, WebP, or GIF. Each image is converted to WebP under 2 MiB.
                       </p>
+                      </div>
+                      <div class="composer-actions">
                       <Show when={saveError()}>
                         <p class="error-note" role="alert">{saveError()}</p>
                       </Show>
@@ -1532,6 +1559,7 @@ export default function App() {
                         <button class="link-button" type="button" disabled={saving()} onClick={closeComposer}>
                           Cancel
                         </button>
+                      </div>
                       </div>
                     </form>
                   )}

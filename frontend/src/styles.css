@@ -489,11 +489,16 @@ a:hover {
   max-height: 100dvh;
   margin: 0;
   padding: 0;
-  overflow: auto;
+  overflow: hidden;
   border: 0;
   border-radius: 0;
   background: var(--paper);
   color: var(--ink);
+}
+
+.composer-dialog[open] {
+  display: flex;
+  flex-direction: column;
 }
 
 .composer-dialog::backdrop {
@@ -501,14 +506,18 @@ a:hover {
 }
 
 .composer-panel {
-  min-height: 100%;
+  display: flex;
+  min-height: 0;
+  flex: 1;
+  flex-direction: column;
+  overflow: hidden;
   padding: var(--size-fluid-2);
+  padding-bottom: calc(var(--size-fluid-2) + env(safe-area-inset-bottom, 0px));
 }
 
 .composer-head {
   display: flex;
-  position: sticky;
-  top: 0;
+  flex: none;
   align-items: center;
   justify-content: space-between;
   gap: var(--size-3);
@@ -517,23 +526,66 @@ a:hover {
 }
 
 .composer-head h2 {
+  min-width: 0;
   margin: 0;
+  overflow: hidden;
   font-size: var(--font-size-3);
   font-weight: var(--font-weight-7);
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.composer-head-actions {
+  display: flex;
+  flex: none;
+  align-items: center;
+  gap: var(--size-3);
+}
+
+.composer-head-actions .primary-button {
+  margin-top: 0;
 }
 
 .composer-dialog .entry-form {
+  display: flex;
+  min-height: 0;
+  flex: 1;
+  flex-direction: column;
+  gap: 0;
   margin-top: var(--size-3);
+  overflow: hidden;
   padding-top: 0;
   border-top: 0;
 }
 
-.composer-dialog .entry-form > .primary-button,
-.composer-dialog .entry-actions {
-  position: sticky;
-  bottom: 0;
-  padding-block: var(--size-2);
+.composer-fields {
+  display: grid;
+  min-width: 0;
+  min-height: 0;
+  flex: 1 1 auto;
+  gap: var(--size-2);
+  overflow: auto;
+}
+
+.composer-fields > * {
+  min-width: 0;
+}
+
+.composer-actions {
+  display: grid;
+  flex: none;
+  gap: var(--size-2);
+  padding-block-start: var(--size-2);
   background: var(--paper);
+  border-block-start: var(--border-size-1) solid var(--line);
+}
+
+.composer-actions .error-note {
+  margin-top: 0;
+}
+
+.composer-actions .primary-button {
+  margin-top: 0;
 }
 
 .api-panel {
@@ -961,6 +1013,7 @@ a:hover {
     max-height: 90dvh;
     margin: 0;
     padding: 0;
+    overflow: hidden;
     border: var(--border-size-1) solid var(--line);
     border-radius: var(--radius-3);
     box-shadow: var(--shadow-4);
@@ -969,6 +1022,7 @@ a:hover {
   .composer-panel {
     min-height: 0;
     padding: var(--size-fluid-3);
+    padding-bottom: calc(var(--size-fluid-3) + env(safe-area-inset-bottom, 0px));
   }
 }
 
