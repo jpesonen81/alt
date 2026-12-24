@@ -8,12 +8,21 @@ export type AppVariables = {
   requestId: string;
 };
 
+// Short identifier only: letters, digits, `.`, `_`, `-`, max 64 chars.
+// Accepts UUIDs, `req_root`, and frontend fallback `req-<timestamp>`.
+const REQUEST_ID_PATTERN = /^[A-Za-z0-9][A-Za-z0-9._-]{0,63}$/;
+
+export function resolveRequestId(header: string | undefined): string {
+  const candidate = header?.trim() ?? "";
+  return REQUEST_ID_PATTERN.test(candidate) ? candidate : crypto.randomUUID();
+}
+
 export const requestContext = (): MiddlewareHandler<{
   Bindings: EnvBindings;
   Variables: AppVariables;
 }> => {
   return async (c, next) => {
-    const requestId = c.req.header("x-request-id")?.trim() || crypto.randomUUID();
+    const requestId = resolveRequestId(c.req.header("x-request-id"));
     c.set("requestId", requestId);
     c.header("x-request-id", requestId);
     Sentry.setAttribute("requestId", requestId);

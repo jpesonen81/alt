@@ -119,7 +119,7 @@ The Worker client maps the live API:
 
 ### Realtime
 
-`src/lib/realtime.ts` opens `GET /ws?token=<Clerk JWT>` on `VITE_WS_BASE_URL` when the API URL, gateway URL, and Clerk publishable key are all set and a Clerk user is signed in. The client reconnects with backoff up to 15 seconds. `ENTRY_CHANGED` reloads the diary. `PUBLIC_POST_CHANGED` refreshes Discover and a matching `/p/:id` view. The gateway sends WebSocket ping frames; the browser answers them. Signed-out `/p/:id` stays request/response.
+`src/lib/realtime.ts` opens `GET /ws?token=<Clerk JWT>` on `VITE_WS_BASE_URL` when the API URL, gateway URL, and Clerk publishable key are all set and a Clerk user is signed in. The client reconnects with backoff up to 15 seconds. Backoff resets only after the socket stays open for 5 seconds, so a handshake that opens and then fails keeps increasing the delay. The first socket error in a failure streak sends one Sentry warning; later failures in that streak stay quiet until a stable connection succeeds. `ENTRY_CHANGED` reloads the diary. `PUBLIC_POST_CHANGED` refreshes Discover and a matching `/p/:id` view. The gateway sends WebSocket ping frames; the browser answers them. Signed-out `/p/:id` stays request/response.
 
 ### Mock
 
