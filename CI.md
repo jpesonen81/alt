@@ -14,6 +14,8 @@ The testing stack needs these online services:
 | Docker Hub | Private `linux/amd64` gateway image Render pulls |
 | Sentry | Errors, traces, logs, source maps, and uptime checks |
 
+Account signup URLs are at the top of [`README.md`](./README.md).
+
 Local secrets stay in gitignored `.dev.vars`. Runtime secrets stay on Cloudflare and Render. Deploy credentials live only as `testing` environment secrets on `jpesonen81/alt`. Frontend build variables stay repository variables.
 
 ## What CI needs

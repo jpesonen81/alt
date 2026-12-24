@@ -9,7 +9,7 @@ Render hosts the Munjuttu WebSocket gateway. The frontend and Worker API run on 
 ## Munjuttu usage
 
 - The testing gateway is the Render web service `munjuttu-ws` at `https://munjuttu-ws.onrender.com`.
-- The service is a Docker web service. It currently runs a private `linux/amd64` image because Render cannot yet fetch the private GitHub repo.
+- The service is a Docker web service. It runs a private `linux/amd64` image from Docker Hub. GitHub Actions builds and deploys that image; Render auto-deploy stays off.
 - Health checks use `GET /healthz`.
 - Runtime env includes `CLERK_SECRET_KEY`, `UPSTASH_REDIS_URL`, `TURSO_DATABASE_URL`, `TURSO_AUTH_TOKEN`, and `ALLOWED_ORIGINS`. Render injects `PORT`.
 - The current instance uses Render's free web plan.

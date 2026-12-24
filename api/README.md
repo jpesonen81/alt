@@ -99,7 +99,7 @@ Expected:
 
 ### Manual Clerk auth test
 
-Use the same Clerk development app as the frontend. Put the publishable key from [`../frontend/.env.example`](../frontend/.env.example) or the Clerk dashboard into the frontend env.
+Use the same Clerk development app as the frontend. Copy [`../frontend/.env.example`](../frontend/.env.example) to `frontend/.env.local` and set the publishable key from the Clerk dashboard.
 
 1. Run the frontend and sign in with Clerk.
 2. In the browser console on the signed-in frontend, get a token:
