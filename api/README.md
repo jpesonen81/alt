@@ -11,6 +11,7 @@ Implemented milestones:
 - **Milestone 3 (data layer):** Drizzle schema, edge-safe `@libsql/client` connection, owner-scoped entry queries, and Turso connectivity readiness.
 - **Milestone 4 (entries CRUD):** authenticated list, create, get, partial update, and delete routes with validation and ownership checks.
 - **Public sharing:** entries store `visibility` and `published_at`. `GET /api/posts/:id` and `GET /api/posts/random` are unauthenticated and return a sanitized public post.
+- **Realtime publish:** after a successful create, patch, or delete, the Worker publishes best-effort Redis events on `realtime:events`. Publish failure does not fail the HTTP write.
 
 Current endpoints:
 
@@ -27,6 +28,11 @@ Current endpoints:
 - `ALL /api/*` - private routes are **auth required**; unimplemented routes return `501 not_implemented`; unsupported methods on entry or post resources return `405 method_not_allowed`
 
 Single-entry responses return the entry object, including `visibility` and `publishedAt`. New entries default to `private`. Setting `visibility` to `public` sets `publishedAt`; setting it back to `private` clears `publishedAt` and removes the public post. Public post responses contain only `id`, `title`, `body`, `mood`, and `publishedAt`. List responses use `{ "items": [...], "nextCursor": null }`; cursor pagination is not implemented. Validation failures use the `validation_error` code. Entry writes allow titles up to 100 characters, bodies up to 2,000 characters, and moods up to 50 characters; JSON request bodies are capped at 16 KiB and oversized bodies return `413 payload_too_large`. Existing Turso databases created before visibility need [`src/db/migrate-visibility.sql`](./src/db/migrate-visibility.sql).
+
+Realtime events:
+
+- `ENTRY_CHANGED` is targeted at the owner Clerk user ID and includes `entryId` plus `created`, `updated`, or `deleted`.
+- `PUBLIC_POST_CHANGED` uses an empty `target_user_id` and includes only `id` plus `published`, `updated`, or `unpublished`.
 
 Planned next:
 
@@ -55,7 +61,7 @@ cp .dev.vars.example .dev.vars
 ln -sfn ../.dev.vars api/.dev.vars
 ```
 
-2. Set `CLERK_SECRET_KEY` in the repo-root `.dev.vars` for manual auth testing (local-only; do not commit it). Set `TURSO_DATABASE_URL` and `TURSO_AUTH_TOKEN` for database operations and a ready health check; `cf dev` warns while they are missing. Upstash can remain blank until the Redis milestone. `cloudflare.config.ts` declares these as `bindings.secret()`, which makes `cf dev` load them from `api/.dev.vars`.
+2. Set `CLERK_SECRET_KEY` in the repo-root `.dev.vars` for manual auth testing (local-only; do not commit it). Set `TURSO_DATABASE_URL` and `TURSO_AUTH_TOKEN` for database operations and a ready health check; `cf dev` warns while they are missing. Set `UPSTASH_REDIS_REST_URL` and `UPSTASH_REDIS_REST_TOKEN` for realtime publish. `cloudflare.config.ts` declares these as `bindings.secret()`, which makes `cf dev` load them from `api/.dev.vars`.
 3. Start the Worker dev server:
 
 ```bash
@@ -124,9 +130,8 @@ cf auth login
 cf workers secrets update CLERK_SECRET_KEY
 cf workers secrets update TURSO_DATABASE_URL
 cf workers secrets update TURSO_AUTH_TOKEN
-# Later Redis milestone:
-# cf workers secrets update UPSTASH_REDIS_REST_URL
-# cf workers secrets update UPSTASH_REDIS_REST_TOKEN
+cf workers secrets update UPSTASH_REDIS_REST_URL
+cf workers secrets update UPSTASH_REDIS_REST_TOKEN
 ```
 
 Alternatively, pass `cf deploy --secrets-file <path>` with a gitignored `.env`-format file containing only production secrets.
@@ -157,7 +162,7 @@ cf deploy --dry-run   # validate build + bindings without changing traffic
 cf deploy             # build and deploy to <worker-name>.<subdomain>.workers.dev
 ```
 
-The deployed API is `https://munjuttu-api.munjuttu.workers.dev`. Set `CLERK_SECRET_KEY`, `TURSO_DATABASE_URL`, and `TURSO_AUTH_TOKEN` as Worker secrets before authenticated requests (see Config / secrets above). `APP_ENV` and `ALLOWED_ORIGINS` are plain vars in `cloudflare.config.ts`; `ALLOWED_ORIGINS` already includes the Cloudflare testing frontend origin.
+The deployed API is `https://munjuttu-api.munjuttu.workers.dev`. Set `CLERK_SECRET_KEY`, `TURSO_DATABASE_URL`, `TURSO_AUTH_TOKEN`, `UPSTASH_REDIS_REST_URL`, and `UPSTASH_REDIS_REST_TOKEN` as Worker secrets before authenticated requests and realtime publish (see Config / secrets above). `APP_ENV` and `ALLOWED_ORIGINS` are plain vars in `cloudflare.config.ts`; `ALLOWED_ORIGINS` already includes the Cloudflare testing frontend origin.
 
 ## Manual smoke script (milestone 2 auth)
 
@@ -199,6 +204,6 @@ Manual browser token alternative: sign in on the frontend, then run `await windo
 ## Notes
 
 - No provider secrets are hardcoded.
-- Redis and Blob are not called yet; Turso is used by Entries CRUD, the data layer, and readiness checks.
+- Redis Pub/Sub is used for realtime publish after entry writes. Rate limiting, idempotency, list cache, and Blob remain deferred. Turso is used by Entries CRUD, the data layer, and readiness checks.
 - `src/db/schema.sql` contains the Turso schema; `src/db/schema.ts` mirrors it in Drizzle, and `src/db/entries.ts` provides owner-scoped queries. Attachments remain deferred for worker-proxied private uploads.
 - Responses/errors are JSON; internal stack traces are not returned to clients.

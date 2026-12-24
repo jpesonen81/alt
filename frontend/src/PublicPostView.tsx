@@ -5,6 +5,7 @@ import type { ApiClient, PublicPost } from "./lib/api";
 type Props = {
   api: ApiClient;
   id: string;
+  refreshKey?: number;
   onHome: () => void;
 };
 
@@ -16,7 +17,7 @@ function formatDate(value: string): string {
 /** Standalone view for a shared public post (/p/:id). No sign-in required. */
 export default function PublicPostView(props: Props) {
   const [post] = createResource(
-    () => ({ id: props.id, api: props.api }),
+    () => ({ id: props.id, api: props.api, refreshKey: props.refreshKey ?? 0 }),
     ({ id, api }) => api.getPublicPost(id),
   );
 

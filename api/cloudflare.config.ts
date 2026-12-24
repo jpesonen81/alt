@@ -17,6 +17,8 @@ export default defineConfig({
 			CLERK_SECRET_KEY: bindings.secret(),
 			TURSO_DATABASE_URL: bindings.secret(),
 			TURSO_AUTH_TOKEN: bindings.secret(),
+			UPSTASH_REDIS_REST_URL: bindings.secret(),
+			UPSTASH_REDIS_REST_TOKEN: bindings.secret(),
 		},
 	},
 });

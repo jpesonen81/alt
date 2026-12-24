@@ -12,6 +12,11 @@ import {
 import type { Entry } from "../db/schema";
 import { getEnv, type EnvBindings } from "../lib/env";
 import { AppError } from "../lib/errors";
+import {
+  entryChangedEvent,
+  publicPostChangedEvent,
+  publishRealtimeEvents,
+} from "../lib/realtime";
 import { MAX_ENTRY_JSON_BODY_BYTES } from "../lib/entryLimits";
 import { createEntryId, isoTimestamp } from "../lib/ids";
 import {
@@ -125,6 +130,10 @@ entryRoutes.post("/", async (c) => {
       updatedAt: now,
     }),
   );
+  await publishRealtimeEvents(c.env, [
+    entryChangedEvent(c.get("clerkUserId"), entry.id, "created"),
+    ...(entry.visibility === "public" ? [publicPostChangedEvent(entry.id, "published")] : []),
+  ]);
   return c.json(entry, 201);
 });
 
@@ -138,7 +147,7 @@ entryRoutes.get("/:id", async (c) => {
 entryRoutes.patch("/:id", async (c) => {
   const input = parseEntryUpdateInput(await parseJsonBody(c.req.raw));
   const updatedAt = isoTimestamp();
-  const entry = await withDb(getEnv(c.env), async (db) => {
+  const { entry, previousVisibility } = await withDb(getEnv(c.env), async (db) => {
     const current = await getEntryOrThrow(db, c.req.param("id"), c.get("clerkUserId"));
     const visibility = input.visibility ?? current.visibility;
     const publishedAt =
@@ -153,18 +162,37 @@ entryRoutes.patch("/:id", async (c) => {
       publishedAt,
       updatedAt,
     });
-    if (updated) return updated;
+    if (updated) return { entry: updated, previousVisibility: current.visibility };
     throw await entryAccessError(db, c.req.param("id"), c.get("clerkUserId"));
   });
+  const publicEvents =
+    previousVisibility !== "public" && entry.visibility === "public"
+      ? [publicPostChangedEvent(entry.id, "published")]
+      : previousVisibility === "public" && entry.visibility !== "public"
+        ? [publicPostChangedEvent(entry.id, "unpublished")]
+        : entry.visibility === "public"
+          ? [publicPostChangedEvent(entry.id, "updated")]
+          : [];
+  await publishRealtimeEvents(c.env, [
+    entryChangedEvent(c.get("clerkUserId"), entry.id, "updated"),
+    ...publicEvents,
+  ]);
   return c.json(entry);
 });
 
 entryRoutes.delete("/:id", async (c) => {
+  const existing = await withDb(getEnv(c.env), (db) =>
+    getEntryOrThrow(db, c.req.param("id"), c.get("clerkUserId")),
+  );
   await withDb(getEnv(c.env), async (db) => {
     const deleted = await deleteEntryForUser(db, c.req.param("id"), c.get("clerkUserId"));
     if (deleted) return;
     throw await entryAccessError(db, c.req.param("id"), c.get("clerkUserId"));
   });
+  await publishRealtimeEvents(c.env, [
+    entryChangedEvent(c.get("clerkUserId"), existing.id, "deleted"),
+    ...(existing.visibility === "public" ? [publicPostChangedEvent(existing.id, "unpublished")] : []),
+  ]);
   return c.body(null, 204);
 });
 

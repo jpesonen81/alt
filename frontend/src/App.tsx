@@ -17,6 +17,7 @@ import type { Clerk as ClerkInstance } from "@clerk/clerk-js";
 import { ApiError, createApiClient } from "./lib/api";
 import type { ApiClient, Entry, PublicPost, Visibility } from "./lib/api";
 import { createMockApiClient } from "./lib/mockApi";
+import { connectRealtime, type RealtimeEvent } from "./lib/realtime";
 import PublicPostView from "./PublicPostView";
 
 type ClerkUser = {
@@ -40,7 +41,9 @@ type EntryForm = { title: string; body: string; mood: string; visibility: Visibi
 
 const publishableKey = import.meta.env.VITE_CLERK_PUBLISHABLE_KEY?.trim();
 const apiBaseUrl = import.meta.env.VITE_API_BASE_URL?.trim();
+const wsBaseUrl = import.meta.env.VITE_WS_BASE_URL?.trim();
 const useRealApi = Boolean(apiBaseUrl);
+const useRealtime = Boolean(apiBaseUrl && wsBaseUrl && publishableKey);
 const clerkEnabled = Boolean(publishableKey);
 const clerkAppearance = {
   variables: {
@@ -191,6 +194,7 @@ export default function App() {
   const [shareNote, setShareNote] = createSignal<string | null>(null);
   const [saveNote, setSaveNote] = createSignal<string | null>(null);
   const [deleteError, setDeleteError] = createSignal<string | null>(null);
+  const [postRefreshKey, setPostRefreshKey] = createSignal(0);
 
   let welcomeTitle: HTMLHeadingElement | undefined;
   let signInMount: HTMLDivElement | undefined;
@@ -289,6 +293,45 @@ export default function App() {
   createEffect(
     on(signedIn, (isSignedIn) => {
       if (isSignedIn) queueMicrotask(() => welcomeTitle?.focus());
+    }),
+  );
+
+  const refreshPublicPost = async (postId: string, action?: string) => {
+    if (discover()?.id === postId) {
+      if (action === "unpublished") {
+        setDiscover(null);
+      } else {
+        try {
+          setDiscover(await api().getPublicPost(postId));
+        } catch {
+          setDiscover(null);
+        }
+      }
+    }
+    if (currentPostId() === postId) {
+      setPostRefreshKey((value) => value + 1);
+    }
+  };
+
+  const handleRealtimeEvent = (event: RealtimeEvent) => {
+    if (event.event_type === "ENTRY_CHANGED") {
+      void loadEntries();
+      return;
+    }
+    if (event.event_type === "PUBLIC_POST_CHANGED" && event.data?.id) {
+      void refreshPublicPost(event.data.id, event.data.action);
+    }
+  };
+
+  createEffect(
+    on([clerk, clerkUser, clerkLoading], ([instance, user, loading]) => {
+      if (!useRealtime || loading || !instance || !user) return;
+      const connection = connectRealtime({
+        baseUrl: wsBaseUrl!,
+        getToken: async () => (await instance.session?.getToken()) ?? null,
+        onEvent: handleRealtimeEvent,
+      });
+      onCleanup(() => connection.close());
     }),
   );
 
@@ -895,7 +938,14 @@ export default function App() {
         </main>
       }
     >
-      {(id) => <PublicPostView api={api()} id={id()} onHome={() => navigate("/")} />}
+      {(id) => (
+        <PublicPostView
+          api={api()}
+          id={id()}
+          refreshKey={postRefreshKey()}
+          onHome={() => navigate("/")}
+        />
+      )}
     </Show>
   );
 }

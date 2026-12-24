@@ -13,7 +13,7 @@ Munjuttu is a quiet, private diary: fast to write in, easy to revisit, and expli
 3. **Small, honest POC.** A few polished flows over many half-finished features.
 4. **Clear boundaries.** A public post is a sanitized projection of an entry, never the raw private record.
 
-**MVP (chosen 2026-12-23): diary plus opt-in sharing.** The UI implements entry CRUD, visibility, shareable `/p/:id` links, Flashback, and Discover. The Cloudflare testing deploy talks to the Worker for private entry CRUD, visibility, and public post reads (see [API](#api)).
+**MVP (chosen 2026-12-23): diary plus opt-in sharing.** The UI implements entry CRUD, visibility, shareable `/p/:id` links, Flashback, and Discover. The Cloudflare testing deploy talks to the Worker for private entry CRUD, visibility, and public post reads (see [API](#api)). When `VITE_WS_BASE_URL` is set, a signed-in Clerk session also opens the WebSocket gateway and refreshes the diary, Discover, and a matching `/p/:id` view after remote changes.
 
 ## Current behavior
 
@@ -22,8 +22,8 @@ Munjuttu is a quiet, private diary: fast to write in, easy to revisit, and expli
 - **Sharing:** `Public` entries get a shareable `/p/:id` page (no sign-in, `noindex, nofollow`) and can appear in Discover. Public responses use a `PublicPost` projection.
 - **Flashback** picks a random personal entry. **Discover** picks a random public post.
 - **Without `VITE_CLERK_PUBLISHABLE_KEY`:** a valid email and non-empty password opens the local diary. Nothing is authenticated or sent.
-- **With `VITE_CLERK_PUBLISHABLE_KEY`:** Clerk's hosted sign-in (`@clerk/clerk-js`) opens the same diary. With `VITE_API_BASE_URL` set, protected requests send `Authorization: Bearer <Clerk token>`.
-- **Cloudflare testing deploy:** `https://munjuttu-frontend.munjuttu.workers.dev` uses Clerk and the Worker at `https://munjuttu-api.munjuttu.workers.dev`. Clerk login works there. GitHub sign-in was confirmed, and a signed-in session can list private entries from the Worker. Public visibility, Discover, and `/p/:id` are live on that deploy.
+- **With `VITE_CLERK_PUBLISHABLE_KEY`:** Clerk's hosted sign-in (`@clerk/clerk-js`) opens the same diary. With `VITE_API_BASE_URL` set, protected requests send `Authorization: Bearer <Clerk token>`. With `VITE_WS_BASE_URL` also set, the signed-in diary reconnects to the gateway and refetches after `ENTRY_CHANGED` or `PUBLIC_POST_CHANGED`.
+- **Cloudflare testing deploy:** `https://munjuttu-frontend.munjuttu.workers.dev` uses Clerk and the Worker at `https://munjuttu-api.munjuttu.workers.dev`. Clerk login works there. GitHub sign-in was confirmed, and a signed-in session can list private entries from the Worker. Public visibility, Discover, and `/p/:id` are live on that deploy. The gateway is hosted at `https://munjuttu-ws.onrender.com`. Live refresh starts after this frontend is rebuilt with that `VITE_WS_BASE_URL`.
 
 ## Screens
 
@@ -117,10 +117,11 @@ Copy `frontend/.env.example` to `frontend/.env.local`:
 | --- | --- |
 | `VITE_CLERK_PUBLISHABLE_KEY` | Clerk publishable key (`pk_test_...` / `pk_live_...`). Required for real sign-in. Safe in browser builds. |
 | `VITE_API_BASE_URL` | Worker origin, no trailing slash. Blank uses the mock. The Cloudflare testing build sets `https://munjuttu-api.munjuttu.workers.dev`. |
+| `VITE_WS_BASE_URL` | WebSocket gateway origin, no trailing slash. Used only with Clerk and `VITE_API_BASE_URL`. Blank keeps request/response only. |
 
-Vite embeds both at build time. `.env.local` is gitignored.
+Vite embeds these at build time. `.env.local` is gitignored.
 
-Frontend env and source hold the Clerk publishable key only. Clerk secret keys, Turso tokens, Upstash tokens, and Blob tokens stay on the Worker.
+Frontend env and source hold the Clerk publishable key and public service URLs only. Clerk secret keys, Turso tokens, Upstash tokens, and Blob tokens stay on the Worker and gateway.
 
 ## Local development
 
@@ -143,11 +144,13 @@ npm run preview
 ```bash
 cd frontend
 npm ci
-VITE_API_BASE_URL=https://munjuttu-api.munjuttu.workers.dev npm run build
+VITE_API_BASE_URL=https://munjuttu-api.munjuttu.workers.dev \
+VITE_WS_BASE_URL=https://munjuttu-ws.onrender.com \
+npm run build
 cf deploy dist        # assets-only deploy of the Vite output
 ```
 
-Set `VITE_CLERK_PUBLISHABLE_KEY` at build time. The Worker `ALLOWED_ORIGINS` must include `https://munjuttu-frontend.munjuttu.workers.dev`.
+Set `VITE_CLERK_PUBLISHABLE_KEY` at build time. Replace `VITE_WS_BASE_URL` with the deployed gateway origin. The Worker `ALLOWED_ORIGINS` must include `https://munjuttu-frontend.munjuttu.workers.dev`.
 
 The current testing hosts are:
 

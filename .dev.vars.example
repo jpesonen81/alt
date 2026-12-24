@@ -1,7 +1,7 @@
 # Shared local secrets for Munjuttu services.
 # Copy to .dev.vars at the repo root (gitignored) and fill values.
 # `cf dev` reads Worker secrets from api/.dev.vars, so keep that path as a
-# symlink to ../.dev.vars. ws-service will use this same root file later.
+# symlink to ../.dev.vars. ws-service fills missing process env from this file.
 
 APP_ENV=development
 ALLOWED_ORIGINS=http://localhost:5173,http://127.0.0.1:5173
@@ -15,7 +15,7 @@ CLERK_SECRET_KEY=
 TURSO_DATABASE_URL=
 TURSO_AUTH_TOKEN=
 
-# Upstash Redis REST (Worker rate limit/idempotency/cache; later event publish)
+# Upstash Redis REST (Worker realtime publish; later rate limit/idempotency/cache)
 UPSTASH_REDIS_REST_URL=
 UPSTASH_REDIS_REST_TOKEN=
 

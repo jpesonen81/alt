@@ -380,3 +380,76 @@ describe("public post routes", () => {
     expect(response.status).toBe(401);
   });
 });
+
+describe("realtime publish", () => {
+  const REDIS_ENV = {
+    ...ENV,
+    UPSTASH_REDIS_REST_URL: "https://redis.example.upstash.io",
+    UPSTASH_REDIS_REST_TOKEN: "redis-token",
+  };
+
+  afterEach(() => {
+    vi.unstubAllGlobals();
+  });
+
+  function redisRequest(method: string, path: string, userId = "user_1", body?: unknown) {
+    return app.request(
+      `http://localhost${path}`,
+      {
+        method,
+        headers: {
+          Authorization: `Bearer token_${userId}`,
+          ...(body === undefined ? {} : { "Content-Type": "application/json" }),
+        },
+        body: body === undefined ? undefined : JSON.stringify(body),
+      },
+      REDIS_ENV,
+    );
+  }
+
+  it("publishes owner and public events after a public create", async () => {
+    const fetchMock = vi.fn(async (_input: RequestInfo | URL, _init?: RequestInit) =>
+      new Response(JSON.stringify({ result: 1 }), { status: 200 }),
+    );
+    vi.stubGlobal("fetch", fetchMock);
+
+    const createdResponse = await redisRequest("POST", "/api/entries", "user_1", {
+      title: "Shared",
+      body: "Hello",
+      visibility: "public",
+    });
+    expect(createdResponse.status).toBe(201);
+    const created = (await createdResponse.json()) as EntryResponse;
+
+    expect(fetchMock).toHaveBeenCalledTimes(2);
+    const payloads = fetchMock.mock.calls.map((call) => JSON.parse(String(call[1]?.body)));
+    expect(payloads).toEqual([
+      {
+        target_user_id: "user_1",
+        event_type: "ENTRY_CHANGED",
+        data: { entryId: created.id, action: "created" },
+      },
+      {
+        target_user_id: "",
+        event_type: "PUBLIC_POST_CHANGED",
+        data: { id: created.id, action: "published" },
+      },
+    ]);
+    expect(JSON.stringify(payloads)).not.toContain("clerkUserId");
+  });
+
+  it("keeps the write successful when Redis publish fails", async () => {
+    vi.stubGlobal(
+      "fetch",
+      vi.fn(async () => {
+        throw new Error("redis down");
+      }),
+    );
+
+    const createdResponse = await redisRequest("POST", "/api/entries", "user_1", {
+      title: "Still saved",
+      body: "Body",
+    });
+    expect(createdResponse.status).toBe(201);
+  });
+});
