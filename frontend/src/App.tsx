@@ -20,6 +20,7 @@ import {
   convertImageToWebp,
   isAcceptedImage,
 } from "./lib/image";
+import { isComposerBackdropClick } from "./lib/composerDialog";
 import {
   composerSaveIsCurrent,
   snapshotComposerSave,
@@ -1259,7 +1260,9 @@ export default function App() {
                 }}
                 onClose={closeComposer}
                 onClick={(event) => {
-                  if (event.target === event.currentTarget) closeComposer();
+                  if (isComposerBackdropClick(event, event.currentTarget.getBoundingClientRect())) {
+                    closeComposer();
+                  }
                 }}
               >
                 <div class="composer-panel">

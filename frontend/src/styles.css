@@ -447,7 +447,7 @@ a:hover {
   height: 100dvh;
   max-height: 100dvh;
   margin: 0;
-  padding: var(--size-fluid-2);
+  padding: 0;
   overflow: auto;
   border: 0;
   border-radius: 0;
@@ -461,6 +461,7 @@ a:hover {
 
 .composer-panel {
   min-height: 100%;
+  padding: var(--size-fluid-2);
 }
 
 .composer-head {
@@ -918,7 +919,7 @@ a:hover {
     height: auto;
     max-height: 90dvh;
     margin: 0;
-    padding: var(--size-fluid-3);
+    padding: 0;
     border: var(--border-size-1) solid var(--line);
     border-radius: var(--radius-3);
     box-shadow: var(--shadow-4);
@@ -926,6 +927,7 @@ a:hover {
 
   .composer-panel {
     min-height: 0;
+    padding: var(--size-fluid-3);
   }
 }
 
