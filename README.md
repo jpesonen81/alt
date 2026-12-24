@@ -90,7 +90,7 @@ Local frontend development still uses a browser-local mock when `VITE_API_BASE_U
 
 For Worker-backed diary material, `api/` has a TypeScript seeder. `npm run seed -- --target local --confirm` creates five Clerk development users (`munjuttu.seed.N+clerk_test@example.com`, code `424242`) and backdated private and public entries, including a few WebP images. Set `SEED_USER_PASSWORD` in gitignored `.dev.vars`. Re-running seed updates the same `seed_…` rows. `npm run seed:reset -- --target local --confirm` deletes only that initial seed data. Seed and reset write the shared development Turso/Blob stack, so they need `--confirm`. After the seed, `npm run seed:live -- --target local` posts through the Worker every 2 to 20 seconds so signed-in clients refresh like real traffic, and prints matching Sentry API logs by request ID. `--target testing` needs `--confirm` for live posts. Log tailing needs `SENTRY_LOGS_TOKEN` with `org:read`. Details are in [`api/README.md`](./api/README.md).
 
-The Clerk development instance offers email code, GitHub, GitLab, and Google. Google OAuth uses Clerk's shared development credentials and can fail in automated or embedded browsers.
+The Clerk development instance offers email code, GitHub, and GitLab. Google is not a sign-in option.
 
 ## Local secrets
 

@@ -73,7 +73,7 @@ select {
   container-name: munjuttu-page;
 }
 
-.page-shell:has(.welcome-card) {
+.page-shell:has(.diary-home) {
   width: min(100%, calc(var(--size-15) + var(--size-15)));
 }
 
@@ -186,6 +186,8 @@ input,
 textarea,
 select {
   width: 100%;
+  max-width: 100%;
+  min-width: 0;
   padding-inline: var(--size-3);
   border: var(--border-size-1) solid var(--line);
   border-radius: var(--radius-2);
@@ -329,43 +331,169 @@ a:hover {
   text-decoration: underline;
 }
 
-.welcome-card {
-  text-align: center;
+.diary-home {
+  margin-block: var(--size-4) auto;
+  text-align: start;
 }
 
-.welcome-icon {
+.diary-home h1 {
+  margin: 0;
+  font-size: var(--font-size-3);
+}
+
+.diary-head {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: flex-start;
+  justify-content: space-between;
+  gap: var(--size-3);
+}
+
+.diary-head-copy {
   display: grid;
-  width: var(--size-10);
-  height: var(--size-10);
-  margin: 0 auto var(--size-6);
-  place-items: center;
-  border-radius: var(--radius-3);
-  background: var(--green-tint);
-  color: var(--green);
-  font-size: var(--font-size-5);
+  min-width: 0;
+  flex: 1;
+  gap: var(--size-2);
 }
 
-.welcome-card .eyebrow {
-  justify-content: center;
+.diary-head-tools {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: var(--size-3);
 }
 
-.welcome-card h1 {
+.list-toolbar {
+  display: flex;
+  align-items: center;
+  gap: var(--size-3);
   margin-top: var(--size-4);
 }
 
-.api-panel {
-  margin-top: var(--size-6);
-  text-align: left;
-}
-
-.diary-layout {
+.segmented-switch {
   display: grid;
-  grid-template-columns: minmax(0, 1fr);
-  gap: var(--size-5);
+  grid-template-columns: 1fr 1fr;
+  min-width: 0;
+  flex: 1;
+  padding: var(--size-1);
+  border: var(--border-size-1) solid var(--line);
+  border-radius: var(--radius-2);
+  background: var(--stone-1);
 }
 
-.diary-layout > * {
+.segmented-switch button {
   min-width: 0;
+  min-height: var(--size-8);
+  padding-inline: var(--size-3);
+  border: 0;
+  border-radius: var(--radius-2);
+  background: transparent;
+  color: var(--muted);
+  cursor: pointer;
+  font-size: var(--font-size-1);
+  font-weight: var(--font-weight-7);
+}
+
+.segmented-switch button[aria-checked="true"] {
+  background: var(--paper);
+  color: var(--ink);
+  box-shadow: var(--shadow-2);
+}
+
+.segmented-switch button:focus-visible {
+  outline: var(--border-size-2) solid var(--focus-ring);
+  outline-offset: var(--size-1);
+}
+
+.compose-button {
+  display: grid;
+  width: var(--size-8);
+  height: var(--size-8);
+  flex: none;
+  place-items: center;
+  border: 0;
+  border-radius: var(--radius-round);
+  background: var(--green);
+  color: var(--stone-0);
+  cursor: pointer;
+  font-size: var(--font-size-3);
+  font-weight: var(--font-weight-7);
+  line-height: 1;
+}
+
+.compose-button:hover {
+  background: var(--green-dark);
+}
+
+.compose-button:focus-visible {
+  outline: var(--border-size-2) solid var(--focus-ring);
+  outline-offset: var(--size-1);
+}
+
+.field-label {
+  color: var(--label);
+  font-size: var(--font-size-1);
+  font-weight: var(--font-weight-7);
+}
+
+.composer-dialog {
+  inset: 0;
+  translate: none;
+  width: 100%;
+  max-width: 100%;
+  height: 100dvh;
+  max-height: 100dvh;
+  margin: 0;
+  padding: var(--size-fluid-2);
+  overflow: auto;
+  border: 0;
+  border-radius: 0;
+  background: var(--paper);
+  color: var(--ink);
+}
+
+.composer-dialog::backdrop {
+  background: color-mix(in srgb, var(--ink) 45%, transparent);
+}
+
+.composer-panel {
+  min-height: 100%;
+}
+
+.composer-head {
+  display: flex;
+  position: sticky;
+  top: 0;
+  align-items: center;
+  justify-content: space-between;
+  gap: var(--size-3);
+  padding-block: var(--size-2);
+  background: var(--paper);
+}
+
+.composer-head h2 {
+  margin: 0;
+  font-size: var(--font-size-3);
+  font-weight: var(--font-weight-7);
+}
+
+.composer-dialog .entry-form {
+  margin-top: var(--size-3);
+  padding-top: 0;
+  border-top: 0;
+}
+
+.composer-dialog .entry-form > .primary-button,
+.composer-dialog .entry-actions {
+  position: sticky;
+  bottom: 0;
+  padding-block: var(--size-2);
+  background: var(--paper);
+}
+
+.api-panel {
+  margin-top: var(--size-4);
+  text-align: left;
 }
 
 .api-panel-head {
@@ -472,6 +600,43 @@ a:hover {
   border-top: var(--border-size-1) solid var(--line);
 }
 
+.entry-form > * {
+  min-width: 0;
+}
+
+.file-picker {
+  display: grid;
+  gap: var(--size-2);
+  min-width: 0;
+}
+
+.file-picker > span {
+  color: var(--label);
+  font-size: var(--font-size-1);
+  font-weight: var(--font-weight-7);
+}
+
+.file-picker-ui {
+  display: flex;
+  width: 100%;
+  min-height: var(--size-8);
+  align-items: center;
+  justify-content: center;
+  padding-inline: var(--size-3);
+  border: var(--border-size-1) solid var(--line);
+  border-radius: var(--radius-2);
+  background: var(--stone-0);
+  color: var(--green-dark);
+  cursor: pointer;
+  font-size: var(--font-size-1);
+  font-weight: var(--font-weight-7);
+}
+
+.file-picker-ui:focus {
+  border-color: var(--green-7);
+  box-shadow: 0 0 0 var(--size-1) var(--focus-ring);
+}
+
 .entry-form h3 {
   margin: 0 0 var(--size-1);
   font-size: var(--font-size-3);
@@ -498,7 +663,10 @@ a:hover {
 }
 
 .random-bar .secondary-button {
-  flex: 1 1 var(--size-content-1);
+  flex: 1 1 0;
+  width: auto;
+  min-width: 0;
+  margin-top: 0;
 }
 
 .random-card {
@@ -577,12 +745,6 @@ a:hover {
 .entry-mood {
   margin-top: var(--size-2);
   font-weight: var(--font-weight-6);
-}
-
-.inline-form {
-  margin-top: 0;
-  padding-top: 0;
-  border-top: 0;
 }
 
 .public-card {
@@ -692,6 +854,12 @@ a:hover {
   gap: var(--size-2);
 }
 
+.pending-images li span {
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
 .secondary-button {
   width: 100%;
   margin-top: var(--size-8);
@@ -734,39 +902,27 @@ a:hover {
   font-size: var(--font-size-1);
 }
 
-/* Two columns follow the diary shell, not the viewport. 52rem keeps both
-   columns wide enough for IBM Plex Mono. The shell max is two --size-15
-   columns, so a 64rem container query would never fire. */
-@container munjuttu-page (width >= 52rem) {
-  .welcome-card {
-    text-align: start;
-  }
-
-  .welcome-card .eyebrow {
-    justify-content: flex-start;
-  }
-
-  .welcome-icon {
-    margin-inline: 0;
-  }
-
-  .diary-layout {
-    grid-template-columns: minmax(0, 1.2fr) minmax(0, 1fr);
-    align-items: start;
-  }
-
-  .entry-form {
-    margin-top: 0;
-    padding: var(--size-4);
+@media (width >= 52rem) {
+  .composer-dialog {
+    inset: auto;
+    inset-block: auto;
+    inset-inline: auto;
+    top: 50%;
+    left: 50%;
+    translate: -50% -50%;
+    width: min(100%, var(--size-content-3));
+    max-width: var(--size-content-3);
+    height: auto;
+    max-height: 90dvh;
+    margin: 0;
+    padding: var(--size-fluid-3);
     border: var(--border-size-1) solid var(--line);
-    border-radius: var(--radius-2);
-    background: var(--stone-0);
+    border-radius: var(--radius-3);
+    box-shadow: var(--shadow-4);
   }
 
-  .welcome-card > .secondary-button {
-    width: fit-content;
-    margin-inline-start: auto;
-    padding-inline: var(--size-5);
+  .composer-panel {
+    min-height: 0;
   }
 }
 

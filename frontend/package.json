@@ -17,6 +17,7 @@
     "@sentry/solid": "^11.29.0",
     "@solid-primitives/connectivity": "^1.0.2",
     "@solid-primitives/event-listener": "^3.0.1",
+    "@solid-primitives/upload": "^1.0.1",
     "@solid-primitives/websocket": "^2.0.0",
     "@solidjs/web": "^2.0.6",
     "open-props": "^1.7.23",
