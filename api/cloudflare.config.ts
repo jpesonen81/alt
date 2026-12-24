@@ -12,7 +12,7 @@ export default defineConfig({
 		entrypoint: "src/index.ts",
 		env: {
 			APP_ENV: bindings.text("development"),
-			ALLOWED_ORIGINS: bindings.text("http://localhost:5173,http://127.0.0.1:5173"),
+			ALLOWED_ORIGINS: bindings.text("http://localhost:5173,http://127.0.0.1:5173,https://munjuttu-frontend.munjuttu.workers.dev"),
 			// Local values come from api/.dev.vars under `cf dev`; deployed values are set as Worker secrets.
 			CLERK_SECRET_KEY: bindings.secret(),
 			TURSO_DATABASE_URL: bindings.secret(),

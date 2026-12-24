@@ -31,6 +31,22 @@ export type Entry = {
   updated_at: string;
 };
 
+/** Worker entry JSON. Ownership stays on the server; the UI never stores clerkUserId. */
+type WorkerEntry = {
+  id: string;
+  title: string;
+  body: string;
+  mood: string | null;
+  createdAt: string;
+  updatedAt: string;
+};
+
+type WorkerEntryWrite = {
+  title?: string;
+  body?: string;
+  mood?: string | null;
+};
+
 export type EntryListResponse = {
   items: Entry[];
   nextCursor: string | null;
@@ -63,6 +79,7 @@ export type ApiErrorCode =
   | "internal_error"
   | "method_not_allowed"
   | "not_implemented"
+  | "validation_error"
   | "network_error";
 
 export class ApiError extends Error {
@@ -122,6 +139,7 @@ const KNOWN_ERROR_CODES = new Set<ApiErrorCode>([
   "internal_error",
   "method_not_allowed",
   "not_implemented",
+  "validation_error",
 ]);
 
 function errorCodeFromStatus(status: number): ApiErrorCode {
@@ -140,6 +158,27 @@ function errorCodeFromStatus(status: number): ApiErrorCode {
 
 function newRequestId(): string {
   return globalThis.crypto?.randomUUID?.() ?? `req-${Date.now()}`;
+}
+
+function toEntry(raw: WorkerEntry): Entry {
+  return {
+    id: raw.id,
+    title: raw.title,
+    body: raw.body,
+    mood: raw.mood ?? null,
+    visibility: "private",
+    published_at: null,
+    created_at: raw.createdAt,
+    updated_at: raw.updatedAt,
+  };
+}
+
+function toWorkerWrite(input: CreateEntryInput | PatchEntryInput): WorkerEntryWrite {
+  const body: WorkerEntryWrite = {};
+  if (input.title !== undefined) body.title = input.title;
+  if (input.body !== undefined) body.body = input.body;
+  if (input.mood !== undefined) body.mood = input.mood;
+  return body;
 }
 
 export function createApiClient(config: ApiClientConfig): ApiClient {
@@ -216,42 +255,43 @@ export function createApiClient(config: ApiClientConfig): ApiClient {
     healthLive: () => request<HealthResponse>("GET", "/health/live", { auth: false }),
     healthReady: () => request<HealthResponse>("GET", "/health/ready", { auth: false }),
 
-    listEntries: (options = {}) => {
+    listEntries: async (options = {}) => {
       const params = new URLSearchParams();
       if (options.limit !== undefined) params.set("limit", String(options.limit));
-      if (options.cursor) params.set("cursor", options.cursor);
       const query = params.toString();
-      return request<EntryListResponse>("GET", `/api/entries${query ? `?${query}` : ""}`);
+      const data = await request<{ items: WorkerEntry[]; nextCursor: string | null }>(
+        "GET",
+        `/api/entries${query ? `?${query}` : ""}`,
+      );
+      return { items: data.items.map(toEntry), nextCursor: data.nextCursor };
     },
 
-    getEntry: (id) => request<Entry>("GET", `/api/entries/${encodeURIComponent(id)}`),
+    getEntry: async (id) =>
+      toEntry(await request<WorkerEntry>("GET", `/api/entries/${encodeURIComponent(id)}`)),
 
     getRandomPersonalPost: async () => {
-      try {
-        return await request<Entry | null>("GET", "/api/entries/random");
-      } catch (error) {
-        if (error instanceof ApiError && error.code === "not_found") return null;
-        throw error;
-      }
+      const data = await request<{ items: WorkerEntry[] }>("GET", "/api/entries?limit=100");
+      if (data.items.length === 0) return null;
+      const picked = data.items[Math.floor(Math.random() * data.items.length)];
+      return picked ? toEntry(picked) : null;
     },
 
-    getRandomPublicPost: async () => {
-      try {
-        return await request<PublicPost | null>("GET", "/api/posts/random", { auth: false });
-      } catch (error) {
-        if (error instanceof ApiError && error.code === "not_found") return null;
-        throw error;
-      }
+    getRandomPublicPost: async () => null,
+
+    getPublicPost: async () => {
+      throw new ApiError(404, "not_found", "This post is no longer public or does not exist.");
     },
 
-    getPublicPost: (id) =>
-      request<PublicPost>("GET", `/api/posts/${encodeURIComponent(id)}`, { auth: false }),
+    createEntry: async (input, idempotencyKey = newRequestId()) =>
+      toEntry(await request<WorkerEntry>("POST", "/api/entries", {
+        json: toWorkerWrite(input),
+        idempotencyKey,
+      })),
 
-    createEntry: (input, idempotencyKey = newRequestId()) =>
-      request<Entry>("POST", "/api/entries", { json: input, idempotencyKey }),
-
-    updateEntry: (id, patch) =>
-      request<Entry>("PATCH", `/api/entries/${encodeURIComponent(id)}`, { json: patch }),
+    updateEntry: async (id, patch) =>
+      toEntry(await request<WorkerEntry>("PATCH", `/api/entries/${encodeURIComponent(id)}`, {
+        json: toWorkerWrite(patch),
+      })),
 
     deleteEntry: (id) =>
       request<void>("DELETE", `/api/entries/${encodeURIComponent(id)}`),

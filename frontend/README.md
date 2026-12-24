@@ -1,15 +1,112 @@
-# Munjuttu frontend (static SolidJS + TypeScript)
+# Munjuttu frontend
 
-Static browser-only frontend for Munjuttu, built with Vite and deployed to Cloudflare static hosting. It contains no server code and no provider secrets; Clerk session verification and diary data belong to the future Worker API (`../api/`).
+Static browser-only diary for Munjuttu, built with SolidJS, TypeScript, and Vite. It deploys as static assets (Cloudflare static hosting). This directory has no server code and no provider secrets. Clerk session verification and durable diary data belong to the Worker API in `../api/`.
 
-See [`SPECS.md`](./SPECS.md) for the product/feature specification and open decisions.
+This file is the product and implementation spec for `frontend/`.
+
+## Product
+
+Munjuttu is a quiet, private diary: fast to write in, easy to revisit, and explicit about who can read an entry.
+
+1. **Private by default.** Nothing is shared unless the user sets an entry to Public.
+2. **Browser-only.** Identity comes from Clerk when configured. Data comes from the local mock, or from the Worker when `VITE_API_BASE_URL` is set.
+3. **Small, honest POC.** A few polished flows over many half-finished features.
+4. **Clear boundaries.** A public post is a sanitized projection of an entry, never the raw private record.
+
+**MVP (chosen 2026-12-23): diary plus opt-in sharing.** The UI implements entry CRUD, visibility, shareable `/p/:id` links, Flashback, and Discover. The Cloudflare testing deploy talks to the Worker for private entry CRUD. Sharing stays on the mock until the Worker implements it (see [API](#api)).
 
 ## Current behavior
 
-- **Mock API by default** (blank `VITE_API_BASE_URL`): entries are created, edited, listed, shared, and deleted against a browser-local mock (`src/lib/mockApi.ts`) seeded with sample entries (one public). Data is stored in `localStorage` only and is clearly labeled as mock in the UI.
-- **Diary + sharing MVP:** private-by-default entries with optional `Public` visibility, a shareable `/p/:id` public post page (no sign-in required, `noindex`), **Flashback** (random personal entry), and **Discover** (random public post). Public responses use a sanitized `PublicPost` projection.
-- **Without `VITE_CLERK_PUBLISHABLE_KEY`**: keeps the demo sign-in behavior. A valid email and non-empty password opens the local diary; nothing is authenticated or sent.
-- **With `VITE_CLERK_PUBLISHABLE_KEY`**: mounts Clerk's hosted sign-in UI (`@clerk/clerk-js`) and opens the same diary UI. When `VITE_API_BASE_URL` is set, requests switch to the real Worker API with `Authorization: Bearer <Clerk token>`.
+- **Mock API by default** (blank `VITE_API_BASE_URL`): create, edit, list, share, and delete against `src/lib/mockApi.ts`, seeded with three sample entries (one public). Data stays in `localStorage` and the UI labels it as mock.
+- **Diary:** chronological list, title, body, optional mood, private-by-default visibility, edit, and delete with confirmation.
+- **Sharing:** `Public` entries get a shareable `/p/:id` page (no sign-in, `noindex, nofollow`) and can appear in Discover. Public responses use a `PublicPost` projection.
+- **Flashback** picks a random personal entry. **Discover** picks a random public post.
+- **Without `VITE_CLERK_PUBLISHABLE_KEY`:** a valid email and non-empty password opens the local diary. Nothing is authenticated or sent.
+- **With `VITE_CLERK_PUBLISHABLE_KEY`:** Clerk's hosted sign-in (`@clerk/clerk-js`) opens the same diary. With `VITE_API_BASE_URL` set, protected requests send `Authorization: Bearer <Clerk token>`.
+- **Cloudflare testing deploy:** `https://munjuttu-frontend.munjuttu.workers.dev` uses Clerk and the Worker at `https://munjuttu-api.munjuttu.workers.dev`. Clerk login works there. GitHub sign-in was confirmed, and a signed-in session can list private entries from the Worker.
+
+## Screens
+
+Sign-in gate, entries home, create/edit form, Flashback, Discover, and `/p/:id` all live in `src/App.tsx` and `src/PublicPostView.tsx`. There is no separate entry-detail route; the list shows the body and hosts inline edit.
+
+- **Sign-in.** Clerk when the publishable key is set; otherwise the demo email/password form. Mock mode is labeled so browser-local entries are not mistaken for synced ones. The Clerk development instance offers email code plus GitHub, GitLab, and Google. GitHub sign-in works on the Cloudflare testing deploy. Google uses Clerk's shared development OAuth credentials and can be rejected by Google in automated or embedded browsers.
+- **Entries home.** Newest `created_at` first. Each row shows title, date, body, mood, and a Private/Public badge. Actions: new entry, refresh, edit, delete (confirm), and for public entries share-link copy and view. Loading, empty, and error states use `role="status"` or `role="alert"`.
+- **Editor.** Title and body required. Mood optional, free text, max 40 characters. Title max 100, body max 2 000, matching the Worker. Visibility defaults to Private, with copy that Public entries are readable by link and can appear in Discover. Submit stays disabled while saving. Create sends an `Idempotency-Key`.
+- **Flashback.** One of the signed-in user's entries, skipping the previous pick when more than one exists. Empty state asks the user to write a first entry.
+- **Discover.** One public post. Empty state when none exist. Shows title, body, mood, and publication date. No comments.
+- **`/p/:id`.** Public post without a Clerk session, `noindex, nofollow`, and a path back home. Missing or unpublished posts get a calm not-found message.
+
+UI constraints: usable from 320px up, labeled controls, keyboard use, visible focus. Error copy stays free of SQL, provider, stack, and token details. Map `unauthorized` to sign-in again, `rate_limited` to wait, `not_implemented` to a pending API route, `network_error` to connection, and anything else to a generic retry.
+
+## Data shapes
+
+Defined in `src/lib/api.ts`:
+
+```ts
+type Visibility = "private" | "public";
+
+type Entry = {
+  id: string;
+  title: string;
+  body: string;
+  mood: string | null;
+  visibility: Visibility; // default "private"
+  published_at: string | null;
+  created_at: string; // ISO-8601 UTC
+  updated_at: string; // ISO-8601 UTC
+};
+
+type PublicPost = {
+  id: string; // same as Entry.id
+  title: string;
+  body: string;
+  mood: string | null;
+  published_at: string;
+  author_label?: string | null; // optional alias, never email or clerk_user_id
+};
+```
+
+- The frontend never sends or stores `clerk_user_id`. The Worker derives it from the verified session.
+- `PublicPost` is an allowlist: no private entries, no created/updated timestamps, no email, no owner id, no object keys.
+- Setting visibility back to private removes the public post. Deleting an entry removes both.
+- Public URLs are `/p/:id`.
+
+## API
+
+`src/lib/api.ts` (Worker client) and `src/lib/mockApi.ts` (browser mock) share one `ApiClient` interface.
+
+Protected calls send `Authorization: Bearer <Clerk session token>` from `session.getToken()`. Health checks are unauthenticated. Request headers stay inside the Worker CORS allowlist: `Authorization`, `Content-Type`, `Idempotency-Key`, `X-Request-Id`. `POST /api/entries` sends a UUID `Idempotency-Key`.
+
+Client routes:
+
+- `GET /health/live`, `GET /health/ready`
+- `GET /api/entries`, `GET /api/entries/:id`
+- `POST /api/entries`, `PATCH /api/entries/:id`, `DELETE /api/entries/:id`
+- Mock-only: `GET /api/entries/random`, `GET /api/posts/random`, `GET /api/posts/:id`
+
+Errors use `{ "error": { "code", "message", "details" } }` and surface as `ApiError`.
+
+### Worker today
+
+The Cloudflare testing deploy sets `VITE_API_BASE_URL` to `https://munjuttu-api.munjuttu.workers.dev`. Local `npm run dev` can still leave it blank and use the mock. The Worker `ALLOWED_ORIGINS` includes that frontend origin.
+
+The Worker client maps the live API:
+
+- Create and patch send only `title`, `body`, and `mood`.
+- Responses use camelCase timestamps. The client maps them to the UI `Entry` shape and drops `clerkUserId`.
+- Entries from the Worker are private. Public, Discover, and `/p/:id` are mock-only until the Worker implements them.
+- Flashback picks from `GET /api/entries`.
+- `Idempotency-Key` is sent and ignored by the Worker.
+- List defaults to 20 items (max 100). The client does not send `cursor`.
+- A signed-in Clerk session on the testing deploy can list entries from the Worker.
+
+### Mock
+
+Used when `VITE_API_BASE_URL` is blank.
+
+- Storage key `munjuttu.mock.entries.v1`, with an in-memory fallback if `localStorage` is unavailable. First visit seeds three entries, one public.
+- Small simulated latency, `404` for missing or non-public posts, visibility updates `published_at`, delete returns empty, create dedupes on `Idempotency-Key`, and Flashback/Discover avoid an immediate repeat.
+- No tokens, secrets, or Clerk identity. Clearing site data restores the seed on next load.
 
 ## Configuration
 
@@ -17,24 +114,12 @@ Copy `frontend/.env.example` to `frontend/.env.local`:
 
 | Variable | Purpose |
 | --- | --- |
-| `VITE_CLERK_PUBLISHABLE_KEY` | Clerk publishable key (`pk_test_...` / `pk_live_...`). Required for real sign-in; safe to expose in browser builds. |
-| `VITE_API_BASE_URL` | Worker API origin with no trailing slash. Leave blank for the local mock API; set to enable the real Worker client. Same-origin deployments can use the deployed API domain. |
+| `VITE_CLERK_PUBLISHABLE_KEY` | Clerk publishable key (`pk_test_...` / `pk_live_...`). Required for real sign-in. Safe in browser builds. |
+| `VITE_API_BASE_URL` | Worker origin, no trailing slash. Blank uses the mock. The Cloudflare testing build sets `https://munjuttu-api.munjuttu.workers.dev`. |
 
-Both values are embedded at build time by Vite. `.env.local` is ignored by Git.
+Vite embeds both at build time. `.env.local` is gitignored.
 
-Never put Clerk secret keys, Turso tokens, Upstash tokens, or Blob tokens in frontend env or source files. The Worker derives `clerk_user_id` from the verified session; the frontend never sends an owner/user ID.
-
-## API contract (`src/lib/api.ts` and `src/lib/mockApi.ts`)
-
-Both clients share the `ApiClient` interface:
-
-- Auth: `Authorization: Bearer <Clerk session token>` from `session.getToken()` on protected `/api/*` requests; health endpoints unauthenticated (real client only).
-- Request headers stay within the Worker CORS allowlist: `Authorization`, `Content-Type`, `Idempotency-Key`, `X-Request-Id`.
-- `POST /api/entries` generates a UUID `Idempotency-Key` (pass your own key to replay a retry safely).
-- Endpoints: `GET /health/live`, `GET /health/ready`, `GET /api/entries`, `GET /api/entries/:id`, `GET /api/entries/random`, `POST /api/entries`, `PATCH /api/entries/:id`, `DELETE /api/entries/:id`, `GET /api/posts/random`, `GET /api/posts/:id` (the two `/api/posts/*` routes are unauthenticated public projections).
-- Errors follow `{ "error": { "code": "...", "message": "...", "details": ... } }` and are surfaced as `ApiError` with typed codes (`unauthorized`, `not_implemented`, `rate_limited`, `network_error`, etc.).
-
-The Worker `/api/*` routes currently return `501 not_implemented`; keep `VITE_API_BASE_URL` blank until they land.
+Frontend env and source hold the Clerk publishable key only. Clerk secret keys, Turso tokens, Upstash tokens, and Blob tokens stay on the Worker.
 
 ## Local development
 
@@ -44,37 +129,53 @@ npm install
 npm run dev
 ```
 
-Other commands:
-
 ```bash
 npm run typecheck
-npm run build   # outputs dist/ (static assets)
+npm run build   # outputs dist/
 npm run preview
 ```
 
-## Deployment (Cloudflare static hosting)
+## Deployment
 
-`wrangler.toml` configures a **static-only** Cloudflare Workers Static Assets deployment from `dist/` with SPA fallback (`not_found_handling = "single-page-application"`). No Worker script or secrets live in this directory.
+`cloudflare.config.ts` is a static-only Cloudflare Workers Static Assets deploy, with SPA fallback (`assets.notFoundHandling: "single-page-application"`). No Worker script or secrets live here. Deploy with the `cf` CLI.
 
 ```bash
 cd frontend
 npm ci
-npm run build
-cf deploy dist        # cf CLI 1.0 assets-only deploy
-# or: npx wrangler deploy
+VITE_API_BASE_URL=https://munjuttu-api.munjuttu.workers.dev npm run build
+cf deploy dist        # assets-only deploy of the Vite output
 ```
 
-Set `VITE_CLERK_PUBLISHABLE_KEY` at build time (and `VITE_API_BASE_URL` only once the Worker entry API exists). If the API is on a different Cloudflare domain, add the deployed frontend origin to the Worker's `ALLOWED_ORIGINS`.
+Set `VITE_CLERK_PUBLISHABLE_KEY` at build time. The Worker `ALLOWED_ORIGINS` must include `https://munjuttu-frontend.munjuttu.workers.dev`.
 
-Alternative: Cloudflare Pages (build command `npm ci && npm run build`, output directory `dist`, with a `/* /index.html 200` SPA fallback in `_redirects`).
+The current testing hosts are:
+
+- Frontend: `https://munjuttu-frontend.munjuttu.workers.dev`
+- API: `https://munjuttu-api.munjuttu.workers.dev`
+
+Cloudflare Pages is an alternative: build `npm ci && npm run build`, output `dist`, SPA fallback `/* /index.html 200`.
+
+## Out of scope
+
+Server code or secrets in `frontend/`, public sharing without an explicit Public choice, comments, follows, notifications, rich text, end-to-end encryption, offline sync, full-text search, media uploads, internationalization, and production observability.
+
+Later product ideas, not in this UI: "on this day", mood filters, calendar, export/import, attachments, prompts, and streaks.
+
+## Open decisions
+
+1. **Sharing semantics for the Worker.** The mock uses a visibility flag plus a sanitized `PublicPost`. Confirm that before implementing it in `api/`.
+2. **Discover eligibility.** Exclude the viewer's own posts? Any report/moderation control in the POC?
+3. **Author label.** Anonymous alias, first name, or none. The UI renders `author_label` when present; the mock omits it.
+4. **Delete.** Hard delete with confirmation is what the UI does now. Soft delete with undo is undecided.
+5. **Seed data.** Demo mode starts with three seeded entries. An empty diary plus "Load sample entries" is an alternative.
 
 ## Files
 
-- `SPECS.md` - product spec, feature possibilities, and open decisions.
-- `src/App.tsx` - main UI, Clerk/demo auth flow, diary editor, Flashback/Discover.
-- `src/PublicPostView.tsx` - standalone `/p/:id` public post view.
-- `src/lib/api.ts` - typed Worker API client.
-- `src/lib/mockApi.ts` - localStorage-backed mock implementing the same interface.
-- `src/styles.css` - visual style built on [Open Props](https://open-props.style/) design tokens (`open-props/style`, `open-props/normalize`, `open-props/durations` imported in `src/index.tsx`).
-- `src/index.tsx` - Solid mount point.
-- `vite.config.ts`, `wrangler.toml` - static build and Cloudflare static deployment config.
+- `src/App.tsx` — sign-in, diary, editor, Flashback, Discover, and routing.
+- `src/PublicPostView.tsx` — `/p/:id`.
+- `src/lib/api.ts` — Worker client and shared types.
+- `src/lib/mockApi.ts` — `localStorage` mock of the same interface.
+- `src/styles.css` — layout on [Open Props](https://open-props.style/) (`open-props/style`, `open-props/normalize`, `open-props/durations` imported from `src/index.tsx`).
+- `src/index.tsx` — Solid mount.
+- `vite.config.ts`, `cloudflare.config.ts` — static build and Cloudflare static deploy.
+- `AGENTS.md` — instructions for agents working in this directory.

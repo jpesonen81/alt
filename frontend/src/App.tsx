@@ -248,9 +248,9 @@ export default function App() {
   });
 
   createEffect(
-    on([clerk, clerkUser], ([instance, user]) => {
+    on([clerk, clerkUser, clerkLoading], ([instance, user, loading]) => {
       const node = signInMount;
-      if (!instance || !node || !instance.mountSignIn) return;
+      if (loading || !instance || !node || !instance.mountSignIn) return;
 
       if (user) {
         if (signInMounted && instance.unmountSignIn) {
@@ -755,7 +755,7 @@ export default function App() {
                                   id={`edit-title-${entry.id}`}
                                   type="text"
                                   required
-                                  maxlength={200}
+                                  maxlength={100}
                                   value={editEntry.title}
                                   onInput={(e) => setEditEntry("title", e.currentTarget.value)}
                                 />
@@ -764,7 +764,7 @@ export default function App() {
                                   id={`edit-body-${entry.id}`}
                                   required
                                   rows={4}
-                                  maxlength={50000}
+                                  maxlength={2000}
                                   value={editEntry.body}
                                   onInput={(e) => setEditEntry("body", e.currentTarget.value)}
                                 />
@@ -813,7 +813,7 @@ export default function App() {
                     name="title"
                     type="text"
                     required
-                    maxlength={200}
+                    maxlength={100}
                     placeholder="A small moment"
                     value={newEntry.title}
                     onInput={(e) => setNewEntry("title", e.currentTarget.value)}
@@ -824,7 +824,7 @@ export default function App() {
                     name="body"
                     required
                     rows={4}
-                    maxlength={50000}
+                    maxlength={2000}
                     placeholder="What would you like to remember?"
                     value={newEntry.body}
                     onInput={(e) => setNewEntry("body", e.currentTarget.value)}

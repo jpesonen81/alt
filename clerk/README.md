@@ -51,17 +51,17 @@ Hobby is a good fit for a POC or small private application. It has a one-month g
 
 ## Session and API model
 
-The browser obtains an authenticated Clerk session. It sends that session with API requests, and the Render backend verifies the session before changing data.
+The browser obtains an authenticated Clerk session. It sends that session with API requests, and the Cloudflare Worker verifies the session before changing data.
 
 ```text
 Browser / Clerk UI
   | Clerk session
   v
-Render frontend
+Static frontend
   |
   | authenticated API request
   v
-Render backend
+Cloudflare Worker API
   | verify Clerk session
   | get Clerk user_id
   v

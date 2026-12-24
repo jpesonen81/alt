@@ -80,11 +80,12 @@ Expected:
 
 Use the same Clerk app as the frontend (`pk_test_c3RlYWR5LWJsdWVqYXktOTM3Ny5jbGVyay5hY2NvdW50cy5kZXYk`).
 
-1. Run frontend and sign in with Clerk:
+1. Run the frontend and sign in with Clerk. Locally:
    ```bash
    cd frontend
    VITE_CLERK_PUBLISHABLE_KEY=pk_test_c3RlYWR5LWJsdWVqYXktOTM3Ny5jbGVyay5hY2NvdW50cy5kZXYk npm run dev
    ```
+   The Cloudflare testing frontend at `https://munjuttu-frontend.munjuttu.workers.dev` also signs in with the same Clerk development instance.
 2. In the browser console on the signed-in frontend, get a token:
    ```js
    await window.Clerk.session.getToken()
@@ -105,7 +106,7 @@ curl -i -X OPTIONS http://localhost:8787/api/entries \
   -H "Access-Control-Request-Method: GET"
 ```
 
-Allowed origins come from `ALLOWED_ORIGINS` (comma-separated). Default includes Vite local origins.
+Allowed origins come from `ALLOWED_ORIGINS` (comma-separated). The configured list includes the Vite local origins and `https://munjuttu-frontend.munjuttu.workers.dev`.
 
 ## Config / secrets
 
@@ -152,7 +153,7 @@ cf deploy --dry-run   # validate build + bindings without changing traffic
 cf deploy             # build and deploy to <worker-name>.<subdomain>.workers.dev
 ```
 
-Set `CLERK_SECRET_KEY` as a Worker secret before the first authenticated request (see Config / secrets above). `APP_ENV` and `ALLOWED_ORIGINS` are plain vars in `cloudflare.config.ts`; add your hosted frontend origin there before connecting it.
+The deployed API is `https://munjuttu-api.munjuttu.workers.dev`. Set `CLERK_SECRET_KEY`, `TURSO_DATABASE_URL`, and `TURSO_AUTH_TOKEN` as Worker secrets before authenticated requests (see Config / secrets above). `APP_ENV` and `ALLOWED_ORIGINS` are plain vars in `cloudflare.config.ts`; `ALLOWED_ORIGINS` already includes the Cloudflare testing frontend origin.
 
 ## Manual smoke script (milestone 2 auth)
 
