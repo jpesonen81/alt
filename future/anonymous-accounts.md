@@ -11,7 +11,7 @@ These are separate product modes. A persistent anonymous diary needs durable own
 
 ## Current baseline
 
-Clerk sign-up and login work. The Worker derives an owner principal from a Clerk JWT or a hashed guest token. Entries and attachments use `owner_principal_id`. The frontend can send a Clerk token or a Worker guest token. Gateway guest tokens are still later.
+Clerk sign-up and login work. The Worker derives an owner principal from a Clerk JWT or a hashed guest token. Entries and attachments use `owner_principal_id`. The frontend can send a Clerk token or a Worker guest token. The gateway accepts the same hashed disposable session tokens and keys those sockets by principal id.
 
 As of 2026-12-24, anonymous **guest login is un-deferred**. Clerk development sign-up is painful for testing: ordinary emails are already registered, and the instance is not a disposable test harness. Seed users (`munjuttu.seed.N+clerk_test@example.com`, email code `424242`) remain the Clerk-side test accounts. They do not replace a guest path.
 
@@ -27,7 +27,7 @@ Chosen for this slice:
 - Ownership uses an internal principal ID. Do not stuff anonymous strings into `clerk_user_id` as a fake Clerk subject.
 - Public posts from a guest still use the existing `PublicPost` allowlist (no owner id).
 - Clerk remains available (email code, GitHub, GitLab). Guest is an additional door, not a replacement.
-- Gateway fan-out for guests is optional in v1. HTTP CRUD is the requirement.
+- Gateway fan-out for disposable sessions is implemented: `mnj_anon_…` tokens are looked up in Turso and hub-keyed by principal id.
 
 Out of this slice: recovery codes, Clerk linking, invites, queries, memos, unique usernames, export. The intended next shape is a 7-day street username+password (Random creds) plus Clerk GitHub/GitLab for a real diary, with a full download of the user’s data; see [`accounts.md`](./accounts.md).
 

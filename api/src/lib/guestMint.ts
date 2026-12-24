@@ -73,6 +73,32 @@ export async function recordStreetLoginFailure(
   );
 }
 
+export async function assertStreetLoginFailureAllowed(
+  envBindings: EnvBindings,
+  clientIp: string,
+  username: string,
+): Promise<void> {
+  const env = getEnv(envBindings);
+  if (!hasRedisConfig(env) && env.APP_ENV === "test") return;
+  const copy = {
+    unavailable: "Disposable login is temporarily unavailable.",
+    limited: "Too many sign-in attempts. Try again later.",
+    span: "redis.disposable_login",
+    log: "disposable_login_limit_failed",
+  };
+  if (!hasRedisConfig(env)) {
+    throw new AppError(503, "internal_error", copy.unavailable);
+  }
+  const key = `disposable-login-fail:${await hashToken(`${username}\0${clientIp || "unknown"}`)}`;
+  const count = await readLimit(env, key, copy.span, copy.log);
+  if (count === undefined) {
+    throw new AppError(503, "internal_error", copy.unavailable);
+  }
+  if (count >= STREET_LOGIN_USERNAME_LIMIT) {
+    throw new AppError(429, "rate_limited", copy.limited);
+  }
+}
+
 async function assertLimit(
   envBindings: EnvBindings,
   key: string,
@@ -100,6 +126,44 @@ async function incrementLimit(
   span: string,
   log: string,
 ): Promise<number | undefined> {
+  return redisPipeline(
+    env,
+    [
+      ["INCR", key],
+      ["EXPIRE", key, String(GUEST_MINT_WINDOW_SECONDS), "NX"],
+    ],
+    span,
+    log,
+    (count) => (typeof count === "number" ? count : undefined),
+  );
+}
+
+async function readLimit(
+  env: AppEnv,
+  key: string,
+  span: string,
+  log: string,
+): Promise<number | undefined> {
+  return redisPipeline(env, [["GET", key]], span, log, parseRedisCount);
+}
+
+function parseRedisCount(result: unknown): number | undefined {
+  if (result === null || result === undefined) return 0;
+  if (typeof result === "number" && Number.isFinite(result)) return result;
+  if (typeof result === "string") {
+    const parsed = Number.parseInt(result, 10);
+    return Number.isFinite(parsed) ? parsed : 0;
+  }
+  return 0;
+}
+
+async function redisPipeline(
+  env: AppEnv,
+  commands: string[][],
+  span: string,
+  log: string,
+  readCount: (result: unknown) => number | undefined,
+): Promise<number | undefined> {
   const baseUrl = env.UPSTASH_REDIS_REST_URL?.replace(/\/$/, "");
   const token = env.UPSTASH_REDIS_REST_TOKEN;
   if (!baseUrl || !token) return undefined;
@@ -112,10 +176,7 @@ async function incrementLimit(
           Authorization: `Bearer ${token}`,
           "Content-Type": "application/json",
         },
-        body: JSON.stringify([
-          ["INCR", key],
-          ["EXPIRE", key, String(GUEST_MINT_WINDOW_SECONDS), "NX"],
-        ]),
+        body: JSON.stringify(commands),
         signal: AbortSignal.timeout(REDIS_TIMEOUT_MS),
       }),
     );
@@ -124,8 +185,7 @@ async function incrementLimit(
       return undefined;
     }
     const body = (await response.json()) as Array<{ result?: unknown }>;
-    const count = body[0]?.result;
-    return typeof count === "number" ? count : undefined;
+    return readCount(body[0]?.result);
   } catch (error) {
     logApi("warn", log, {
       errorName: error instanceof Error ? error.name : "Error",

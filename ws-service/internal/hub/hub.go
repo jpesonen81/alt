@@ -12,8 +12,9 @@ import (
 
 const writeTimeout = 5 * time.Second
 
-// Hub is a thread-safe registry of WebSocket connections keyed by Clerk user ID.
-// A user may have multiple connections (for example, several browser tabs).
+// Hub is a thread-safe registry of WebSocket connections keyed by Clerk user ID
+// or disposable principal ID. A user may have multiple connections (for example,
+// several browser tabs).
 type Hub struct {
 	mu      sync.RWMutex
 	clients map[string]map[*websocket.Conn]struct{}

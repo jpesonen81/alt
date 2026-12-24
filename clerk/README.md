@@ -12,7 +12,7 @@ The repo overview is [`../README.md`](../README.md). The Worker verifies Clerk t
 
 - The frontend uses `@clerk/clerk-js` when `VITE_CLERK_PUBLISHABLE_KEY` is set. Without that key, demo sign-in stays local.
 - The Worker verifies Clerk `Authorization: Bearer <token>` with `CLERK_SECRET_KEY` and maps `sub` to an internal principal. Guest sessions are Worker-issued and do not use Clerk.
-- The WebSocket gateway verifies `GET /ws?token=<clerk_jwt>` with the same Clerk secret.
+- The WebSocket gateway verifies `GET /ws?token=<clerk_jwt>` with the same Clerk secret. Disposable sockets present a Worker `mnj_anon_…` session instead; the gateway looks that hash up in Turso and does not use Clerk for those tokens.
 - The Clerk development instance offers email code, GitHub, and GitLab. Google is not a sign-in option.
 - Diary sign-in and sign-up stay on the frontend origin. `/sign-up` mounts Clerk sign-up, and fallback redirects return to `/`.
 - The Clerk instance allowlists `https://munjuttu-frontend.munjuttu.workers.dev`, `http://localhost:5173`, and `http://127.0.0.1:5173` as redirect URLs and allowed origins.

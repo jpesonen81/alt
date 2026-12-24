@@ -90,7 +90,7 @@ Random creds without create/login rate limits is a bot farm. Do not open that do
 
 Street credentials already mint a Worker session. HTTP diary CRUD does not need GitHub. Neither do WebSockets.
 
-The gateway today verifies **Clerk JWTs only**. That is an implementation leftover, not a law of physics. Queries and live diary events need a socket the gateway trusts, keyed by the same owner id the Worker already knows. A street user presents the Worker session (or a short-lived gateway token the Worker issued after checking the password). Linked users can keep presenting a Clerk JWT, or both doors can exchange for the same Worker-issued socket token so `ws-service` has one verifier.
+The gateway verifies Clerk JWTs and hashed Worker disposable sessions (`mnj_anon_…`). Live diary events for disposable writers already target the principal id. Queries still need the hub generalized to principal id for both doors. Linked users keep presenting a Clerk JWT; disposable users present the Worker session. A later token-exchange could give `ws-service` one verifier.
 
 Do not send the street password, the long-lived random-creds secret, or a Clerk refresh token as the WebSocket password. Do not put OAuth in front of queries “because sockets.” GitHub stays the *keep this diary* door, not the *may query* door. Queries are WebSocket only; see [`realtime-queries.md`](./realtime-queries.md).
 

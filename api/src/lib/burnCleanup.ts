@@ -1,5 +1,6 @@
 import { createBlobStore } from "./blob";
 import { getEnv, type EnvBindings } from "./env";
+import { logApi } from "./log";
 import { publicPostChangedEvent, publishRealtimeEvents } from "./realtime";
 import type { BurnedPrincipal } from "../db/principals";
 
@@ -42,11 +43,18 @@ async function runBurnCleanup(
   cleanup: { blobKeys: string[]; publicEntryIds: string[] },
 ): Promise<void> {
   const env = getEnv(envBindings);
-  if (cleanup.blobKeys.length > 0 && (env.APP_ENV === "test" || env.UPSTASH_BLOB_TOKEN)) {
-    try {
-      await createBlobStore(env).del(cleanup.blobKeys);
-    } catch {
-      // Best-effort: the Turso row is already gone.
+  if (cleanup.blobKeys.length > 0) {
+    if (env.APP_ENV !== "test" && !env.UPSTASH_BLOB_TOKEN) {
+      logApi("warn", "burn_blob_cleanup_skipped", { count: cleanup.blobKeys.length });
+    } else {
+      try {
+        await createBlobStore(env).del(cleanup.blobKeys);
+      } catch (error) {
+        logApi("warn", "burn_blob_cleanup_failed", {
+          count: cleanup.blobKeys.length,
+          errorName: error instanceof Error ? error.name : "Error",
+        });
+      }
     }
   }
   if (cleanup.publicEntryIds.length > 0) {

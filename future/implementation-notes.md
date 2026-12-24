@@ -73,11 +73,10 @@ The largest hidden cost is not token generation. It is making authentication, ow
 
 ### Realtime gateway
 
-- `ws-service/internal/auth/clerk.go` verifies Clerk JWTs only.
-- `ws-service/internal/hub/hub.go` currently keys connections by Clerk user ID. The target is the same internal principal ID used by the API and database.
+- `ws-service/internal/auth/clerk.go` verifies Clerk JWTs. Disposable `mnj_anon_…` tokens are hashed and looked up in Turso (`internal/db/session.go`).
+- `ws-service/internal/hub/hub.go` keys Clerk sockets by Clerk user ID and disposable sockets by principal ID, matching Worker `ENTRY_CHANGED` targeting. Unifying the hub on principal ID for both doors is still later.
 - `ws-service/cmd/server/main.go` reads inbound socket messages but does not implement query frames.
-- `frontend/src/lib/realtime.ts` obtains tokens and reconnects, but its token provider currently assumes Clerk sessions.
-- Anonymous sessions need a verified token exchange and a gateway validation strategy before realtime access can work.
+- `frontend/src/lib/realtime.ts` reconnects with a Clerk JWT or the stored disposable session token.
 
 ### Public and private data
 

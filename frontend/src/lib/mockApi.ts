@@ -27,6 +27,7 @@ import type {
   DisposableRegistration,
   Visibility,
 } from "./api";
+import { createDiaryArchive } from "./export";
 import { MAX_IMAGE_BYTES, MAX_IMAGES_PER_ENTRY } from "./image";
 import { isValidUsername, normalizeUsername } from "./username";
 
@@ -403,7 +404,7 @@ export function createMockApiClient(options: MockApiOptions = {}): MockApiClient
         burnMockDisposable();
         throw new ApiError(401, "unauthorized", "invalid username or password");
       }
-      if (!stored || stored !== password) {
+      if (stored === undefined || stored !== password) {
         throw new ApiError(401, "unauthorized", "invalid username or password");
       }
       mockAccount = {
@@ -424,11 +425,7 @@ export function createMockApiClient(options: MockApiOptions = {}): MockApiClient
     registerDisposableSession: async (username, password): Promise<DisposableRegistration> => {
       await wait();
       const name = normalizeUsername(username);
-      if (
-        !isValidUsername(name) ||
-        password.length < 8 ||
-        password.length > 128
-      ) {
+      if (!isValidUsername(name)) {
         throw new ApiError(400, "validation_error", "Choose a valid username and password.");
       }
       if (streetPasswords.has(name)) {
@@ -484,6 +481,23 @@ export function createMockApiClient(options: MockApiOptions = {}): MockApiClient
       await wait();
     },
 
+    exportDiary: async (): Promise<Blob> => {
+      await wait();
+      if (isExpiredDisposableAccount()) {
+        burnMockDisposable();
+        throw new ApiError(401, "unauthorized", "Invalid or expired authentication token.");
+      }
+      const images = new Map<string, Blob>();
+      for (const entry of entries) {
+        for (const attachment of entry.attachments) {
+          const image = await getImage(attachment.id);
+          if (!image) throw new ApiError(404, "not_found", "Image not found.");
+          images.set(attachment.id, image);
+        }
+      }
+      return createDiaryArchive(entries, images);
+    },
+
     listEntries: async (listOptions: ListEntriesOptions = {}): Promise<EntryListResponse> => {
       await wait();
       if (isExpiredDisposableAccount()) {
@@ -537,6 +551,9 @@ export function createMockApiClient(options: MockApiOptions = {}): MockApiClient
 
     listPublicPosts: async (listOptions: ListEntriesOptions = {}): Promise<PublicPostListResponse> => {
       await wait();
+      if (isExpiredDisposableAccount()) {
+        burnMockDisposable();
+      }
       const publicPosts = sortEntries(entries)
         .filter((entry) => entry.visibility === "public")
         .sort((a, b) =>

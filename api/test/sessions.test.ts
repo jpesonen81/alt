@@ -19,7 +19,7 @@ import { createEntryForUser } from "../src/db/entries";
 import { attachments, entries, principals, sessions } from "../src/db/schema";
 import { createBlobStore, resetTestBlobStore } from "../src/lib/blob";
 import { createGuestToken, GUEST_TOKEN_PREFIX, hashToken } from "../src/lib/guestToken";
-import { MAX_STREET_LOGIN_JSON_BODY_BYTES, MAX_STREET_PASSWORD_LENGTH } from "../src/lib/password";
+import { MAX_STREET_LOGIN_JSON_BODY_BYTES } from "../src/lib/password";
 import { WEBP_MEDIA_TYPE } from "../src/lib/attachmentLimits";
 
 const ENV = {
@@ -409,14 +409,33 @@ describe("disposable accounts", () => {
     expect(((await response.json()) as ErrorResponse).error.code).toBe("payload_too_large");
   });
 
-  it("rejects a disposable password that is too long without treating it as a valid login", async () => {
-    const minted = await createGuest();
-    const response = await guestRequest("POST", "/api/sessions/disposable", undefined, {
-      username: minted.username,
-      password: "x".repeat(MAX_STREET_PASSWORD_LENGTH + 1),
+  it("accepts an empty password by storing a hidden secret the user cannot replay", async () => {
+    const empty = await guestRequest("POST", "/api/sessions/disposable/register", undefined, {
+      username: "short-pass-one",
+      password: "",
     });
-    expect(response.status).toBe(401);
-    expect(((await response.json()) as ErrorResponse).error.message).toBe("invalid username or password");
+    expect(empty.status).toBe(201);
+    const emptySession = (await empty.json()) as GuestSessionResponse;
+    expect(emptySession).not.toHaveProperty("password");
+    const diary = await guestRequest("GET", "/api/entries", emptySession.token);
+    expect(diary.status).toBe(200);
+
+    const emptyLogin = await guestRequest("POST", "/api/sessions/disposable", undefined, {
+      username: "short-pass-one",
+      password: "",
+    });
+    expect(emptyLogin.status).toBe(401);
+
+    const short = await guestRequest("POST", "/api/sessions/disposable/register", undefined, {
+      username: "short-pass-two",
+      password: "x",
+    });
+    expect(short.status).toBe(201);
+    const shortLogin = await guestRequest("POST", "/api/sessions/disposable", undefined, {
+      username: "short-pass-two",
+      password: "x",
+    });
+    expect(shortLogin.status).toBe(201);
   });
 
   it("rate-limits disposable login when Redis says the IP is over the cap", async () => {
@@ -448,6 +467,39 @@ describe("disposable accounts", () => {
     vi.unstubAllGlobals();
   });
 
+  it("rate-limits disposable login when the username and IP failure cap is already reached", async () => {
+    const fetchMock = vi.fn(async (_input: RequestInfo | URL, init?: RequestInit) => {
+      const payload = JSON.parse(String(init?.body)) as string[][];
+      if (payload[0]?.[0] === "INCR") {
+        return new Response(JSON.stringify([{ result: 1 }, { result: 1 }]), { status: 200 });
+      }
+      return new Response(JSON.stringify([{ result: 10 }]), { status: 200 });
+    });
+    vi.stubGlobal("fetch", fetchMock);
+    const limited = {
+      ...ENV,
+      APP_ENV: "production",
+      UPSTASH_REDIS_REST_URL: "https://redis.example.upstash.io",
+      UPSTASH_REDIS_REST_TOKEN: "redis-token",
+    };
+    const response = await app.request(
+      "http://localhost/api/sessions/disposable",
+      {
+        method: "POST",
+        headers: {
+          "Content-Type": "application/json",
+          "CF-Connecting-IP": "203.0.113.9",
+        },
+        body: JSON.stringify({ username: "misty-mink-14", password: "abcdefgh" }),
+      },
+      limited,
+    );
+    expect(response.status).toBe(429);
+    expect(((await response.json()) as ErrorResponse).error.code).toBe("rate_limited");
+    expect(fetchMock).toHaveBeenCalledTimes(2);
+    vi.unstubAllGlobals();
+  });
+
   it("counts failed disposable logins per name and IP, not successful ones", async () => {
     const minted = await createGuest();
     const fetchMock = vi.fn(async () =>
@@ -474,7 +526,7 @@ describe("disposable accounts", () => {
       limited,
     );
     expect(ok.status).toBe(201);
-    expect(fetchMock).toHaveBeenCalledTimes(1);
+    expect(fetchMock).toHaveBeenCalledTimes(2);
 
     const wrong = await app.request(
       "http://localhost/api/sessions/disposable",
@@ -489,7 +541,7 @@ describe("disposable accounts", () => {
       limited,
     );
     expect(wrong.status).toBe(401);
-    expect(fetchMock).toHaveBeenCalledTimes(3);
+    expect(fetchMock).toHaveBeenCalledTimes(5);
     vi.unstubAllGlobals();
   });
 });
@@ -632,6 +684,33 @@ describe("disposable inactivity and mention-burn", () => {
     expect(response.status).toBe(200);
     expect((await response.json()) as { items: unknown[] }).toEqual({ items: [], nextCursor: null });
     expect(await db.select().from(principals).where(eq(principals.username, minted.username!))).toEqual([]);
+  });
+
+  it("fills the public feed with living posts after skipping expired authors", async () => {
+    const expired = await createGuest();
+    for (const title of ["Expired one", "Expired two"]) {
+      const created = await guestRequest("POST", "/api/entries", expired.token, {
+        title,
+        body: "Should not fill the page",
+        visibility: "public",
+      });
+      expect(created.status).toBe(201);
+    }
+    const living = await createGuest();
+    const kept = await guestRequest("POST", "/api/entries", living.token, {
+      title: "Still here",
+      body: "Living author",
+      visibility: "public",
+    });
+    expect(kept.status).toBe(201);
+    const keptPost = (await kept.json()) as EntryResponse;
+    await expireUsername(expired.username);
+
+    const response = await guestRequest("GET", "/api/posts?limit=1");
+    expect(response.status).toBe(200);
+    const page = (await response.json()) as { items: { id: string; title: string }[]; nextCursor: string | null };
+    expect(page.items).toEqual([expect.objectContaining({ id: keptPost.id, title: "Still here" })]);
+    expect(await db.select().from(principals).where(eq(principals.username, expired.username!))).toEqual([]);
   });
 
   it("deletes blob objects after a mention-burn", async () => {

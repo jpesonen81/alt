@@ -11,14 +11,16 @@ import { scheduleBurnCleanup } from "../lib/burnCleanup";
 import { getEnv, type EnvBindings } from "../lib/env";
 import { AppError } from "../lib/errors";
 import { getBearerToken } from "../lib/clerk";
-import { assertStreetLoginAllowed, assertStreetMintAllowed, recordStreetLoginFailure, streetClientIp } from "../lib/guestMint";
+import {
+  assertStreetLoginAllowed,
+  assertStreetLoginFailureAllowed,
+  assertStreetMintAllowed,
+  recordStreetLoginFailure,
+  streetClientIp,
+} from "../lib/guestMint";
 import { hashToken, isGuestToken } from "../lib/guestToken";
 import { parseCappedJsonBody } from "../lib/jsonBody";
-import {
-  MAX_STREET_LOGIN_JSON_BODY_BYTES,
-  MAX_STREET_PASSWORD_LENGTH,
-  MIN_STREET_PASSWORD_LENGTH,
-} from "../lib/password";
+import { MAX_STREET_LOGIN_JSON_BODY_BYTES } from "../lib/password";
 import { isMissingSchemaError } from "../lib/schemaErrors";
 import { isValidUsername, normalizeUsername } from "../lib/username";
 import type { AuthVariables } from "../middleware/auth";
@@ -85,18 +87,10 @@ async function registerDisposable(c: {
     throw new AppError(400, "validation_error", "Unexpected registration field.");
   }
   const username = typeof record.username === "string" ? normalizeUsername(record.username) : "";
-  const password = typeof record.password === "string" ? record.password : "";
-  if (
-    !isValidUsername(username) ||
-    password.length < MIN_STREET_PASSWORD_LENGTH ||
-    password.length > MAX_STREET_PASSWORD_LENGTH
-  ) {
-    throw new AppError(
-      400,
-      "validation_error",
-      `Username must be 3-32 characters and password must be ${MIN_STREET_PASSWORD_LENGTH}-${MAX_STREET_PASSWORD_LENGTH} characters.`,
-    );
+  if (typeof record.password !== "string" || !isValidUsername(username)) {
+    throw new AppError(400, "validation_error", "Username must be 3-32 characters.");
   }
+  const password = record.password;
 
   try {
     const created = await withDb(env, (db) => registerDisposableSession(db, username, password));
@@ -144,15 +138,10 @@ async function loginDisposable(c: {
   const record = body as Record<string, unknown>;
   const username = typeof record.username === "string" ? normalizeUsername(record.username) : "";
   const password = typeof record.password === "string" ? record.password : "";
-  if (
-    !username ||
-    !password ||
-    !isValidUsername(username) ||
-    password.length > MAX_STREET_PASSWORD_LENGTH
-  ) {
-    if (username && isValidUsername(username)) {
-      await recordStreetLoginFailure(env, ip, username);
-    }
+  if (username && isValidUsername(username)) {
+    await assertStreetLoginFailureAllowed(env, ip, username);
+  }
+  if (!username || !isValidUsername(username)) {
     throw new AppError(401, "unauthorized", INVALID_STREET_LOGIN);
   }
 

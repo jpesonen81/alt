@@ -194,6 +194,7 @@ export type ApiClient = {
   getAccount: () => Promise<AccountProfile>;
   claimUsername: (username: string) => Promise<AccountProfile>;
   revokeCurrentSession: (token?: string) => Promise<void>;
+  exportDiary: () => Promise<Blob>;
   listEntries: (options?: ListEntriesOptions) => Promise<EntryListResponse>;
   getEntry: (id: string) => Promise<Entry>;
   getRandomPersonalPost: () => Promise<Entry | null>;
@@ -424,6 +425,11 @@ export function createApiClient(config: ApiClientConfig): ApiClient {
       request<AccountProfile>("PUT", "/api/me/username", { json: { username } }),
     revokeCurrentSession: (token?: string) =>
       request<void>("DELETE", "/api/sessions/current", token ? { token } : {}),
+
+    exportDiary: async () => {
+      const response = await authorizedFetch("GET", "/api/export");
+      return response.blob();
+    },
 
     listEntries: async (options = {}) => {
       const params = new URLSearchParams();

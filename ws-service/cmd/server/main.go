@@ -8,6 +8,7 @@ import (
 	"net/http"
 	"os"
 	"os/signal"
+	"strings"
 	"syscall"
 	"time"
 
@@ -79,6 +80,7 @@ func main() {
 	observe.LogInfo(ctx, "ws_gateway_started")
 
 	verifier := auth.NewVerifier(cfg.ClerkSecretKey)
+	sessions := db.NewStore(sqlDB)
 	mux := http.NewServeMux()
 	mux.HandleFunc("/healthz", func(w http.ResponseWriter, _ *http.Request) {
 		w.WriteHeader(http.StatusOK)
@@ -87,7 +89,7 @@ func main() {
 	sentryHandler := sentryhttp.New(sentryhttp.Options{
 		Repanic: true,
 	})
-	mux.Handle("/ws", sentryHandler.Handle(wsHandler(cfg, verifier, h)))
+	mux.Handle("/ws", sentryHandler.Handle(wsHandler(cfg, verifier, sessions, h)))
 
 	srv := &http.Server{
 		Addr:              ":" + cfg.Port,
@@ -126,7 +128,40 @@ func fatal(stage string, err error) {
 	log.Fatalf("%s: %v", stage, err)
 }
 
-func wsHandler(cfg *config.Config, verifier *auth.Verifier, h *hub.Hub) http.HandlerFunc {
+var (
+	errUnauthorized = errors.New("unauthorized")
+	errSessionStore = errors.New("session store unavailable")
+)
+
+func authenticateSocket(ctx context.Context, token string, verifier *auth.Verifier, guests auth.GuestLookup) (string, error) {
+	token = strings.TrimSpace(token)
+	if token == "" {
+		return "", errUnauthorized
+	}
+	if auth.IsGuestToken(token) {
+		if guests == nil {
+			return "", errUnauthorized
+		}
+		userID, err := guests.Lookup(ctx, token)
+		if err != nil {
+			if errors.Is(err, db.ErrInvalidSession) {
+				return "", errUnauthorized
+			}
+			return "", fmt.Errorf("%w: %w", errSessionStore, err)
+		}
+		if userID == "" {
+			return "", errUnauthorized
+		}
+		return userID, nil
+	}
+	userID, err := verifier.Verify(ctx, token)
+	if err != nil {
+		return "", errUnauthorized
+	}
+	return userID, nil
+}
+
+func wsHandler(cfg *config.Config, verifier *auth.Verifier, guests auth.GuestLookup, h *hub.Hub) http.HandlerFunc {
 	return func(w http.ResponseWriter, r *http.Request) {
 		token := r.URL.Query().Get("token")
 		if token == "" {
@@ -135,8 +170,14 @@ func wsHandler(cfg *config.Config, verifier *auth.Verifier, h *hub.Hub) http.Han
 			return
 		}
 
-		userID, err := verifier.Verify(r.Context(), token)
+		userID, err := authenticateSocket(r.Context(), token, verifier, guests)
 		if err != nil {
+			if errors.Is(err, errSessionStore) {
+				observe.CaptureWarning(r.Context(), err)
+				observe.LogWarnReason(r.Context(), "ws_auth_rejected", "session_lookup_failed")
+				http.Error(w, "service unavailable", http.StatusServiceUnavailable)
+				return
+			}
 			observe.LogWarnReason(r.Context(), "ws_auth_rejected", "invalid_token")
 			http.Error(w, "unauthorized", http.StatusUnauthorized)
 			return

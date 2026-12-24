@@ -29,12 +29,32 @@ export default function PublicFeed(props: Props) {
   const [error, setError] = createSignal<string | null>(null);
   let request = 0;
 
+  const fillLivingPage = async (
+    client: ApiClient,
+    cursor: string | null,
+    existing: PublicPost[],
+  ) => {
+    let added: PublicPost[] = [];
+    let next = cursor;
+    let hops = 0;
+    do {
+      const result = await client.listPublicPosts({
+        limit: 20,
+        ...(next ? { cursor: next } : {}),
+      });
+      added = [...added, ...result.items];
+      next = result.nextCursor;
+      hops += 1;
+    } while (added.length === 0 && next && hops < 8);
+    return { items: [...existing, ...added], nextCursor: next };
+  };
+
   const loadFirst = async (client: ApiClient) => {
     const requestId = ++request;
     setLoading(true);
     setError(null);
     try {
-      const result = await client.listPublicPosts({ limit: 20 });
+      const result = await fillLivingPage(client, null, []);
       if (requestId !== request) return;
       setPosts(result.items);
       setNextCursor(result.nextCursor);
@@ -62,9 +82,9 @@ export default function PublicFeed(props: Props) {
     setLoading(true);
     setError(null);
     try {
-      const result = await props.api.listPublicPosts({ limit: 20, cursor });
+      const result = await fillLivingPage(props.api, cursor, posts());
       if (requestId !== request) return;
-      setPosts((current) => [...current, ...result.items]);
+      setPosts(result.items);
       setNextCursor(result.nextCursor);
     } catch (reason) {
       if (requestId === request) setError(errorMessage(reason));
@@ -88,7 +108,7 @@ export default function PublicFeed(props: Props) {
       <Show when={error()}>
         {(message) => <p class="error-note" role="alert">{message()}</p>}
       </Show>
-      <Show when={!loading() && posts().length === 0 && !error()}>
+      <Show when={!loading() && posts().length === 0 && !error() && !nextCursor()}>
         <p class="status-note" role="status">No public posts yet. Check back soon.</p>
       </Show>
       <ul class="public-feed-list">

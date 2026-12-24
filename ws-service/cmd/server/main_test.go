@@ -1,14 +1,28 @@
 package main
 
 import (
+	"context"
+	"errors"
 	"net/http"
 	"net/http/httptest"
 	"testing"
 
 	"github.com/jpesonen81/alt/ws-service/internal/auth"
 	"github.com/jpesonen81/alt/ws-service/internal/config"
+	"github.com/jpesonen81/alt/ws-service/internal/db"
 	"github.com/jpesonen81/alt/ws-service/internal/hub"
 )
+
+type fakeGuestLookup struct {
+	token  string
+	userID string
+	err    error
+}
+
+func (f *fakeGuestLookup) Lookup(_ context.Context, token string) (string, error) {
+	f.token = token
+	return f.userID, f.err
+}
 
 func TestHealthzOK(t *testing.T) {
 	mux := http.NewServeMux()
@@ -27,7 +41,7 @@ func TestHealthzOK(t *testing.T) {
 
 func TestWSMissingTokenUnauthorized(t *testing.T) {
 	cfg := &config.Config{AllowedOrigins: []string{"http://localhost:5173"}}
-	handler := wsHandler(cfg, auth.NewVerifier("sk_test_dummy"), hub.New())
+	handler := wsHandler(cfg, auth.NewVerifier("sk_test_dummy"), nil, hub.New())
 
 	req := httptest.NewRequest(http.MethodGet, "/ws", nil)
 	rec := httptest.NewRecorder()
@@ -39,12 +53,100 @@ func TestWSMissingTokenUnauthorized(t *testing.T) {
 
 func TestWSInvalidTokenUnauthorized(t *testing.T) {
 	cfg := &config.Config{AllowedOrigins: []string{"http://localhost:5173"}}
-	handler := wsHandler(cfg, auth.NewVerifier("sk_test_dummy"), hub.New())
+	handler := wsHandler(cfg, auth.NewVerifier("sk_test_dummy"), nil, hub.New())
 
 	req := httptest.NewRequest(http.MethodGet, "/ws?token=not-a-jwt", nil)
 	rec := httptest.NewRecorder()
 	handler.ServeHTTP(rec, req)
 	if rec.Code != http.StatusUnauthorized {
 		t.Fatalf("status = %d, want 401", rec.Code)
+	}
+}
+
+func TestWSGuestTokenInvalidUnauthorized(t *testing.T) {
+	cfg := &config.Config{AllowedOrigins: []string{"http://localhost:5173"}}
+	guests := &fakeGuestLookup{err: db.ErrInvalidSession}
+	handler := wsHandler(cfg, auth.NewVerifier("sk_test_dummy"), guests, hub.New())
+
+	req := httptest.NewRequest(http.MethodGet, "/ws?token=mnj_anon_missing", nil)
+	rec := httptest.NewRecorder()
+	handler.ServeHTTP(rec, req)
+	if rec.Code != http.StatusUnauthorized {
+		t.Fatalf("status = %d, want 401", rec.Code)
+	}
+	if guests.token != "mnj_anon_missing" {
+		t.Fatalf("lookup token = %q", guests.token)
+	}
+}
+
+func TestWSGuestTokenStoreFailureUnavailable(t *testing.T) {
+	cfg := &config.Config{AllowedOrigins: []string{"http://localhost:5173"}}
+	guests := &fakeGuestLookup{err: errors.New("turso down")}
+	handler := wsHandler(cfg, auth.NewVerifier("sk_test_dummy"), guests, hub.New())
+
+	req := httptest.NewRequest(http.MethodGet, "/ws?token=mnj_anon_x", nil)
+	rec := httptest.NewRecorder()
+	handler.ServeHTTP(rec, req)
+	if rec.Code != http.StatusServiceUnavailable {
+		t.Fatalf("status = %d, want 503", rec.Code)
+	}
+}
+
+func TestAuthenticateSocketGuestToken(t *testing.T) {
+	guests := &fakeGuestLookup{userID: "prin_1"}
+	id, err := authenticateSocket(context.Background(), "mnj_anon_abc", auth.NewVerifier("sk_test_dummy"), guests)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if id != "prin_1" {
+		t.Fatalf("id = %q", id)
+	}
+	if guests.token != "mnj_anon_abc" {
+		t.Fatalf("lookup token = %q", guests.token)
+	}
+}
+
+func TestAuthenticateSocketGuestTokenTrimmed(t *testing.T) {
+	guests := &fakeGuestLookup{userID: "prin_1"}
+	id, err := authenticateSocket(context.Background(), "  mnj_anon_abc  ", auth.NewVerifier("sk_test_dummy"), guests)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if id != "prin_1" {
+		t.Fatalf("id = %q", id)
+	}
+}
+
+func TestAuthenticateSocketGuestMissingLookup(t *testing.T) {
+	_, err := authenticateSocket(context.Background(), "mnj_anon_abc", auth.NewVerifier("sk_test_dummy"), nil)
+	if !errors.Is(err, errUnauthorized) {
+		t.Fatalf("err = %v, want unauthorized", err)
+	}
+}
+
+func TestAuthenticateSocketGuestRevokedOrExpired(t *testing.T) {
+	guests := &fakeGuestLookup{err: db.ErrInvalidSession}
+	_, err := authenticateSocket(context.Background(), "mnj_anon_abc", auth.NewVerifier("sk_test_dummy"), guests)
+	if !errors.Is(err, errUnauthorized) {
+		t.Fatalf("err = %v, want unauthorized", err)
+	}
+}
+
+func TestAuthenticateSocketGuestEmptyUserID(t *testing.T) {
+	guests := &fakeGuestLookup{userID: ""}
+	_, err := authenticateSocket(context.Background(), "mnj_anon_abc", auth.NewVerifier("sk_test_dummy"), guests)
+	if !errors.Is(err, errUnauthorized) {
+		t.Fatalf("err = %v, want unauthorized", err)
+	}
+}
+
+func TestAuthenticateSocketClerkJWTDoesNotUseGuestLookup(t *testing.T) {
+	guests := &fakeGuestLookup{userID: "should-not-run"}
+	_, err := authenticateSocket(context.Background(), "not-a-jwt", auth.NewVerifier("sk_test_dummy"), guests)
+	if !errors.Is(err, errUnauthorized) {
+		t.Fatalf("err = %v, want unauthorized", err)
+	}
+	if guests.token != "" {
+		t.Fatalf("guest lookup ran with %q", guests.token)
 	}
 }

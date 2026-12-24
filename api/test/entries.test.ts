@@ -438,6 +438,23 @@ describe("public post routes", () => {
     });
   });
 
+  it("hides public posts whose owner is already gone", async () => {
+    await createEntryForUser(db, "ghost_1", {
+      ...entryInput("entry_orphan", "2026-01-02T00:00:00.000Z"),
+      visibility: "public",
+      publishedAt: "2026-01-02T00:00:00.000Z",
+    });
+
+    const listed = await app.request("http://localhost/api/posts", {}, ENV);
+    expect(listed.status).toBe(200);
+    expect(((await listed.json()) as { items: { id: string }[] }).items.some((post) => post.id === "entry_orphan")).toBe(
+      false,
+    );
+
+    const missing = await app.request("http://localhost/api/posts/entry_orphan", {}, ENV);
+    expect(missing.status).toBe(404);
+  });
+
   it("hides private entries on the public post route", async () => {
     const createdResponse = await apiRequest("POST", "/api/entries", "user_1", {
       title: "Secret",

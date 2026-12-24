@@ -10,7 +10,7 @@ import {
   listAttachmentsForEntry,
   toAttachmentSummary,
 } from "../db/attachments";
-import { touchDisposableExpiry } from "../db/principals";
+import { getPrincipal, touchDisposableExpiry } from "../db/principals";
 import {
   createEntryForUser,
   deleteEntryForUser,
@@ -93,13 +93,27 @@ function realtimeOwnerId(clerkUserId: string | undefined, principalId: string): 
   return clerkUserId ?? principalId;
 }
 
+async function requireExistingPrincipal(
+  db: Pick<EntryDatabase, "select">,
+  principalId: string,
+): Promise<void> {
+  const principal = await getPrincipal(db, principalId);
+  if (!principal) {
+    throw new AppError(401, "unauthorized", "Invalid or expired authentication token.");
+  }
+}
+
 async function slideDisposableClock(
-  db: EntryDatabase,
+  db: Pick<EntryDatabase, "update">,
   principalId: string,
   authKind: string,
 ): Promise<void> {
   if (authKind !== "disposable") return;
-  await touchDisposableExpiry(db, principalId);
+  try {
+    await touchDisposableExpiry(db, principalId);
+  } catch {
+    // Best-effort: the diary write already succeeded.
+  }
 }
 
 async function publishEntryChange(
@@ -147,18 +161,21 @@ entryRoutes.post("/", async (c) => {
   const principalId = c.get("principalId");
   const clerkUserId = c.get("clerkUserId");
   const entry = await withDb(getEnv(c.env), async (db) => {
-    const created = await createEntryForUser(db, principalId, {
-      id: createEntryId(),
-      title: input.title,
-      body: input.body,
-      ...(input.mood === undefined ? {} : { mood: input.mood }),
-      visibility: input.visibility ?? "private",
-      publishedAt: input.visibility === "public" ? now : null,
-      createdAt: now,
-      updatedAt: now,
+    return db.transaction(async (tx) => {
+      await requireExistingPrincipal(tx, principalId);
+      const created = await createEntryForUser(tx, principalId, {
+        id: createEntryId(),
+        title: input.title,
+        body: input.body,
+        ...(input.mood === undefined ? {} : { mood: input.mood }),
+        visibility: input.visibility ?? "private",
+        publishedAt: input.visibility === "public" ? now : null,
+        createdAt: now,
+        updatedAt: now,
+      });
+      await slideDisposableClock(tx, principalId, c.get("authKind"));
+      return created;
     });
-    await slideDisposableClock(db, principalId, c.get("authKind"));
-    return created;
   });
   await publishRealtimeEvents(c.env, [
     entryChangedEvent(realtimeOwnerId(clerkUserId, principalId), entry.id, "created"),
@@ -186,14 +203,16 @@ entryRoutes.post("/:id/attachments", async (c) => {
   const createdAt = isoTimestamp();
 
   const created = await withDb(env, async (db) => {
+    await requireExistingPrincipal(db, principalId);
     const entry = await getEntryOrThrow(db, entryId, principalId);
     const count = await countAttachmentsForEntry(db, entry.id);
     if (count >= MAX_ATTACHMENTS_PER_ENTRY) {
       throw new AppError(400, "validation_error", `An entry can have at most ${MAX_ATTACHMENTS_PER_ENTRY} images.`);
     }
     await blob.put(blobKey, bytes, WEBP_MEDIA_TYPE);
+    let attachment;
     try {
-      const attachment = await createAttachment(db, {
+      attachment = await createAttachment(db, {
         id: attachmentId,
         ownerPrincipalId: principalId,
         entryId: entry.id,
@@ -203,12 +222,12 @@ entryRoutes.post("/:id/attachments", async (c) => {
         byteSize: bytes.byteLength,
         createdAt,
       });
-      await slideDisposableClock(db, principalId, c.get("authKind"));
-      return { entry, attachment };
     } catch (error) {
       await blob.del([blobKey]).catch(() => undefined);
       throw error;
     }
+    await slideDisposableClock(db, principalId, c.get("authKind"));
+    return { entry, attachment };
   });
 
   await publishEntryChange(c.env, realtimeOwnerId(clerkUserId, principalId), created.entry, "updated");
@@ -236,6 +255,7 @@ entryRoutes.delete("/:id/attachments/:attachmentId", async (c) => {
   const principalId = c.get("principalId");
   const clerkUserId = c.get("clerkUserId");
   const deleted = await withDb(env, async (db) => {
+    await requireExistingPrincipal(db, principalId);
     const entry = await getEntryOrThrow(db, c.req.param("id"), principalId);
     const attachment = await getAttachmentForEntry(db, entry.id, c.req.param("attachmentId"));
     if (!attachment || attachment.ownerPrincipalId !== principalId) {
@@ -267,6 +287,7 @@ entryRoutes.patch("/:id", async (c) => {
   const principalId = c.get("principalId");
   const clerkUserId = c.get("clerkUserId");
   const { entry, previousVisibility, attachments } = await withDb(getEnv(c.env), async (db) => {
+    await requireExistingPrincipal(db, principalId);
     const current = await getEntryOrThrow(db, c.req.param("id"), principalId);
     const visibility = input.visibility ?? current.visibility;
     const publishedAt =
@@ -311,6 +332,7 @@ entryRoutes.delete("/:id", async (c) => {
   const principalId = c.get("principalId");
   const clerkUserId = c.get("clerkUserId");
   const deleted = await withDb(env, async (db) => {
+    await requireExistingPrincipal(db, principalId);
     const result = await deleteEntryForUser(db, c.req.param("id"), principalId);
     if (result) {
       await slideDisposableClock(db, principalId, c.get("authKind"));
