@@ -41,7 +41,8 @@ api/
       errors.ts              # AppError -> HTTP JSON response mapping
     db/
       schema.ts              # Drizzle schema definitions (entries, attachments)
-      index.ts               # Drizzle client connection (@libsql/client)
+      index.ts               # Drizzle client connection (@libsql/client/web)
+      entries.ts             # owner-scoped entry queries
   test/                      # vitest + Worker/Miniflare route tests
   cloudflare.config.ts
   vite.config.mts
@@ -231,7 +232,7 @@ Planned constraints:
 
 1. **Scaffold `api/`** - Hono + `cf` CLI + TypeScript, env validation, CORS/error/request-id middleware, health routes.
 2. **Auth middleware** - Clerk server verification, derive `clerk_user_id`, reject missing/invalid auth.
-3. **Drizzle + Turso data layer** - schema definition (`db/schema.ts`), client connection (`db/index.ts`), and owner-scoped queries using Drizzle ORM.
+3. **Drizzle + Turso data layer (implemented)** - schema definition (`db/schema.ts`), edge-safe client connection (`db/index.ts`), and owner-scoped queries (`db/entries.ts`).
 4. **Entries CRUD** - `GET/POST/GET/:id/PATCH/:id/DELETE/:id` with validation and ownership checks.
 5. **Redis controls** - rate limiting, create idempotency, recent-list cache/invalidation.
 6. **Tests** - unit tests (validation, keys, ownership, idempotency) and Worker route tests with mocked dependencies; credential-gated integration smoke tests.

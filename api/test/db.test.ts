@@ -1,0 +1,127 @@
+import { readFileSync } from "node:fs";
+import { createClient, type Client } from "@libsql/client";
+import { drizzle } from "drizzle-orm/libsql";
+import { getTableConfig } from "drizzle-orm/sqlite-core/utils";
+import { afterEach, beforeEach, describe, expect, it } from "vitest";
+import type { AppDatabase } from "../src/db";
+import {
+  createEntryForUser,
+  deleteEntryForUser,
+  getEntryForUser,
+  listEntriesForUser,
+  updateEntryForUser,
+  type CreateEntryInput,
+} from "../src/db/entries";
+import { attachments, databaseSchema, entries } from "../src/db/schema";
+
+const schemaSql = readFileSync(new URL("../src/db/schema.sql", import.meta.url).pathname, "utf8");
+
+let client: Client;
+let db: AppDatabase;
+
+beforeEach(async () => {
+  client = createClient({ url: ":memory:" });
+  await client.execute("PRAGMA foreign_keys = ON");
+  await client.executeMultiple(schemaSql);
+  db = drizzle(client, { schema: databaseSchema });
+});
+
+afterEach(() => {
+  client.close();
+});
+
+function entryInput(id: string, createdAt: string): CreateEntryInput {
+  return {
+    id,
+    title: `Title ${id}`,
+    body: `Body ${id}`,
+    mood: null,
+    createdAt,
+    updatedAt: createdAt,
+  };
+}
+
+describe("owner-scoped entry queries", () => {
+  it("lists only the requested user's entries in descending creation order", async () => {
+    await createEntryForUser(db, "user_1", entryInput("entry_1", "2026-01-01T00:00:00.000Z"));
+    await createEntryForUser(db, "user_1", entryInput("entry_2", "2026-01-03T00:00:00.000Z"));
+    await createEntryForUser(db, "user_1", entryInput("entry_3", "2026-01-02T00:00:00.000Z"));
+    await createEntryForUser(db, "user_2", entryInput("entry_4", "2026-01-04T00:00:00.000Z"));
+
+    const items = await listEntriesForUser(db, "user_1", 2);
+
+    expect(items.map((entry) => entry.id)).toEqual(["entry_2", "entry_3"]);
+    expect(items.every((entry) => entry.clerkUserId === "user_1")).toBe(true);
+  });
+
+  it("does not return an entry across user boundaries", async () => {
+    await createEntryForUser(db, "user_1", entryInput("entry_1", "2026-01-01T00:00:00.000Z"));
+
+    await expect(getEntryForUser(db, "entry_1", "user_2")).resolves.toBeUndefined();
+    await expect(getEntryForUser(db, "entry_1", "user_1")).resolves.toMatchObject({
+      id: "entry_1",
+      clerkUserId: "user_1",
+    });
+  });
+
+  it("updates only an owned entry", async () => {
+    await createEntryForUser(db, "user_1", entryInput("entry_1", "2026-01-01T00:00:00.000Z"));
+    const values = { title: "Updated", updatedAt: "2026-01-02T00:00:00.000Z" };
+
+    await expect(updateEntryForUser(db, "entry_1", "user_2", values)).resolves.toBeUndefined();
+    await expect(getEntryForUser(db, "entry_1", "user_1")).resolves.toMatchObject({
+      title: "Title entry_1",
+      updatedAt: "2026-01-01T00:00:00.000Z",
+    });
+
+    await expect(updateEntryForUser(db, "entry_1", "user_1", values)).resolves.toMatchObject({
+      title: "Updated",
+      updatedAt: "2026-01-02T00:00:00.000Z",
+    });
+  });
+
+  it("deletes only an owned entry", async () => {
+    await createEntryForUser(db, "user_1", entryInput("entry_1", "2026-01-01T00:00:00.000Z"));
+
+    await expect(deleteEntryForUser(db, "entry_1", "user_2")).resolves.toBeUndefined();
+    await expect(getEntryForUser(db, "entry_1", "user_1")).resolves.toBeDefined();
+    await expect(deleteEntryForUser(db, "entry_1", "user_1")).resolves.toMatchObject({
+      id: "entry_1",
+    });
+    await expect(getEntryForUser(db, "entry_1", "user_1")).resolves.toBeUndefined();
+  });
+
+  it("cascades attachment metadata when an owned entry is deleted", async () => {
+    await createEntryForUser(db, "user_1", entryInput("entry_1", "2026-01-01T00:00:00.000Z"));
+    await db.insert(attachments).values({
+      id: "attachment_1",
+      clerkUserId: "user_1",
+      entryId: "entry_1",
+      blobKey: "user_1/entry_1/attachment_1",
+      fileName: "photo.jpg",
+      mediaType: "image/jpeg",
+      byteSize: 123,
+      createdAt: "2026-01-01T00:00:00.000Z",
+    });
+
+    await deleteEntryForUser(db, "entry_1", "user_1");
+
+    await expect(db.select().from(attachments)).resolves.toEqual([]);
+  });
+});
+
+describe("Drizzle schema metadata", () => {
+  it("defines the planned indexes and attachment cascade", () => {
+    expect(getTableConfig(entries).indexes.map((index) => index.config.name)).toEqual([
+      "idx_entries_user_created_at",
+    ]);
+
+    const attachmentConfig = getTableConfig(attachments);
+    expect(attachmentConfig.indexes.map((index) => index.config.name)).toEqual([
+      "idx_attachments_entry",
+      "idx_attachments_user",
+    ]);
+    expect(attachmentConfig.foreignKeys).toHaveLength(1);
+    expect(attachmentConfig.foreignKeys[0]?.onDelete).toBe("cascade");
+  });
+});

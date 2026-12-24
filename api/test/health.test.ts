@@ -1,11 +1,15 @@
-import { describe, expect, it, vi } from "vitest";
+import { beforeEach, describe, expect, it, vi } from "vitest";
 import app from "../src/index";
 
 vi.mock("@clerk/backend", () => ({
   verifyToken: vi.fn(),
 }));
+vi.mock("../src/db", () => ({
+  checkTursoConnection: vi.fn(),
+}));
 
 import { verifyToken } from "@clerk/backend";
+import { checkTursoConnection } from "../src/db";
 
 const ENV = {
   APP_ENV: "test",
@@ -14,6 +18,10 @@ const ENV = {
 };
 
 describe("health routes", () => {
+  beforeEach(() => {
+    vi.mocked(checkTursoConnection).mockReset();
+  });
+
   it("GET /health/live returns ok", async () => {
     const res = await app.request("http://localhost/health/live", {}, ENV);
     expect(res.status).toBe(200);
@@ -35,9 +43,11 @@ describe("health routes", () => {
     expect(body.ready).toBe(false);
     expect(body.checks.turso.configured).toBe(false);
     expect(body.checks.redis.degraded).toBe(true);
+    expect(checkTursoConnection).not.toHaveBeenCalled();
   });
 
-  it("GET /health/ready returns ok when Turso config is present", async () => {
+  it("GET /health/ready returns ok when Turso is reachable", async () => {
+    vi.mocked(checkTursoConnection).mockResolvedValueOnce(true);
     const res = await app.request(
       "http://localhost/health/ready",
       {},
@@ -46,6 +56,22 @@ describe("health routes", () => {
     expect(res.status).toBe(200);
     const body = (await res.json()) as { ready: boolean };
     expect(body.ready).toBe(true);
+  });
+
+  it("GET /health/ready reports degraded when Turso is unreachable", async () => {
+    vi.mocked(checkTursoConnection).mockResolvedValueOnce(false);
+    const res = await app.request(
+      "http://localhost/health/ready",
+      {},
+      { ...ENV, TURSO_DATABASE_URL: "libsql://example.turso.io", TURSO_AUTH_TOKEN: "token" },
+    );
+    expect(res.status).toBe(503);
+    const body = (await res.json()) as {
+      ready: boolean;
+      checks: { turso: { configured: boolean; ok: boolean } };
+    };
+    expect(body.ready).toBe(false);
+    expect(body.checks.turso).toEqual({ configured: true, ok: false });
   });
 });
 

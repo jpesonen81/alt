@@ -2,6 +2,7 @@ import { Hono } from "hono";
 import type { EnvBindings } from "../lib/env";
 import { getEnv, hasRedisConfig, hasTursoConfig } from "../lib/env";
 import type { AppVariables } from "../middleware/requestContext";
+import { checkTursoConnection } from "../db";
 
 export const healthRoutes = new Hono<{ Bindings: EnvBindings; Variables: AppVariables }>();
 
@@ -13,16 +14,17 @@ healthRoutes.get("/health/live", (c) => {
   });
 });
 
-healthRoutes.get("/health/ready", (c) => {
+healthRoutes.get("/health/ready", async (c) => {
   const env = getEnv(c.env);
+  const tursoConfigured = hasTursoConfig(env);
+  const tursoOk = tursoConfigured && (await checkTursoConnection(env));
   const checks = {
     config: {
       ok: Boolean(env.APP_ENV && env.ALLOWED_ORIGINS),
     },
     turso: {
-      configured: hasTursoConfig(env),
-      // Milestone 1: config-level readiness only. Real connectivity check comes with DB layer.
-      ok: hasTursoConfig(env),
+      configured: tursoConfigured,
+      ok: tursoOk,
     },
     redis: {
       configured: hasRedisConfig(env),

@@ -24,7 +24,7 @@ Browser
 | Application identity and sessions | Clerk | User sign-in; supplies the verified user ID used for data ownership |
 | Application API | Cloudflare Workers | Stateless HTTP endpoints for diary operations and media authorization/upload coordination |
 | Frontend | SolidJS + TypeScript, static deployment | Render Static Site initially; Cloudflare static hosting is also possible |
-| Durable structured data | Turso | Source of truth for entries and attachment metadata |
+| Durable structured data | Turso + Drizzle ORM | Source of truth for entries and attachment metadata, accessed through type-safe queries |
 | Ephemeral/supporting data | Upstash Redis | Rate limits, idempotency, and short-lived list cache |
 | Media files | Upstash Blob | Images, video, and audio, private by default |
 
@@ -35,7 +35,7 @@ This is a working plan, not an irreversible provider commitment. The API should 
 1. A user signs in through Clerk.
 2. The frontend calls the Worker API with the Clerk session.
 3. The Worker verifies the session and derives the Clerk user ID; clients cannot choose another identity.
-4. The Worker reads/writes diary records in Turso, always scoped to that user ID.
+4. The Worker reads/writes diary records in Turso through Drizzle ORM, always scoped to that user ID.
 5. Redis may accelerate recent-entry lists and enforce request limits; it is not the source of truth.
 6. Media bytes are stored in Blob. Turso stores attachment ownership, entry association, object key, type, and size.
 

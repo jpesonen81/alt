@@ -8,11 +8,11 @@ ALLOWED_ORIGINS=http://localhost:5173,http://127.0.0.1:5173
 # For alpha, a secret key is enough if we verify via Clerk backend SDK/API.
 CLERK_SECRET_KEY=
 
-# Turso (durable source of truth) - not required for health-only milestone
+# Turso (durable source of truth; required for database operations and readiness)
 TURSO_DATABASE_URL=
 TURSO_AUTH_TOKEN=
 
-# Upstash Redis (rate limit/idempotency/cache) - not required for health-only milestone
+# Upstash Redis (rate limit/idempotency/cache) - required in the Redis milestone
 UPSTASH_REDIS_REST_URL=
 UPSTASH_REDIS_REST_TOKEN=
 
