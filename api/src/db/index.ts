@@ -1,6 +1,7 @@
 import { createClient } from "@libsql/client/web";
 import { drizzle } from "drizzle-orm/libsql/web";
 import type { AppEnv } from "../lib/env";
+import { logApi } from "../lib/log";
 import { traceDependency } from "../lib/trace";
 import { databaseSchema } from "./schema";
 
@@ -67,6 +68,11 @@ export async function checkTursoConnection(env: AppEnv, requestId?: string): Pro
         ...(errorCode ? { errorCode } : {}),
       }),
     );
+    logApi("warn", "turso_readiness_failed", {
+      ...(requestId ? { requestId } : {}),
+      errorName: error instanceof Error ? error.name : "Error",
+      ...(errorCode ? { errorCode } : {}),
+    });
     return false;
   }
 }

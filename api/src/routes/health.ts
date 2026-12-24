@@ -23,9 +23,9 @@ healthRoutes.get("/health/ready", async (c) => {
   const blobConfigured = hasBlobConfig(env);
   const tursoOk = tursoConfigured && (await checkTursoConnection(env, c.get("requestId")));
   const redisOk = redisConfigured
-    ? env.APP_ENV === "test" || (await checkRedisConnection(env))
+    ? env.APP_ENV === "test" || (await checkRedisConnection(env, c.get("requestId")))
     : false;
-  const blobOk = blobConfigured ? await checkBlobConnection(env) : false;
+  const blobOk = blobConfigured ? await checkBlobConnection(env, c.get("requestId")) : false;
   const checks = {
     config: {
       ok: Boolean(env.APP_ENV && env.ALLOWED_ORIGINS),

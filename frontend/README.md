@@ -13,7 +13,7 @@ Munjuttu is a quiet, private diary: fast to write in, easy to revisit, and expli
 3. **Small, honest POC.** A few polished flows over many half-finished features.
 4. **Clear boundaries.** A public post is a sanitized projection of an entry, never the raw private record.
 
-The UI implements diary plus opt-in sharing: entry CRUD, visibility, image attachments, shareable `/p/:id` links, Flashback, and Discover. The Cloudflare testing deploy talks to the Worker for private entry CRUD, visibility, image uploads, and public post reads. When `VITE_WS_BASE_URL` is set, a signed-in Clerk session also opens the WebSocket gateway and refreshes the diary, Discover, and a matching `/p/:id` view after remote changes. When `VITE_SENTRY_DSN` is set, the browser reports errors, traces, and logs to Sentry with diary content and tokens scrubbed.
+The UI implements diary plus opt-in sharing: entry CRUD, visibility, image attachments, shareable `/p/:id` links, Flashback, and Discover. The Cloudflare testing deploy talks to the Worker for private entry CRUD, visibility, image uploads, and public post reads. When `VITE_WS_BASE_URL` is set, a signed-in Clerk session also opens the WebSocket gateway and refreshes the diary, Discover, and a matching `/p/:id` view after remote changes. When `VITE_SENTRY_DSN` is set, the browser reports errors, traces, and logs to Sentry with diary content and tokens scrubbed. Logs are tagged `service=frontend` and include API network or server failures plus gateway token or socket failures. Mock mode still sends nothing.
 
 ## Current behavior
 

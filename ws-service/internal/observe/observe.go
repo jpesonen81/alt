@@ -62,12 +62,30 @@ func CaptureWarning(ctx context.Context, err error) {
 
 // LogInfo sends a structured Sentry log.
 func LogInfo(ctx context.Context, message string) {
-	sentry.NewLogger(ctx).Info().Emit(message)
+	emitLog(ctx, false, message, nil)
 }
 
 // LogWarn sends a structured Sentry warning log.
 func LogWarn(ctx context.Context, message string) {
-	sentry.NewLogger(ctx).Warn().Emit(message)
+	emitLog(ctx, true, message, nil)
+}
+
+// LogWarnReason sends a structured Sentry warning with a reason attribute.
+func LogWarnReason(ctx context.Context, message, reason string) {
+	emitLog(ctx, true, message, map[string]string{"reason": reason})
+}
+
+func emitLog(ctx context.Context, warn bool, message string, attrs map[string]string) {
+	logger := sentry.NewLogger(ctx)
+	entry := logger.Info()
+	if warn {
+		entry = logger.Warn()
+	}
+	entry = entry.String("service", "ws")
+	for key, value := range attrs {
+		entry = entry.String(key, value)
+	}
+	entry.Emit(message)
 }
 
 // SetService tags the current scope as the gateway.
@@ -100,8 +118,18 @@ func scrubLog(event *sentry.Log) *sentry.Log {
 	if event == nil {
 		return nil
 	}
-	event.Body = scrubQuery(event.Body)
+	event.Body = scrubLogBody(event.Body)
 	return event
+}
+
+func scrubLogBody(raw string) string {
+	if raw == "" || !strings.Contains(raw, "=") {
+		return raw
+	}
+	if strings.Contains(raw, "://") {
+		return scrubURL(raw)
+	}
+	return scrubQuery(raw)
 }
 
 func scrubQuery(raw string) string {

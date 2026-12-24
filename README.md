@@ -48,7 +48,7 @@ Browser
 | Ephemeral/supporting data | Upstash Redis | Realtime Pub/Sub now; rate limits, idempotency, and list cache later |
 | Realtime fan-out | Go `ws-service` on Render | Clerk-authenticated WebSockets that deliver Redis events to signed-in browsers |
 | Media files | Upstash Blob | Private WebP images, Worker-proxied; video and audio later |
-| Observability | Sentry | Errors, traces, and logs from the frontend, Worker, and gateway; source maps uploaded at build time |
+| Observability | Sentry | Main logs, errors, and traces from the frontend, Worker, and gateway; source maps uploaded at build time |
 
 The Worker API stays the HTTP source of truth. Redis carries events; Turso holds the durable records.
 

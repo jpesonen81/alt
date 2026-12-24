@@ -37,7 +37,7 @@ cd ws-service
 go run ./cmd/server
 ```
 
-The process fills missing env from the repo-root `.dev.vars`. `PORT` defaults to `8080`. When `SENTRY_DSN` is set, the gateway reports errors, traces, and logs tagged `service=ws`. `/healthz` stays the Render liveness check and is not wrapped in Sentry tracing.
+The process fills missing env from the repo-root `.dev.vars`. `PORT` defaults to `8080`. When `SENTRY_DSN` is set, the gateway reports errors, traces, and logs tagged `service=ws`. Logs cover startup, auth rejection, connect and disconnect, ping or write failure, and invalid Pub/Sub JSON. They do not include tokens or Clerk user IDs. `/healthz` stays the Render liveness check and is not wrapped in Sentry tracing. Render still keeps the process stdout.
 
 ## Event schema
 

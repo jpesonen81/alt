@@ -1,5 +1,6 @@
 import * as Sentry from "@sentry/cloudflare";
 import { getEnv, hasRedisConfig, type AppEnv, type EnvBindings } from "./env";
+import { logApi } from "./log";
 import { traceDependency } from "./trace";
 
 export const REALTIME_CHANNEL = "realtime:events";
@@ -66,7 +67,7 @@ async function publishOne(env: AppEnv, event: RealtimeEvent): Promise<void> {
       }),
     );
     if (!response.ok) {
-      Sentry.logger.warn("realtime_publish_failed", {
+      logApi("warn", "realtime_publish_failed", {
         status: response.status,
         eventType: event.event_type,
       });
@@ -81,7 +82,7 @@ async function publishOne(env: AppEnv, event: RealtimeEvent): Promise<void> {
       );
     }
   } catch (error) {
-    Sentry.logger.warn("realtime_publish_failed", {
+    logApi("warn", "realtime_publish_failed", {
       eventType: event.event_type,
       errorName: error instanceof Error ? error.name : "Error",
     });
@@ -99,7 +100,7 @@ async function publishOne(env: AppEnv, event: RealtimeEvent): Promise<void> {
 
 const REDIS_READINESS_TIMEOUT_MS = 5_000;
 
-export async function checkRedisConnection(env: AppEnv): Promise<boolean> {
+export async function checkRedisConnection(env: AppEnv, requestId?: string): Promise<boolean> {
   const baseUrl = env.UPSTASH_REDIS_REST_URL?.replace(/\/$/, "");
   const token = env.UPSTASH_REDIS_REST_TOKEN;
   if (!baseUrl || !token) return false;
@@ -112,8 +113,18 @@ export async function checkRedisConnection(env: AppEnv): Promise<boolean> {
         signal: AbortSignal.timeout(REDIS_READINESS_TIMEOUT_MS),
       }),
     );
+    if (!response.ok) {
+      logApi("warn", "redis_readiness_failed", {
+        ...(requestId ? { requestId } : {}),
+        status: response.status,
+      });
+    }
     return response.ok;
-  } catch {
+  } catch (error) {
+    logApi("warn", "redis_readiness_failed", {
+      ...(requestId ? { requestId } : {}),
+      errorName: error instanceof Error ? error.name : "Error",
+    });
     return false;
   }
 }

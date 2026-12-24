@@ -1,3 +1,5 @@
+import { logFrontendWarning } from "./sentry";
+
 export type RealtimeEvent = {
   target_user_id?: string;
   event_type: string;
@@ -53,6 +55,7 @@ export function connectRealtime(options: {
     try {
       token = await options.getToken();
     } catch {
+      logFrontendWarning("realtime_token_failed");
       scheduleReconnect();
       return;
     }
@@ -81,6 +84,7 @@ export function connectRealtime(options: {
       scheduleReconnect();
     });
     socket.addEventListener("error", () => {
+      logFrontendWarning("realtime_socket_error");
       socket?.close();
     });
   };

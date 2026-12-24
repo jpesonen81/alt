@@ -130,12 +130,14 @@ func wsHandler(cfg *config.Config, verifier *auth.Verifier, h *hub.Hub) http.Han
 	return func(w http.ResponseWriter, r *http.Request) {
 		token := r.URL.Query().Get("token")
 		if token == "" {
+			observe.LogWarnReason(r.Context(), "ws_auth_rejected", "missing_token")
 			http.Error(w, "unauthorized", http.StatusUnauthorized)
 			return
 		}
 
 		userID, err := verifier.Verify(r.Context(), token)
 		if err != nil {
+			observe.LogWarnReason(r.Context(), "ws_auth_rejected", "invalid_token")
 			http.Error(w, "unauthorized", http.StatusUnauthorized)
 			return
 		}
@@ -151,6 +153,8 @@ func wsHandler(cfg *config.Config, verifier *auth.Verifier, h *hub.Hub) http.Han
 		}
 
 		h.Register(userID, conn)
+		observe.LogInfo(r.Context(), "ws_connected")
+		defer observe.LogInfo(r.Context(), "ws_disconnected")
 		defer h.Unregister(userID, conn)
 		defer conn.Close(websocket.StatusNormalClosure, "")
 
