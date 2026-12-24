@@ -37,11 +37,26 @@ export function recommendLinkedUsername(input: {
   );
 }
 
+export function generateDisposableUsername(): string {
+  const bytes = new Uint8Array(4);
+  crypto.getRandomValues(bytes);
+  const value = ((bytes[2]! << 8) + bytes[3]!) % 900000 + 100000;
+  return `user-${value}`;
+}
+
+export function generateDisposablePassword(): string {
+  const bytes = new Uint8Array(18);
+  crypto.getRandomValues(bytes);
+  let binary = "";
+  for (const byte of bytes) binary += String.fromCharCode(byte);
+  return btoa(binary).replace(/\+/g, "-").replace(/\//g, "_").replace(/=+$/g, "");
+}
+
 export function remainingStreetLabel(expiresAt: string | null | undefined, now = Date.now()): string | null {
   if (!expiresAt) return null;
   const remaining = Date.parse(expiresAt) - now;
   if (!Number.isFinite(remaining)) return null;
-  if (remaining <= 0) return "This street name has reached the end of its week.";
+  if (remaining <= 0) return "This nickname has reached the end of its week.";
   const days = Math.max(1, Math.ceil(remaining / (24 * 60 * 60 * 1000)));
-  return days === 1 ? "1 day left on this street name." : `${days} days left on this street name.`;
+  return days === 1 ? "1 day left on this nickname." : `${days} days left on this nickname.`;
 }

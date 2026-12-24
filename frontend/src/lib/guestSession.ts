@@ -22,7 +22,7 @@ function isGuestSession(value: unknown): value is GuestSession {
 }
 
 export function guestSessionIdentity(session: GuestSession): string {
-  return `street:${session.sessionId}`;
+  return `disposable:${session.sessionId}`;
 }
 
 export function loadGuestSession(): GuestSession | null {

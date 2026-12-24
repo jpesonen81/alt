@@ -10,6 +10,7 @@ import {
   listAttachmentsForEntry,
   toAttachmentSummary,
 } from "../db/attachments";
+import { touchDisposableExpiry } from "../db/principals";
 import {
   createEntryForUser,
   deleteEntryForUser,
@@ -30,6 +31,7 @@ import {
   publishRealtimeEvents,
 } from "../lib/realtime";
 import { MAX_ENTRY_JSON_BODY_BYTES } from "../lib/entryLimits";
+import { parseCappedJsonBody } from "../lib/jsonBody";
 import { createAttachmentId, createEntryId, isoTimestamp } from "../lib/ids";
 import {
   parseEntryCreateInput,
@@ -78,60 +80,6 @@ function toEntryJson(entry: Entry, items: Attachment[], clerkUserId?: string) {
   };
 }
 
-function bodyTooLarge(): AppError {
-  return new AppError(
-    413,
-    "payload_too_large",
-    `Request body must be at most ${MAX_ENTRY_JSON_BODY_BYTES} bytes.`,
-  );
-}
-
-async function readJsonBody(request: Request): Promise<unknown> {
-  const rawContentLength = request.headers.get("content-length");
-  const contentLength = rawContentLength === null ? undefined : Number(rawContentLength);
-  if (contentLength !== undefined && Number.isFinite(contentLength) && contentLength > MAX_ENTRY_JSON_BODY_BYTES) {
-    throw bodyTooLarge();
-  }
-  if (!request.body) {
-    throw new AppError(400, "bad_request", "Request body must be valid JSON.");
-  }
-
-  const reader = request.body.getReader();
-  const chunks: Uint8Array[] = [];
-  let totalBytes = 0;
-  try {
-    while (true) {
-      const { done, value } = await reader.read();
-      if (done) break;
-      totalBytes += value.byteLength;
-      if (totalBytes > MAX_ENTRY_JSON_BODY_BYTES) {
-        await reader.cancel().catch(() => undefined);
-        throw bodyTooLarge();
-      }
-      chunks.push(value);
-    }
-  } finally {
-    reader.releaseLock();
-  }
-
-  const bytes = new Uint8Array(totalBytes);
-  let offset = 0;
-  for (const chunk of chunks) {
-    bytes.set(chunk, offset);
-    offset += chunk.byteLength;
-  }
-  return JSON.parse(new TextDecoder().decode(bytes));
-}
-
-async function parseJsonBody(request: Request): Promise<unknown> {
-  try {
-    return await readJsonBody(request);
-  } catch (error) {
-    if (error instanceof AppError) throw error;
-    throw new AppError(400, "bad_request", "Request body must be valid JSON.");
-  }
-}
-
 function imageResponse(body: ReadableStream<Uint8Array>): Response {
   return new Response(body, {
     headers: {
@@ -143,6 +91,15 @@ function imageResponse(body: ReadableStream<Uint8Array>): Response {
 
 function realtimeOwnerId(clerkUserId: string | undefined, principalId: string): string {
   return clerkUserId ?? principalId;
+}
+
+async function slideDisposableClock(
+  db: EntryDatabase,
+  principalId: string,
+  authKind: string,
+): Promise<void> {
+  if (authKind !== "disposable") return;
+  await touchDisposableExpiry(db, principalId);
 }
 
 async function publishEntryChange(
@@ -185,12 +142,12 @@ entryRoutes.get("/", async (c) => {
 });
 
 entryRoutes.post("/", async (c) => {
-  const input = parseEntryCreateInput(await parseJsonBody(c.req.raw));
+  const input = parseEntryCreateInput(await parseCappedJsonBody(c.req.raw, MAX_ENTRY_JSON_BODY_BYTES));
   const now = isoTimestamp();
   const principalId = c.get("principalId");
   const clerkUserId = c.get("clerkUserId");
-  const entry = await withDb(getEnv(c.env), (db) =>
-    createEntryForUser(db, principalId, {
+  const entry = await withDb(getEnv(c.env), async (db) => {
+    const created = await createEntryForUser(db, principalId, {
       id: createEntryId(),
       title: input.title,
       body: input.body,
@@ -199,8 +156,10 @@ entryRoutes.post("/", async (c) => {
       publishedAt: input.visibility === "public" ? now : null,
       createdAt: now,
       updatedAt: now,
-    }),
-  );
+    });
+    await slideDisposableClock(db, principalId, c.get("authKind"));
+    return created;
+  });
   await publishRealtimeEvents(c.env, [
     entryChangedEvent(realtimeOwnerId(clerkUserId, principalId), entry.id, "created"),
     ...(entry.visibility === "public" ? [publicPostChangedEvent(entry.id, "published")] : []),
@@ -244,6 +203,7 @@ entryRoutes.post("/:id/attachments", async (c) => {
         byteSize: bytes.byteLength,
         createdAt,
       });
+      await slideDisposableClock(db, principalId, c.get("authKind"));
       return { entry, attachment };
     } catch (error) {
       await blob.del([blobKey]).catch(() => undefined);
@@ -283,6 +243,7 @@ entryRoutes.delete("/:id/attachments/:attachmentId", async (c) => {
     }
     const removed = await deleteAttachmentForEntry(db, entry.id, attachment.id);
     if (!removed) throw new AppError(404, "not_found", "Image not found.");
+    await slideDisposableClock(db, principalId, c.get("authKind"));
     return { entry, blobKey: removed.blobKey };
   });
   await createBlobStore(env).del([deleted.blobKey]).catch(() => undefined);
@@ -301,7 +262,7 @@ entryRoutes.get("/:id", async (c) => {
 });
 
 entryRoutes.patch("/:id", async (c) => {
-  const input = parseEntryUpdateInput(await parseJsonBody(c.req.raw));
+  const input = parseEntryUpdateInput(await parseCappedJsonBody(c.req.raw, MAX_ENTRY_JSON_BODY_BYTES));
   const updatedAt = isoTimestamp();
   const principalId = c.get("principalId");
   const clerkUserId = c.get("clerkUserId");
@@ -321,6 +282,7 @@ entryRoutes.patch("/:id", async (c) => {
       updatedAt,
     });
     if (updated) {
+      await slideDisposableClock(db, principalId, c.get("authKind"));
       return {
         entry: updated,
         previousVisibility: current.visibility,
@@ -350,7 +312,10 @@ entryRoutes.delete("/:id", async (c) => {
   const clerkUserId = c.get("clerkUserId");
   const deleted = await withDb(env, async (db) => {
     const result = await deleteEntryForUser(db, c.req.param("id"), principalId);
-    if (result) return result;
+    if (result) {
+      await slideDisposableClock(db, principalId, c.get("authKind"));
+      return result;
+    }
     throw await entryAccessError(db, c.req.param("id"), principalId);
   });
   if (deleted.blobKeys.length > 0) {

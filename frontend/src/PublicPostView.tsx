@@ -66,13 +66,6 @@ export default function PublicPostView(props: Props) {
 
   return (
     <main class="page-shell">
-      <header class="wordmark" aria-label="munjuttu home">
-        <span class="wordmark-mark" aria-hidden="true">
-          m
-        </span>
-        <span>munjuttu</span>
-      </header>
-
       <section class="auth-card public-card" aria-labelledby="post-title" aria-live="polite">
         <div class="eyebrow">
           <span class="eyebrow-dot" />

@@ -1,4 +1,5 @@
 import { createClient, type Client } from "@libsql/client";
+import { eq } from "drizzle-orm";
 import { drizzle } from "drizzle-orm/libsql";
 import { getTableConfig } from "drizzle-orm/sqlite-core/utils";
 import { afterEach, beforeEach, describe, expect, it } from "vitest";
@@ -14,6 +15,7 @@ import {
   updateEntryForUser,
   type CreateEntryInput,
 } from "../src/db/entries";
+import { burnPrincipal } from "../src/db/principals";
 import {
   attachments,
   entries,
@@ -148,8 +150,97 @@ describe("owner-scoped entry queries", () => {
       mood: null,
       publishedAt: "2026-01-02T00:00:00.000Z",
       updatedAt: "2026-01-02T00:00:00.000Z",
+      ownerPrincipalId: "user_2",
     });
     await expect(getRandomPublicPost(db)).resolves.toMatchObject({ id: "entry_public" });
+  });
+});
+
+describe("burnPrincipal", () => {
+  it("deletes owner artifacts and frees the username", async () => {
+    const now = "2026-01-01T00:00:00.000Z";
+    await db.insert(principals).values({
+      id: "dead_1",
+      kind: "disposable",
+      username: "bakaneko",
+      createdAt: now,
+      expiresAt: "2026-01-08T00:00:00.000Z",
+    });
+    await db.insert(principals).values({
+      id: "friend_1",
+      kind: "linked",
+      username: "ada",
+      createdAt: now,
+      expiresAt: null,
+    });
+    await db.insert(identities).values({
+      id: "id_dead",
+      principalId: "dead_1",
+      provider: "password",
+      subject: "bakaneko",
+      createdAt: now,
+    });
+    await db.insert(passwordCredentials).values({
+      principalId: "dead_1",
+      salt: "00",
+      hash: "00",
+      iterations: 1,
+      createdAt: now,
+    });
+    await db.insert(sessions).values({
+      id: "sess_dead",
+      principalId: "dead_1",
+      tokenHash: "hash",
+      expiresAt: "2026-01-02T00:00:00.000Z",
+      revokedAt: null,
+      createdAt: now,
+    });
+    await createEntryForUser(db, "dead_1", {
+      ...entryInput("entry_dead", now),
+      visibility: "public",
+      publishedAt: now,
+    });
+    await db.insert(attachments).values({
+      id: "att_dead",
+      ownerPrincipalId: "dead_1",
+      entryId: "entry_dead",
+      blobKey: "dead_1/entry_dead/att_dead.webp",
+      fileName: "att_dead.webp",
+      mediaType: "image/webp",
+      byteSize: 12,
+      createdAt: now,
+    });
+    await db.insert(relationships).values({
+      id: "rel_dead",
+      fromPrincipalId: "dead_1",
+      toPrincipalId: "friend_1",
+      kind: "friend",
+      createdAt: now,
+    });
+
+    const burned = await burnPrincipal(db, "dead_1");
+    expect(burned).toEqual({
+      principalId: "dead_1",
+      blobKeys: ["dead_1/entry_dead/att_dead.webp"],
+      publicEntryIds: ["entry_dead"],
+    });
+    expect(await db.select().from(principals).where(eq(principals.id, "dead_1"))).toEqual([]);
+    expect(await db.select().from(entries)).toEqual([]);
+    expect(await db.select().from(attachments)).toEqual([]);
+    expect(await db.select().from(sessions)).toEqual([]);
+    expect(await db.select().from(identities)).toEqual([]);
+    expect(await db.select().from(passwordCredentials)).toEqual([]);
+    expect(await db.select().from(relationships)).toEqual([]);
+
+    await db.insert(principals).values({
+      id: "new_1",
+      kind: "disposable",
+      username: "bakaneko",
+      createdAt: now,
+      expiresAt: "2026-01-15T00:00:00.000Z",
+    });
+    const [reused] = await db.select().from(principals).where(eq(principals.username, "bakaneko"));
+    expect(reused?.id).toBe("new_1");
   });
 });
 

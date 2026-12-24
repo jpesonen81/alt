@@ -1,4 +1,4 @@
-import { and, desc, eq, sql } from "drizzle-orm";
+import { and, desc, eq, lt, or, sql } from "drizzle-orm";
 import { MAX_ENTRY_LIST_LIMIT } from "../lib/entryLimits";
 import type { LibSQLDatabase } from "drizzle-orm/libsql";
 import {
@@ -17,7 +17,10 @@ export type CreateEntryInput = Pick<
 export type EntryPatch = Partial<Pick<Entry, "title" | "body" | "mood" | "visibility" | "publishedAt">> &
   Pick<Entry, "updatedAt">;
 
-export type PublicPostRecord = Pick<Entry, "id" | "title" | "body" | "mood" | "publishedAt" | "updatedAt">;
+export type PublicPostRecord = Pick<
+  Entry,
+  "id" | "title" | "body" | "mood" | "publishedAt" | "updatedAt" | "ownerPrincipalId"
+>;
 
 export function listEntriesForUser(
   db: EntryDatabase,
@@ -137,6 +140,7 @@ const publicPostColumns = {
   mood: entries.mood,
   publishedAt: entries.publishedAt,
   updatedAt: entries.updatedAt,
+  ownerPrincipalId: entries.ownerPrincipalId,
 };
 
 export async function getPublicPost(
@@ -161,4 +165,45 @@ export async function getRandomPublicPost(
     .orderBy(sql`random()`)
     .limit(1);
   return post;
+}
+
+export type PublicPostCursor = {
+  publishedAt: string;
+  id: string;
+};
+
+function publicPostDate(post: Pick<PublicPostRecord, "publishedAt" | "updatedAt">): string {
+  return post.publishedAt ?? post.updatedAt;
+}
+
+export async function listPublicPosts(
+  db: EntryDatabase,
+  limit: number,
+  cursor?: PublicPostCursor,
+): Promise<PublicPostRecord[]> {
+  if (!Number.isInteger(limit) || limit < 1 || limit > MAX_ENTRY_LIST_LIMIT + 1) {
+    throw new RangeError(`limit must be an integer between 1 and ${MAX_ENTRY_LIST_LIMIT + 1}.`);
+  }
+
+  const publishedAt = sql<string>`coalesce(${entries.publishedAt}, ${entries.updatedAt})`;
+  const conditions = [eq(entries.visibility, "public")];
+  if (cursor) {
+    conditions.push(
+      or(
+        lt(publishedAt, cursor.publishedAt),
+        and(eq(publishedAt, cursor.publishedAt), lt(entries.id, cursor.id)),
+      )!,
+    );
+  }
+
+  return db
+    .select(publicPostColumns)
+    .from(entries)
+    .where(and(...conditions))
+    .orderBy(desc(publishedAt), desc(entries.id))
+    .limit(limit);
+}
+
+export function publicPostCursor(post: PublicPostRecord): PublicPostCursor {
+  return { publishedAt: publicPostDate(post), id: post.id };
 }

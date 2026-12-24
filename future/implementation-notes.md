@@ -4,14 +4,14 @@
 
 Product direction is in [`accounts.md`](./accounts.md) and [`identity.md`](./identity.md). Iterative plan is below.
 
-Phase A landed (principals, sessions, unnamed guest HTTP). Phase B is in the working tree on `feat/fast-advancements`: unique `principals.username`, `password_credentials`, `kind=street|linked`, Random creds + street login, linked claim with a handle/name/email recommendation, week clock shown not enforced. New linked owners use a random UUID; existing Clerk principal ids stay. Live Turso still needs `db:migrate` for `20261224185132_street_names`. Export and street death stay C/D.
+Phase A landed (principals, sessions, unnamed guest HTTP). Phase B disposable names and login are in the working tree on `feat/data-defs`. The idle-week clock slides on sign-in and diary writes, and mention-burn deletes expired disposable owners (Turso first, Blob after). Export (phase C) is still missing. Linking a living disposable owner to GitHub (the rest of D) is not in this slice. New linked owners use a random UUID; existing Clerk principal ids stay. Live Turso still needs `db:migrate` for `20261224185132_street_names` on deploys that have not applied it.
 
 Offline/PWA, invites, friends-only reads, queries, and memos stay later. Clerk email stays until a seed story exists without it.
 
 ### Closed enough to iterate
 
 - Two doors: street username+password (Worker) vs linked GitHub/GitLab (Clerk). No email as the product path.
-- Street dies seven days after **creation**. Linked is the diary. Linking in time keeps the owner. Street death deletes **everything under that name**, including comments on other people’s posts. No stubs.
+- Disposable dies after **seven days of inactivity**. Linked is the diary. Linking while it still lives keeps the owner. Disposable death deletes **everything under that name**, including comments on other people’s posts. No stubs.
 - Unique username while the account lives; street names free after death.
 - Owner id must not be the Clerk user id. It stays off HTTP, public posts, and export. Query frames carry sender and target principal ids.
 - Friend grants are one-way and look up a living username. Table exists; no HTTP yet.
@@ -96,7 +96,7 @@ Clerk via `identities`, Worker sessions, guest HTTP for testing, `payload`, empt
 
 ### B. Street names (replaces guest) — in the working tree
 
-Unique `username` on `principals` (not a names table), password hash table, `kind=street|linked`, nullable `expires_at` stamped at street create, Random creds + username/password login. New linked owners use a UUID. Show remaining week in the UI but **do not delete yet**. Rate-limit create/login before this is on the public frontend. Linked users claim a recommended name from GitHub handle, real name, or email.
+Unique `username` on `principals` (not a names table), password hash table, `kind=disposable|linked`, nullable `expires_at` (mint now+7d, then last activity + 7d), Generate at random + nickname/password login. New linked owners use a UUID. Remaining idle week is shown in the UI. Rate-limit create/login before this is on the public frontend. Linked users claim a recommended name from GitHub handle, real name, or email.
 
 **Gate:** `bakaneko`/`owuowu` works; wrong password fails generically; GitHub cannot steal a living name.
 
@@ -108,7 +108,7 @@ Unique `username` on `principals` (not a names table), password hash table, `kin
 
 ### D. Link and die
 
-Street → GitHub/GitLab upgrades the **same** owner (clock stops, name stays). **Delete on mention:** any lookup of an expired street owner 404s (or generic auth miss) and burns everything under that name. Turso first, Blob after the response. Minting the same username burns the corpse then creates. Same `burnPrincipal` as account delete. Optional rare vacuum later for never-mentioned Blob; not required for v1. No Cloudflare cron.
+Street → GitHub/GitLab upgrades the **same** owner (clock stops, name stays). That link-in-time path is not implemented yet. **Delete on mention is live:** any lookup of an expired disposable owner 401s/404s (never “expired”) and burns everything under that name. Turso first, Blob after the response. Minting or claiming the same username burns the corpse then creates. Same `burnPrincipal` as account delete. Optional rare vacuum later for never-mentioned Blob; not required for v1. No Cloudflare cron. Export is still missing.
 
 **Gate:** link-in-time keeps posts; miss the week and the name is free; their remarks on other diaries are gone; public URLs 404.
 
@@ -177,7 +177,7 @@ At minimum, future implementation should cover:
 14. How does the gateway verify Worker-issued tokens for both Clerk and anonymous principals?
 15. What retention and deletion policy applies to anonymous principals, invites, relationships, and memos? Queries have no stored body.
 16. Should the principal ID or combined principal-ID/display-name label be exposed to other users, or remain internal? **Internal on HTTP, public posts, and export. Query frames carry sender and target principal ids.** See [`identity.md`](./identity.md) and [`realtime-queries.md`](./realtime-queries.md).
-17. Is a Clerk sign-in a key to a durable diary, or only a way to start a throwaway session? **Linked is the durable diary. Street dies after seven days unless linked. Export is mandatory. See [`accounts.md`](./accounts.md).**
+17. Is a Clerk sign-in a key to a durable diary, or only a way to start a throwaway session? **Linked is the durable diary. Disposable dies after seven days of inactivity unless linked. Export is mandatory. See [`accounts.md`](./accounts.md).**
 
 ## Suggested next step
 

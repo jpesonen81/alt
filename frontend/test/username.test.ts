@@ -1,5 +1,7 @@
 import { describe, expect, it } from "vitest";
 import {
+  generateDisposablePassword,
+  generateDisposableUsername,
   isValidUsername,
   normalizeUsername,
   recommendLinkedUsername,
@@ -25,9 +27,17 @@ describe("usernames", () => {
     expect(normalizeUsername("  Bakaneko ")).toBe("bakaneko");
   });
 
+  it("generates editable disposable credentials with valid shapes", () => {
+    const username = generateDisposableUsername();
+    const password = generateDisposablePassword();
+    expect(isValidUsername(username)).toBe(true);
+    expect(password.length).toBeGreaterThanOrEqual(8);
+    expect(password).not.toContain("=");
+  });
+
   it("labels remaining street days without deleting", () => {
     const inTwoDays = new Date(Date.now() + 2 * 24 * 60 * 60 * 1000).toISOString();
-    expect(remainingStreetLabel(inTwoDays)).toBe("2 days left on this street name.");
+    expect(remainingStreetLabel(inTwoDays)).toBe("2 days left on this nickname.");
     expect(remainingStreetLabel(null)).toBeNull();
   });
 });

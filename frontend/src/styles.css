@@ -78,29 +78,6 @@ select {
   padding-block-start: 0;
 }
 
-.wordmark {
-  display: flex;
-  align-items: center;
-  gap: var(--size-2);
-  color: var(--ink);
-  font-family: var(--font-diary);
-  font-size: var(--font-size-2);
-  font-weight: var(--font-weight-6);
-  letter-spacing: var(--font-letterspacing-0);
-}
-
-.wordmark-mark {
-  display: grid;
-  width: var(--size-7);
-  height: var(--size-7);
-  place-items: center;
-  border-radius: var(--radius-2) var(--radius-2) var(--radius-2) var(--radius-1);
-  background: var(--green);
-  color: var(--stone-0);
-  font-family: var(--font-diary);
-  font-size: var(--font-size-2);
-}
-
 .auth-card {
   width: 100%;
   margin-block: auto;
@@ -243,38 +220,44 @@ select:focus {
   font-size: var(--font-size-1);
 }
 
-.auth-divider {
-  display: flex;
-  align-items: center;
-  gap: var(--size-2);
-  margin-block: var(--size-fluid-2);
-  color: var(--quiet);
-  font-size: var(--font-size-1);
+.login-switch {
+  flex: none;
+  width: 100%;
+  margin-block: var(--size-5) var(--size-3);
 }
 
-.auth-divider::before,
-.auth-divider::after {
-  content: "";
-  flex: 1 1 0;
-  border-block-start: var(--border-size-1) solid var(--line);
-}
-
-.guest-continue {
+.login-panel {
   display: grid;
-  gap: var(--size-2);
+  gap: var(--size-3);
 }
 
-.guest-continue .secondary-button {
+.login-panel[hidden] {
+  display: none;
+}
+
+.login-panel .auth-form {
+  margin-top: 0;
+}
+
+.disposable-auth {
+  display: grid;
+  gap: var(--size-3);
+}
+
+.disposable-auth-form {
+  margin-top: 0;
+}
+
+.disposable-auth .secondary-button {
   width: 100%;
   margin-top: 0;
 }
 
-.street-auth-form {
-  margin-top: 0;
+.gate-sign-out {
+  margin-top: var(--size-8);
 }
 
-.credentials-card,
-.claim-card {
+.credentials-card {
   display: grid;
   gap: var(--size-3);
   margin-block: var(--size-fluid-2);
@@ -284,6 +267,37 @@ select:focus {
   background: var(--paper);
 }
 
+.credentials-card h2 {
+  margin: 0;
+  font-size: var(--font-size-3);
+  font-weight: var(--font-weight-5);
+}
+
+.credentials-card .intro {
+  margin: 0;
+}
+
+.credential-list {
+  display: grid;
+  gap: var(--size-3);
+  margin: 0;
+}
+
+.credential-list div {
+  display: grid;
+  gap: var(--size-1);
+}
+
+.credential-list dt {
+  color: var(--label);
+  font-size: var(--font-size-1);
+  font-weight: var(--font-weight-7);
+}
+
+.credential-list dd {
+  margin: 0;
+}
+
 .credentials-card code {
   display: inline-block;
   max-width: 100%;
@@ -291,8 +305,10 @@ select:focus {
   user-select: all;
 }
 
-.claim-card .intro {
-  margin: 0;
+.credentials-card .compact-button {
+  width: auto;
+  margin-top: var(--size-2);
+  justify-self: start;
 }
 
 .primary-button,
@@ -407,14 +423,22 @@ a:hover {
   border-bottom: var(--border-size-1) solid var(--line);
 }
 
-.diary-home h1 {
+.diary-title {
   min-width: 0;
   flex: 1 1 auto;
+}
+
+.diary-home h1 {
+  min-width: 0;
   margin: 0;
   overflow: hidden;
   font-size: var(--font-size-3);
   text-overflow: ellipsis;
   white-space: nowrap;
+}
+
+.diary-title .quiet-note {
+  margin: var(--size-1) 0 0;
 }
 
 .diary-head {
@@ -464,7 +488,8 @@ a:hover {
   font-weight: var(--font-weight-7);
 }
 
-.segmented-switch button[aria-checked="true"] {
+.segmented-switch button[aria-checked="true"],
+.segmented-switch button[aria-selected="true"] {
   background: var(--paper);
   color: var(--ink);
   box-shadow: var(--shadow-2);
@@ -1025,7 +1050,176 @@ a:hover {
   font-size: var(--font-size-1);
 }
 
+.site-header {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: var(--size-3);
+  padding-block: var(--size-3);
+  border-bottom: var(--border-size-1) solid var(--line);
+}
+
+.wordmark {
+  font-size: var(--font-size-3);
+  font-weight: var(--font-weight-7);
+}
+
+.account-menu {
+  position: relative;
+}
+
+.account-menu .secondary-button {
+  width: auto;
+  margin-top: 0;
+}
+
+.account-menu-items {
+  position: absolute;
+  z-index: var(--layer-3);
+  top: calc(100% + var(--size-2));
+  right: 0;
+  display: grid;
+  min-width: var(--size-15);
+  padding: var(--size-2);
+  border: var(--border-size-1) solid var(--line);
+  border-radius: var(--radius-2);
+  background: var(--paper);
+  box-shadow: var(--shadow-3);
+}
+
+.account-menu-items button {
+  min-height: var(--size-8);
+  padding-inline: var(--size-3);
+  border: 0;
+  border-radius: var(--radius-2);
+  background: transparent;
+  color: var(--ink);
+  cursor: pointer;
+  text-align: start;
+}
+
+.account-menu-items button:hover,
+.account-menu-items button:focus-visible {
+  background: var(--green-tint);
+  color: var(--green-dark);
+}
+
+.public-feed {
+  flex: 1;
+  width: 100%;
+  margin-block: var(--size-fluid-3);
+}
+
+.public-feed-head {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: end;
+  justify-content: space-between;
+  gap: var(--size-3);
+}
+
+.public-feed-head h2 {
+  margin: var(--size-2) 0 0;
+  font-size: var(--font-size-4);
+}
+
+.public-feed-list {
+  display: grid;
+  gap: var(--size-3);
+  margin: var(--size-4) 0 0;
+  padding: 0;
+  list-style: none;
+}
+
+.public-feed-card {
+  padding: var(--size-3) var(--size-4);
+  border: var(--border-size-1) solid var(--line);
+  border-radius: var(--radius-2);
+  background: var(--paper);
+}
+
+.public-feed-card h3 {
+  margin: 0;
+  font-size: var(--font-size-2);
+}
+
+.public-feed-body {
+  margin: var(--size-3) 0 0;
+  color: var(--body-ink);
+  white-space: pre-wrap;
+}
+
+.public-feed .entry-item-foot {
+  margin-top: var(--size-3);
+}
+
+.auth-dialog {
+  inset: 0;
+  translate: none;
+  width: 100%;
+  max-width: 100%;
+  height: 100dvh;
+  max-height: 100dvh;
+  margin: 0;
+  padding: 0;
+  overflow: auto;
+  border: 0;
+  background: var(--paper);
+  color: var(--ink);
+}
+
+.auth-dialog::backdrop {
+  background: color-mix(in srgb, var(--ink) 45%, transparent);
+}
+
+.auth-dialog-panel {
+  width: min(100%, var(--size-content-3));
+  min-height: 100%;
+  margin-inline: auto;
+  padding: var(--size-fluid-2);
+}
+
+.auth-dialog-head,
+.auth-dialog-actions {
+  display: flex;
+  justify-content: flex-end;
+  gap: var(--size-3);
+}
+
+.auth-dialog .auth-card {
+  margin-block: 0;
+  box-shadow: none;
+}
+
+.auth-dialog-actions {
+  margin-top: var(--size-4);
+}
+
+.auth-dialog-actions .secondary-button {
+  width: auto;
+  margin-top: 0;
+}
+
 @media (width >= 52rem) {
+  .auth-dialog {
+    inset: auto;
+    top: 50%;
+    left: 50%;
+    translate: -50% -50%;
+    width: min(100%, var(--size-content-3));
+    max-width: var(--size-content-3);
+    height: auto;
+    max-height: 90dvh;
+    border: var(--border-size-1) solid var(--line);
+    border-radius: var(--radius-3);
+    box-shadow: var(--shadow-4);
+  }
+
+  .auth-dialog-panel {
+    min-height: 0;
+    padding: var(--size-fluid-3);
+  }
+
   .composer-dialog {
     inset: auto;
     inset-block: auto;

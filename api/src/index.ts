@@ -27,9 +27,11 @@ app.get("/", (c) => {
       "/health/live",
       "/health/ready",
       "/api/entries (auth required)",
-      "/api/sessions/street/random",
-      "/api/sessions/street",
+      "/api/sessions/disposable/random",
+      "/api/sessions/disposable",
+      "/api/sessions/disposable/register",
       "/api/me",
+      "/api/posts",
       "/api/posts/:id",
       "/api/posts/random",
       "/api/posts/:id/attachments/:attachmentId",
@@ -42,7 +44,9 @@ app.route("/", healthRoutes);
 function isPublicPostRead(method: string, pathname: string): boolean {
   return (
     method === "GET" &&
-    (pathname === "/api/posts/random" ||
+    (pathname === "/api/posts" ||
+      pathname === "/api/posts/" ||
+      pathname === "/api/posts/random" ||
       /^\/api\/posts\/[^/]+$/.test(pathname) ||
       /^\/api\/posts\/[^/]+\/attachments\/[^/]+$/.test(pathname))
   );
@@ -51,13 +55,13 @@ function isPublicPostRead(method: string, pathname: string): boolean {
 function isUnauthenticatedSessionCreate(method: string, pathname: string): boolean {
   return (
     method === "POST" &&
-    (pathname === "/api/sessions/guest" ||
-      pathname === "/api/sessions/street" ||
-      pathname === "/api/sessions/street/random")
+    (pathname === "/api/sessions/disposable" ||
+      pathname === "/api/sessions/disposable/random" ||
+      pathname === "/api/sessions/disposable/register")
   );
 }
 
-// Public post reads and street session creation skip auth.
+// Public post reads and disposable session creation skip auth.
 // Every other /api/* route still requires a verified Clerk or Worker session.
 app.use("/api/*", async (c, next) => {
   const pathname = new URL(c.req.url).pathname;

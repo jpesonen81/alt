@@ -4,6 +4,8 @@ const HASH_BITS = 256;
 const DUMMY_SECRET = "munjuttu-dummy-verify";
 
 export const MIN_STREET_PASSWORD_LENGTH = 8;
+export const MAX_STREET_PASSWORD_LENGTH = 128;
+export const MAX_STREET_LOGIN_JSON_BODY_BYTES = 1024;
 
 export type PasswordRecord = {
   salt: string;

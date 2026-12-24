@@ -31,36 +31,44 @@ export async function assertStreetMintAllowed(
   envBindings: EnvBindings,
   clientIp: string,
 ): Promise<void> {
-  await assertLimit(envBindings, `street-mint:${await hashToken(clientIp || "unknown")}`, STREET_MINT_LIMIT, {
-    unavailable: "Street accounts are temporarily unavailable.",
-    limited: "Too many street accounts. Try again later.",
-    span: "redis.street_mint",
-    log: "street_mint_limit_failed",
+  await assertLimit(envBindings, `disposable-mint:${await hashToken(clientIp || "unknown")}`, STREET_MINT_LIMIT, {
+    unavailable: "Disposable accounts are temporarily unavailable.",
+    limited: "Too many disposable accounts. Try again later.",
+    span: "redis.disposable_mint",
+    log: "disposable_mint_limit_failed",
   });
 }
 
 export async function assertStreetLoginAllowed(
   envBindings: EnvBindings,
   clientIp: string,
+): Promise<void> {
+  const env = getEnv(envBindings);
+  if (!hasRedisConfig(env) && env.APP_ENV === "test") return;
+  await assertLimit(envBindings, `disposable-login-ip:${await hashToken(clientIp || "unknown")}`, STREET_LOGIN_IP_LIMIT, {
+    unavailable: "Disposable login is temporarily unavailable.",
+    limited: "Too many sign-in attempts. Try again later.",
+    span: "redis.disposable_login",
+    log: "disposable_login_limit_failed",
+  });
+}
+
+export async function recordStreetLoginFailure(
+  envBindings: EnvBindings,
+  clientIp: string,
   username: string,
 ): Promise<void> {
   const env = getEnv(envBindings);
   if (!hasRedisConfig(env) && env.APP_ENV === "test") return;
-  await assertLimit(envBindings, `street-login-ip:${await hashToken(clientIp || "unknown")}`, STREET_LOGIN_IP_LIMIT, {
-    unavailable: "Street login is temporarily unavailable.",
-    limited: "Too many sign-in attempts. Try again later.",
-    span: "redis.street_login",
-    log: "street_login_limit_failed",
-  });
   await assertLimit(
     envBindings,
-    `street-login-name:${await hashToken(username || "unknown")}`,
+    `disposable-login-fail:${await hashToken(`${username}\0${clientIp || "unknown"}`)}`,
     STREET_LOGIN_USERNAME_LIMIT,
     {
-      unavailable: "Street login is temporarily unavailable.",
+      unavailable: "Disposable login is temporarily unavailable.",
       limited: "Too many sign-in attempts. Try again later.",
-      span: "redis.street_login",
-      log: "street_login_limit_failed",
+      span: "redis.disposable_login",
+      log: "disposable_login_limit_failed",
     },
   );
 }

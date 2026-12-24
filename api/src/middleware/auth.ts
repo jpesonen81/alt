@@ -1,9 +1,12 @@
 import type { MiddlewareHandler } from "hono";
 import { withDb } from "../db";
 import {
+  burnPrincipal,
   ensureClerkPrincipal,
   getActiveSessionByTokenHash,
+  isExpiredDisposable,
 } from "../db/principals";
+import { scheduleBurnCleanup } from "../lib/burnCleanup";
 import { getBearerToken, verifyClerkRequestToken } from "../lib/clerk";
 import { getEnv, type EnvBindings } from "../lib/env";
 import { AppError } from "../lib/errors";
@@ -11,7 +14,7 @@ import { hashToken, isGuestToken } from "../lib/guestToken";
 import { isMissingSchemaError } from "../lib/schemaErrors";
 import type { AppVariables } from "./requestContext";
 
-export type AuthKind = "linked" | "street" | "clerk" | "guest";
+export type AuthKind = "linked" | "disposable";
 
 export type AuthVariables = AppVariables & {
   principalId: string;
@@ -49,8 +52,16 @@ export const requireAuth = (): MiddlewareHandler<{
       if (!session) {
         throw new AppError(401, "unauthorized", "Invalid or expired authentication token.");
       }
+      if (isExpiredDisposable(session.principal)) {
+        const burned = await withDb(env, (database) => burnPrincipal(database, session.principalId));
+        await scheduleBurnCleanup(c, c.env, burned);
+        throw new AppError(401, "unauthorized", "Invalid or expired authentication token.");
+      }
       c.set("principalId", session.principalId);
-      c.set("authKind", session.principal.kind === "linked" || session.principal.kind === "clerk" ? "linked" : "street");
+      c.set(
+        "authKind",
+        session.principal.kind === "linked" || session.principal.kind === "clerk" ? "linked" : "disposable",
+      );
       await next();
       return;
     }
@@ -77,6 +88,3 @@ export const requireAuth = (): MiddlewareHandler<{
     await next();
   };
 };
-
-/** @deprecated Use requireAuth. Clerk remains one accepted credential. */
-export const requireClerkAuth = requireAuth;

@@ -6,7 +6,7 @@
  * api/src/middleware/cors.ts, api/src/lib/errors.ts, api/README.md.
  *
  * The frontend never sends a user/owner ID: the Worker derives the owner
- * principal from a verified Clerk session token or a Worker-issued street token.
+ * principal from a verified Clerk session token or a Worker-issued disposable session token.
  */
 
 import { logFrontendWarning } from "./sentry";
@@ -89,6 +89,11 @@ export type EntryListResponse = {
   nextCursor: string | null;
 };
 
+export type PublicPostListResponse = {
+  items: PublicPost[];
+  nextCursor: string | null;
+};
+
 export type HealthResponse = {
   status: string;
   ready?: boolean;
@@ -145,7 +150,7 @@ export class ApiError extends Error {
 export type ApiClientConfig = {
   /** API origin, e.g. "https://munjuttu-api.example.workers.dev". Empty means same-origin. */
   baseUrl?: string;
-  /** Returns a fresh Clerk or Worker street session token, or null when signed out. */
+  /** Returns a fresh Clerk or Worker disposable session token, or null when signed out. */
   getToken: () => Promise<string | null>;
 };
 
@@ -162,15 +167,20 @@ export type GuestSession = {
   accountExpiresAt?: string;
 };
 
-export type StreetRandomSession = GuestSession & {
+export type DisposableRandomSession = GuestSession & {
   username: string;
   password: string;
   accountExpiresAt: string;
 };
 
+export type DisposableRegistration = GuestSession & {
+  username: string;
+  accountExpiresAt: string;
+};
+
 export type AccountProfile = {
   username: string | null;
-  kind: "street" | "linked";
+  kind: "disposable" | "linked";
   accountExpiresAt: string | null;
   needsUsername: boolean;
 };
@@ -178,9 +188,9 @@ export type AccountProfile = {
 export type ApiClient = {
   healthLive: () => Promise<HealthResponse>;
   healthReady: () => Promise<HealthResponse>;
-  createGuestSession: () => Promise<StreetRandomSession>;
-  createStreetRandomSession: () => Promise<StreetRandomSession>;
-  loginStreetSession: (username: string, password: string) => Promise<GuestSession>;
+  createDisposableRandomSession: () => Promise<DisposableRandomSession>;
+  loginDisposableSession: (username: string, password: string) => Promise<GuestSession>;
+  registerDisposableSession: (username: string, password: string) => Promise<DisposableRegistration>;
   getAccount: () => Promise<AccountProfile>;
   claimUsername: (username: string) => Promise<AccountProfile>;
   revokeCurrentSession: (token?: string) => Promise<void>;
@@ -188,6 +198,7 @@ export type ApiClient = {
   getEntry: (id: string) => Promise<Entry>;
   getRandomPersonalPost: () => Promise<Entry | null>;
   getRandomPublicPost: () => Promise<PublicPost | null>;
+  listPublicPosts: (options?: ListEntriesOptions) => Promise<PublicPostListResponse>;
   getPublicPost: (id: string) => Promise<PublicPost>;
   createEntry: (input: CreateEntryInput, idempotencyKey?: string) => Promise<Entry>;
   updateEntry: (id: string, patch: PatchEntryInput) => Promise<Entry>;
@@ -396,12 +407,15 @@ export function createApiClient(config: ApiClientConfig): ApiClient {
   return {
     healthLive: () => request<HealthResponse>("GET", "/health/live", { auth: false }),
     healthReady: () => request<HealthResponse>("GET", "/health/ready", { auth: false }),
-    createStreetRandomSession: () =>
-      request<StreetRandomSession>("POST", "/api/sessions/street/random", { auth: false }),
-    createGuestSession: () =>
-      request<StreetRandomSession>("POST", "/api/sessions/street/random", { auth: false }),
-    loginStreetSession: (username, password) =>
-      request<GuestSession>("POST", "/api/sessions/street", {
+    createDisposableRandomSession: () =>
+      request<DisposableRandomSession>("POST", "/api/sessions/disposable/random", { auth: false }),
+    loginDisposableSession: (username, password) =>
+      request<GuestSession>("POST", "/api/sessions/disposable", {
+        auth: false,
+        json: { username, password },
+      }),
+    registerDisposableSession: (username, password) =>
+      request<DisposableRegistration>("POST", "/api/sessions/disposable/register", {
         auth: false,
         json: { username, password },
       }),
@@ -435,6 +449,19 @@ export function createApiClient(config: ApiClientConfig): ApiClient {
     getRandomPublicPost: async () => {
       const data = await request<WorkerPublicPost | null>("GET", "/api/posts/random", { auth: false });
       return data ? toPublicPost(data) : null;
+    },
+
+    listPublicPosts: async (options = {}) => {
+      const params = new URLSearchParams();
+      if (options.limit !== undefined) params.set("limit", String(options.limit));
+      if (options.cursor !== undefined) params.set("cursor", options.cursor);
+      const query = params.toString();
+      const data = await request<{ items: WorkerPublicPost[]; nextCursor: string | null }>(
+        "GET",
+        `/api/posts${query ? `?${query}` : ""}`,
+        { auth: false },
+      );
+      return { items: data.items.map(toPublicPost), nextCursor: data.nextCursor };
     },
 
     getPublicPost: async (id) =>
