@@ -31,3 +31,12 @@ SENTRY_DSN=
 # Sentry auth token for source map upload during frontend and API builds.
 # Keep this server-side. Do not put it in frontend env or the browser bundle.
 SENTRY_AUTH_TOKEN=
+
+# Sentry token with org:read for `npm run seed:live` log tailing.
+# The source-map SENTRY_AUTH_TOKEN cannot query logs. Keep this gitignored.
+# Do not store this as a Worker secret.
+SENTRY_LOGS_TOKEN=
+
+# Password for Clerk development seed users created by `npm run seed`.
+# Keep this gitignored. Seed emails use +clerk_test and sign in with code 424242.
+SEED_USER_PASSWORD=

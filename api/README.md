@@ -173,6 +173,46 @@ Set `CLERK_SECRET_KEY`, `TURSO_DATABASE_URL`, `TURSO_AUTH_TOKEN`, `UPSTASH_REDIS
 
 `SENTRY_AUTH_TOKEN` is a build-time secret for source map upload. Keep it in the environment or the repo-root `.dev.vars`. Do not store it as a Worker secret. When it is set, `cf deploy` uploads hidden Worker source maps to Sentry and deletes the `.map` files from the build output.
 
+`SENTRY_LOGS_TOKEN` is a local seeder secret for `npm run seed:live`. Keep it in gitignored `.dev.vars`. It needs `org:read` so the live poster can query Sentry logs. Do not store it as a Worker secret, and do not reuse the source-map `SENTRY_AUTH_TOKEN` for log queries.
+
+## Mock data seeder
+
+The API package includes a TypeScript seeder for Clerk development users and diary material. It does not change the frontend mock in [`../frontend/src/lib/mockApi.ts`](../frontend/src/lib/mockApi.ts).
+
+Set `SEED_USER_PASSWORD` in the gitignored repo-root `.dev.vars`. The seeder also needs `CLERK_SECRET_KEY`, `TURSO_DATABASE_URL`, `TURSO_AUTH_TOKEN`, and `UPSTASH_BLOB_TOKEN`. It refuses Clerk production secrets (`sk_live_...`).
+
+`--target local` is the default. Local and testing currently share that development Clerk, Turso, and Blob data plane, so a real `npm run seed` or `npm run seed:reset` refuses to run without `--confirm`. `--dry-run` stays available without confirmation. `--target testing` uses the same shared stack.
+
+```bash
+cd api
+npm run seed -- --target local --dry-run
+npm run seed -- --target local --confirm
+npm run seed -- --target local --confirm  # re-run updates the same seed rows
+npm run seed:reset -- --target local --confirm
+npm run seed -- --target testing --confirm
+```
+
+The initial seed creates five Clerk users:
+
+- `munjuttu.seed.1+clerk_test@example.com` through `munjuttu.seed.5+clerk_test@example.com`
+- usernames `munjuttu_seed_1` through `munjuttu_seed_5`
+- password `SEED_USER_PASSWORD`
+
+Those `+clerk_test` addresses send no mail. Sign in with email code `424242`. Each user gets six backdated entries, mixed private and public, within the Worker title/body/mood limits. Three public posts also get one tiny WebP fixture stored at `{clerkUserId}/{entryId}/{attachmentId}.webp`. Seed rows use deterministic IDs such as `seed_u1_e3`. A second seed updates those rows. `--reset` deletes only `seed_…` entries, their attachments, and the matching Blob objects. Clerk seed users stay in place. Real diary entries and live-poster rows keep Worker UUIDs and are left alone. The historical seed writes Turso and Blob directly and does not publish Redis events.
+
+After the initial seed, start the live poster. It requires the seed users to already exist, mints a Clerk session token for each of them, and creates posts through the Worker API so auth, validation, Blob, and Redis follow the same path as real writes. About 70% of live posts are public. Some public posts also upload a WebP fixture. The script waits a random 2 to 20 seconds between posts and runs until Ctrl+C. `--count N` stops after N posts.
+
+Each Worker call sends a short `X-Request-Id`. The same process polls Sentry API logs and prints poster lines and matching request logs together, including 401 retries. Log queries need `SENTRY_LOGS_TOKEN` with `org:read` in gitignored `.dev.vars`. The source-map `SENTRY_AUTH_TOKEN` cannot read logs.
+
+```bash
+cd api
+npm run seed:live -- --target local
+npm run seed:live -- --target local --count 1
+npm run seed:live -- --target testing --confirm
+```
+
+Local live posts need `cf dev`. This Worker currently serves that on `http://localhost:5173`. Pass `--api-url` only for another loopback origin. Local Sentry logs use environment `development` and need `SENTRY_DSN` on the local Worker. Testing live posts use `https://munjuttu-api.munjuttu.workers.dev`, need `--confirm`, and use Sentry environment `testing`. Live rows are ordinary Worker entries, so `seed:reset` does not remove them.
+
 ## Manual smoke script
 
 ```bash
