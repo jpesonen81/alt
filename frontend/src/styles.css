@@ -110,6 +110,14 @@ select {
   box-shadow: var(--shadow-4);
 }
 
+.auth-card:has(.cl-rootBox) {
+  padding: var(--size-fluid-2);
+}
+
+.auth-card .cl-card {
+  padding-inline: var(--size-fluid-2);
+}
+
 .eyebrow {
   display: flex;
   align-items: center;
@@ -697,7 +705,23 @@ a:hover {
 }
 
 .clerk-mount {
+  width: 100%;
+  max-width: 100%;
+  min-width: 0;
   margin-top: var(--size-4);
+}
+
+.clerk-mount :is(.cl-rootBox, .cl-cardBox, .cl-card),
+.cl-modalContent,
+.cl-modalBackdrop {
+  width: 100%;
+  max-width: 100%;
+  min-width: 0;
+}
+
+.cl-modalBackdrop {
+  left: 0;
+  right: 0;
 }
 
 .page-footer {
