@@ -22,6 +22,7 @@ export type RealtimeStatus =
   | "closed";
 
 export type RealtimeConnection = {
+  send: (frame: unknown) => boolean;
   close: () => void;
 };
 
@@ -50,6 +51,7 @@ export function connectRealtime(options: {
   baseUrl: string;
   getToken: () => Promise<string | null>;
   onEvent: (event: RealtimeEvent) => void;
+  onFrame?: (frame: unknown) => void;
   onStatus?: (status: RealtimeStatus) => void;
 }): RealtimeConnection {
   let closed = false;
@@ -145,9 +147,10 @@ export function connectRealtime(options: {
       if (!isCurrent(attempt) || socket !== next) return;
       if (typeof event.data !== "string") return;
       try {
-        const parsed = JSON.parse(event.data) as RealtimeEvent;
-        if (parsed && typeof parsed.event_type === "string") {
-          options.onEvent(parsed);
+        const parsed = JSON.parse(event.data) as unknown;
+        if (parsed && typeof parsed === "object") options.onFrame?.(parsed);
+        if (parsed && typeof (parsed as RealtimeEvent).event_type === "string") {
+          options.onEvent(parsed as RealtimeEvent);
         }
       } catch {
         // Ignore malformed gateway payloads.
@@ -224,6 +227,15 @@ export function connectRealtime(options: {
   }
 
   return {
+    send: (frame: unknown) => {
+      if (!socket || socket.readyState !== 1) return false;
+      try {
+        socket.send(JSON.stringify(frame));
+        return true;
+      } catch {
+        return false;
+      }
+    },
     close: () => {
       closed = true;
       paused = true;

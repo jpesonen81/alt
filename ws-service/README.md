@@ -13,6 +13,29 @@ The testing gateway is the Render web service `munjuttu-ws` at `https://munjuttu
 
 Missing or invalid tokens return `401` before the upgrade. A disposable token whose Turso session is missing, revoked, expired, or whose disposable owner is past `expires_at` is invalid. The gateway does not burn expired owners. A Turso lookup failure returns `503`. Clerk sockets are keyed by the JWT subject; disposable sockets are keyed by the principal ID, matching Worker `ENTRY_CHANGED` targeting.
 
+## Chat POC
+
+An authenticated socket can exchange small JSON text frames for live chat. The gateway keeps connection, username, and channel indexes in process memory only; there is no channel directory, discovery endpoint, persistent history, attachment upload, or per-channel authorization. Anyone with an authenticated socket who knows a target can join or write to it.
+
+Client frames:
+
+```json
+{ "type": "join", "target": "#chan" }
+{ "type": "leave", "target": "#chan" }
+{ "type": "message", "target": "#chan", "text": "hello channel" }
+{ "type": "message", "target": "bob", "text": "hello Bob" }
+```
+
+`join` and `leave` require a channel. A channel target is `#` followed by 1–64 letters, digits, `_`, or `-`, starting with an alphanumeric character. A username target is normalized to lowercase and uses the existing 3–32 character username rules. Sending to a channel automatically joins the sender before fanning the message out to every socket subscribed to that channel. Direct messages are delivered to every socket registered for the destination username and echoed to the sender; the wire message retains the original destination in `target`, and the browser matches either `target` or `sender` for the conversation peer.
+
+Server message shape:
+
+```json
+{ "type": "message", "target": "#chan", "sender": "alice", "text": "hello channel" }
+```
+
+The sender is the validated display username, or `anonymous` when no safe username is available. Internal principal IDs and Clerk IDs are routing details and are never included in chat messages. Invalid frames receive `{ "type": "error", "error": "invalid_message" }`. Frames are limited to 16 KiB, message text to 2,000 Unicode characters, and malformed or expired sessions follow the same authentication and keepalive rules as diary sockets.
+
 ## Environment
 
 | Variable | Purpose |

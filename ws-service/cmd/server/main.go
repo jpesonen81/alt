@@ -2,6 +2,7 @@ package main
 
 import (
 	"context"
+	"encoding/json"
 	"errors"
 	"fmt"
 	"log"
@@ -16,6 +17,7 @@ import (
 	sentryhttp "github.com/getsentry/sentry-go/http"
 
 	"github.com/jpesonen81/alt/ws-service/internal/auth"
+	"github.com/jpesonen81/alt/ws-service/internal/chat"
 	"github.com/jpesonen81/alt/ws-service/internal/config"
 	"github.com/jpesonen81/alt/ws-service/internal/db"
 	"github.com/jpesonen81/alt/ws-service/internal/hub"
@@ -161,6 +163,25 @@ func authenticateSocket(ctx context.Context, token string, verifier *auth.Verifi
 	return userID, nil
 }
 
+func chatDisplayName(ctx context.Context, guests auth.GuestLookup, token, userID string) string {
+	lookup, ok := guests.(auth.ChatUsernameLookup)
+	if !ok {
+		return ""
+	}
+	username, err := lookup.LookupChatUsername(ctx, token, userID)
+	if err != nil {
+		if !errors.Is(err, db.ErrInvalidSession) {
+			observe.LogWarnReason(ctx, "ws_chat_identity_failed", "username_lookup_failed")
+		}
+		return ""
+	}
+	username = chat.NormalizeUsername(username)
+	if !chat.IsUsername(username) {
+		return ""
+	}
+	return username
+}
+
 func wsHandler(cfg *config.Config, verifier *auth.Verifier, guests auth.GuestLookup, h *hub.Hub) http.HandlerFunc {
 	return func(w http.ResponseWriter, r *http.Request) {
 		token := r.URL.Query().Get("token")
@@ -193,7 +214,12 @@ func wsHandler(cfg *config.Config, verifier *auth.Verifier, guests auth.GuestLoo
 			return
 		}
 
+		conn.SetReadLimit(chat.MaxFrameBytes)
 		h.Register(userID, conn)
+		sender := chatDisplayName(r.Context(), guests, token, userID)
+		if sender != "" {
+			h.RegisterChat(sender, conn)
+		}
 		observe.LogInfo(r.Context(), "ws_connected")
 		defer observe.LogInfo(r.Context(), "ws_disconnected")
 		defer h.Unregister(userID, conn)
@@ -205,8 +231,35 @@ func wsHandler(cfg *config.Config, verifier *auth.Verifier, guests auth.GuestLoo
 		go keepalive(connCtx, h, conn, cancel, token, verifier, guests)
 
 		for {
-			if _, _, err := conn.Read(connCtx); err != nil {
+			_, data, err := conn.Read(connCtx)
+			if err != nil {
 				return
+			}
+			frame, err := chat.ParseFrame(data)
+			if err != nil {
+				payload, _ := json.Marshal(chat.NewError("invalid_message"))
+				h.SendToUser(userID, payload)
+				continue
+			}
+
+			switch frame.Type {
+			case "join":
+				h.JoinChannel(userID, frame.Target, conn)
+			case "leave":
+				h.LeaveChannel(userID, frame.Target, conn)
+			case "message":
+				payload, _ := json.Marshal(chat.NewMessage(frame, sender))
+				if chat.IsChannel(frame.Target) {
+					// Sending also joins the sender, so a first message needs no
+					// separate room-creation or authorization step.
+					h.JoinChannel(userID, frame.Target, conn)
+					h.SendToChannel(frame.Target, payload)
+					continue
+				}
+				if frame.Target != sender {
+					h.SendToUsername(frame.Target, payload)
+				}
+				h.SendToUser(userID, payload)
 			}
 		}
 	}

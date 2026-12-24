@@ -18,6 +18,7 @@ const writeTimeout = 5 * time.Second
 type Hub struct {
 	mu      sync.RWMutex
 	clients map[string]map[*websocket.Conn]struct{}
+	chat    *chatRegistry
 	writeMu sync.Map // *websocket.Conn -> *sync.Mutex
 }
 
@@ -25,6 +26,7 @@ type Hub struct {
 func New() *Hub {
 	return &Hub{
 		clients: make(map[string]map[*websocket.Conn]struct{}),
+		chat:    newChatRegistry(),
 	}
 }
 
@@ -40,22 +42,22 @@ func (h *Hub) Register(userID string, conn *websocket.Conn) {
 	}
 	conns[conn] = struct{}{}
 	h.mutexFor(conn)
+	h.chat.registerUser(userID, conn)
 }
 
-// Unregister removes conn from userID and drops empty user entries.
+// Unregister removes conn from userID, chat users, and channel memberships.
 func (h *Hub) Unregister(userID string, conn *websocket.Conn) {
 	h.mu.Lock()
 	defer h.mu.Unlock()
 
-	conns, ok := h.clients[userID]
-	if !ok {
-		return
+	if conns, ok := h.clients[userID]; ok {
+		delete(conns, conn)
+		if len(conns) == 0 {
+			delete(h.clients, userID)
+		}
 	}
-	delete(conns, conn)
+	h.chat.unregister(conn)
 	h.writeMu.Delete(conn)
-	if len(conns) == 0 {
-		delete(h.clients, userID)
-	}
 }
 
 // SendToUser writes payload to every connection registered for userID.
@@ -94,6 +96,7 @@ func (h *Hub) CloseAll(reason string) {
 		conns = append(conns, h.snapshotLocked(userConns)...)
 	}
 	h.clients = make(map[string]map[*websocket.Conn]struct{})
+	h.chat.reset()
 	h.mu.Unlock()
 
 	for _, conn := range conns {

@@ -4,7 +4,6 @@ on:
   push:
     branches:
       - master
-      - feat/frontend-integration
   workflow_dispatch:
 
 concurrency:
@@ -26,11 +25,11 @@ jobs:
           set -euo pipefail
           if [[ "$EVENT_NAME" == "workflow_dispatch" ]]; then
             case "$REF" in
-              refs/heads/master|refs/heads/feat/frontend-integration)
+              refs/heads/master)
                 echo "manual deploy allowed from $REF"
                 ;;
               *)
-                echo "Manual deploys are allowed only from master or feat/frontend-integration." >&2
+                echo "Manual deploys are allowed only from master." >&2
                 exit 1
                 ;;
             esac
@@ -65,7 +64,7 @@ jobs:
 
   deploy-frontend:
     needs: [authorize-deploy, detect-changes]
-    if: needs.detect-changes.outputs.frontend == 'true' && (github.event_name == 'push' || github.ref == 'refs/heads/master' || github.ref == 'refs/heads/feat/frontend-integration')
+    if: needs.detect-changes.outputs.frontend == 'true' && (github.event_name == 'push' || github.ref == 'refs/heads/master')
     runs-on: ubuntu-latest
     environment: testing
     defaults:
@@ -94,7 +93,7 @@ jobs:
 
   deploy-api:
     needs: [authorize-deploy, detect-changes]
-    if: needs.detect-changes.outputs.api == 'true' && (github.event_name == 'push' || github.ref == 'refs/heads/master' || github.ref == 'refs/heads/feat/frontend-integration')
+    if: needs.detect-changes.outputs.api == 'true' && (github.event_name == 'push' || github.ref == 'refs/heads/master')
     runs-on: ubuntu-latest
     environment: testing
     defaults:
@@ -134,7 +133,7 @@ jobs:
 
   build-ws-service:
     needs: [authorize-deploy, detect-changes]
-    if: needs.detect-changes.outputs.ws-service == 'true' && (github.event_name == 'push' || github.ref == 'refs/heads/master' || github.ref == 'refs/heads/feat/frontend-integration')
+    if: needs.detect-changes.outputs.ws-service == 'true' && (github.event_name == 'push' || github.ref == 'refs/heads/master')
     runs-on: ubuntu-latest
     environment: testing
     defaults:
