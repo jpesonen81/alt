@@ -153,6 +153,16 @@ export default function App() {
     }
   };
 
+  const revealSavedEntry = (id: string) => {
+    const reduceMotion = window.matchMedia("(prefers-reduced-motion: reduce)").matches;
+    requestAnimationFrame(() => {
+      const note = document.getElementById("save-note");
+      const item = document.getElementById(`entry-${id}`);
+      (note ?? item)?.scrollIntoView({ block: "start", behavior: reduceMotion ? "auto" : "smooth" });
+      item?.focus({ preventScroll: true });
+    });
+  };
+
   // Form state via Solid stores
   const [newEntry, setNewEntry] = createStore<EntryForm>({
     title: "",
@@ -179,6 +189,7 @@ export default function App() {
   );
   const [randomNote, setRandomNote] = createSignal<string | null>(null);
   const [shareNote, setShareNote] = createSignal<string | null>(null);
+  const [saveNote, setSaveNote] = createSignal<string | null>(null);
   const [deleteError, setDeleteError] = createSignal<string | null>(null);
 
   let welcomeTitle: HTMLHeadingElement | undefined;
@@ -309,16 +320,19 @@ export default function App() {
 
     setSaving(true);
     setSaveError(null);
+    setSaveNote(null);
     setShareNote(null);
     try {
-      await api().createEntry({
+      const created = await api().createEntry({
         title: newEntry.title.trim(),
         body: newEntry.body.trim(),
         mood: newEntry.mood.trim() || null,
         visibility: newEntry.visibility,
       });
       setNewEntry({ title: "", body: "", mood: "", visibility: "private" });
+      setSaveNote(created.visibility === "public" ? "Public entry saved." : "Entry saved.");
       await loadEntries();
+      revealSavedEntry(created.id);
     } catch (error) {
       setSaveError(apiErrorMessage(asApiError(error) ?? new ApiError(0, "network_error", "Network error")));
     } finally {
@@ -336,6 +350,7 @@ export default function App() {
         visibility: entry.visibility,
       });
       setSaveError(null);
+      setSaveNote(null);
       setShareNote(null);
     });
   };
@@ -356,15 +371,18 @@ export default function App() {
 
     setSaving(true);
     setSaveError(null);
+    setSaveNote(null);
     try {
-      await api().updateEntry(id, {
+      const updated = await api().updateEntry(id, {
         title: editEntry.title.trim(),
         body: editEntry.body.trim(),
         mood: editEntry.mood.trim() || null,
         visibility: editEntry.visibility,
       });
       setEditingId(null);
+      setSaveNote(updated.visibility === "public" ? "Public entry updated." : "Entry updated.");
       await loadEntries();
+      revealSavedEntry(updated.id);
     } catch (error) {
       setSaveError(apiErrorMessage(asApiError(error) ?? new ApiError(0, "network_error", "Network error")));
     } finally {
@@ -575,6 +593,7 @@ export default function App() {
                 <p class="status-note" role="status">{status()}</p>
               </Show>
 
+              <div class="diary-layout">
               <section class="api-panel" aria-label="Your entries">
                 <div class="api-panel-head">
                   <h2>Your entries</h2>
@@ -670,6 +689,10 @@ export default function App() {
                   )}
                 </Show>
 
+                <Show when={saveNote()}>
+                  <p class="status-note" id="save-note" role="status">{saveNote()}</p>
+                </Show>
+
                 <Show when={shareNote()}>
                   <p class="status-note" role="status">{shareNote()}</p>
                 </Show>
@@ -692,7 +715,7 @@ export default function App() {
                     <ul class="entry-list">
                       <For each={entries()}>
                         {(entry) => (
-                          <li class="entry-item">
+                          <li class="entry-item" id={`entry-${entry.id}`} tabIndex={-1}>
                             <Show
                               when={editingId() === entry.id}
                               fallback={
@@ -801,6 +824,7 @@ export default function App() {
                     </ul>
                   </Match>
                 </Switch>
+              </section>
 
                 <form class="entry-form" onSubmit={handleCreate} aria-label="New entry">
                   <h3>New entry</h3>
@@ -856,7 +880,7 @@ export default function App() {
                     {saving() ? "Saving…" : "Save entry"}
                   </button>
                 </form>
-              </section>
+              </div>
 
               <button class="secondary-button" type="button" onClick={handleSignOut}>
                 {clerkUser() ? "Sign out" : "Back to sign in"}

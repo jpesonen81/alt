@@ -307,7 +307,7 @@ The Worker API shall:
 - Fail fast when required provider configuration is missing.
 - Use HTTPS for provider endpoints.
 
-The Worker API remains HTTP request/response. A separate Go WebSocket gateway in `ws-service/` authenticates Clerk clients and fans out Upstash Redis Pub/Sub events. Frontend wiring to that gateway is still pending.
+WebSockets or SSE are deferred. If realtime later needs a container, [`ws-service/`](../ws-service/) can be revisited; it is unused for the current POC.
 
 ## 9. Configuration
 

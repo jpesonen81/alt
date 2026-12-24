@@ -22,7 +22,7 @@ Munjuttu is a private diary/journal application. The current goal is a small end
 - **Structured data:** Turso is the source of truth for entries and attachment metadata, accessed via Drizzle ORM.
 - **Ephemeral data:** Upstash Redis for rate limits, idempotency, and short-lived caching.
 - **Media:** Upstash Blob for images, video, and audio; private by default. Upload implementation is deferred, but the planned design is worker-proxied uploads/download authorization through the API (no direct public media access).
-- **Realtime:** [`ws-service/`](./ws-service/) is a Go WebSocket gateway intended for Render as a Docker web service. It authenticates Clerk JWTs on `/ws`, fans out Upstash Redis Pub/Sub events from channel `realtime:events`, and opens Turso at startup. The Worker API remains the HTTP source of truth; the frontend is not wired to the gateway yet. See [`ws-service/README.md`](./ws-service/README.md).
+- **Realtime:** Deferred. [`ws-service/`](./ws-service/) holds an unused Go WebSocket gateway; leave it unwired and undeployed until realtime is in scope again. The Worker API remains the HTTP source of truth.
 
 This is the working plan and may change with user direction. The root [`README.md`](./README.md) is the high-level architecture overview and [`project/BACKEND_PLAN.md`](./project/BACKEND_PLAN.md) is the backend implementation plan.
 
