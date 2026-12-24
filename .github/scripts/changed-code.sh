@@ -72,6 +72,6 @@ while IFS= read -r file; do
       exit 2
       ;;
   esac
-done < <(git diff --name-only "$before" "$after")
+done < <(git diff --no-renames --name-only "$before" "$after")
 
 echo "$changed"
