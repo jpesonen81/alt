@@ -1,5 +1,6 @@
 import { Hono } from "hono";
 import type { EnvBindings } from "../lib/env";
+import { hasBlobConfig } from "../lib/blob";
 import { getEnv, hasRedisConfig, hasTursoConfig } from "../lib/env";
 import type { AppVariables } from "../middleware/requestContext";
 import { checkTursoConnection } from "../db";
@@ -36,6 +37,12 @@ healthRoutes.get("/health/ready", async (c) => {
       configured: Boolean(env.CLERK_SECRET_KEY),
       // Auth not enforced on /health; real verification comes with auth middleware milestone.
       ok: true,
+    },
+    blob: {
+      configured: hasBlobConfig(env),
+      // Blob is non-authoritative for core Turso readiness.
+      ok: true,
+      degraded: !hasBlobConfig(env),
     },
   };
 

@@ -41,7 +41,7 @@ CREATE INDEX IF NOT EXISTS idx_entries_visibility_published_at
   ON entries (visibility, published_at DESC);
 ```
 
-Attachment metadata is planned in the same schema. Media bytes will live in Upstash Blob. Uploads are deferred.
+The `attachments` table stores image metadata: id, owner, entry, Blob object key, file name, media type, byte size, and created time. Media bytes live in private Upstash Blob. The Worker accepts WebP only.
 
 For this diary app, a plain remote database is the current design. Local-first sync stays out of the POC.
 

@@ -1,4 +1,5 @@
 import { Match, Show, Switch, createResource, onMount } from "solid-js";
+import EntryImages from "./EntryImages";
 import { ApiError } from "./lib/api";
 import type { ApiClient, PublicPost } from "./lib/api";
 
@@ -66,6 +67,13 @@ export default function PublicPostView(props: Props) {
                   </Show>
                 </p>
                 <p class="public-text">{item().body}</p>
+                <EntryImages
+                  api={props.api}
+                  entryId={item().id}
+                  attachments={item().attachments}
+                  kind="public"
+                  alt={item().title}
+                />
                 <Show when={item().mood}>
                   <span class="entry-mood">{item().mood}</span>
                 </Show>

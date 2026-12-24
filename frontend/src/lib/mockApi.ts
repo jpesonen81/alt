@@ -15,6 +15,7 @@ import type {
   ApiErrorCode,
   CreateEntryInput,
   Entry,
+  EntryAttachment,
   EntryListResponse,
   HealthResponse,
   ListEntriesOptions,
@@ -22,6 +23,7 @@ import type {
   PublicPost,
   Visibility,
 } from "./api";
+import { MAX_IMAGE_BYTES, MAX_IMAGES_PER_ENTRY } from "./image";
 
 export type MockApiOptions = {
   storageKey?: string;
@@ -39,6 +41,8 @@ export type MockApiClient = ApiClient & {
 };
 
 const DEFAULT_STORAGE_KEY = "munjuttu.mock.entries.v1";
+const IMAGE_DB_NAME = "munjuttu.mock.images.v1";
+const IMAGE_STORE = "images";
 const DEFAULT_LATENCY_MS = 120;
 
 const ERROR_STATUS: Partial<Record<ApiErrorCode, number>> = {
@@ -47,6 +51,7 @@ const ERROR_STATUS: Partial<Record<ApiErrorCode, number>> = {
   forbidden: 403,
   not_found: 404,
   conflict: 409,
+  payload_too_large: 413,
   rate_limited: 429,
   method_not_allowed: 405,
   internal_error: 500,
@@ -77,6 +82,7 @@ function seedEntries(): Entry[] {
       published_at: null,
       created_at: hoursAgo(72),
       updated_at: hoursAgo(72),
+      attachments: [],
     },
     {
       id: newId(),
@@ -87,6 +93,7 @@ function seedEntries(): Entry[] {
       published_at: null,
       created_at: hoursAgo(26),
       updated_at: hoursAgo(25),
+      attachments: [],
     },
     {
       id: newId(),
@@ -97,8 +104,24 @@ function seedEntries(): Entry[] {
       published_at: hoursAgo(2),
       created_at: hoursAgo(3),
       updated_at: hoursAgo(3),
+      attachments: [],
     },
   ];
+}
+
+function normalizeAttachments(raw: unknown): EntryAttachment[] {
+  if (!Array.isArray(raw)) return [];
+  return raw.flatMap((item) => {
+    if (typeof item !== "object" || item === null) return [];
+    const attachment = item as Partial<EntryAttachment>;
+    if (typeof attachment.id !== "string") return [];
+    return [{
+      id: attachment.id,
+      media_type: typeof attachment.media_type === "string" ? attachment.media_type : "image/webp",
+      byte_size: typeof attachment.byte_size === "number" ? attachment.byte_size : 0,
+      created_at: typeof attachment.created_at === "string" ? attachment.created_at : "",
+    }];
+  });
 }
 
 function normalizeEntry(raw: unknown): Entry | null {
@@ -126,6 +149,7 @@ function normalizeEntry(raw: unknown): Entry | null {
       : null,
     created_at: item.created_at,
     updated_at: item.updated_at,
+    attachments: normalizeAttachments(item.attachments),
   };
 }
 
@@ -164,7 +188,78 @@ function toPublicPost(entry: Entry): PublicPost {
     body: entry.body,
     mood: entry.mood,
     published_at: entry.published_at ?? entry.updated_at,
+    attachments: entry.attachments.map((item) => ({ id: item.id })),
   };
+}
+
+const memoryImages = new Map<string, Blob>();
+
+function openImageDb(): Promise<IDBDatabase | null> {
+  if (!globalThis.indexedDB) return Promise.resolve(null);
+  return new Promise((resolve) => {
+    const request = indexedDB.open(IMAGE_DB_NAME, 1);
+    request.onupgradeneeded = () => {
+      const db = request.result;
+      if (!db.objectStoreNames.contains(IMAGE_STORE)) db.createObjectStore(IMAGE_STORE);
+    };
+    request.onsuccess = () => resolve(request.result);
+    request.onerror = () => resolve(null);
+  });
+}
+
+async function putImage(id: string, blob: Blob): Promise<void> {
+  memoryImages.set(id, blob);
+  const db = await openImageDb();
+  if (!db) return;
+  await new Promise<void>((resolve) => {
+    const tx = db.transaction(IMAGE_STORE, "readwrite");
+    tx.objectStore(IMAGE_STORE).put(blob, id);
+    tx.oncomplete = () => resolve();
+    tx.onerror = () => resolve();
+  });
+  db.close();
+}
+
+async function getImage(id: string): Promise<Blob | undefined> {
+  const cached = memoryImages.get(id);
+  if (cached) return cached;
+  const db = await openImageDb();
+  if (!db) return undefined;
+  const blob = await new Promise<Blob | undefined>((resolve) => {
+    const tx = db.transaction(IMAGE_STORE, "readonly");
+    const request = tx.objectStore(IMAGE_STORE).get(id);
+    request.onsuccess = () => resolve(request.result instanceof Blob ? request.result : undefined);
+    request.onerror = () => resolve(undefined);
+  });
+  db.close();
+  if (blob) memoryImages.set(id, blob);
+  return blob;
+}
+
+async function deleteImage(id: string): Promise<void> {
+  memoryImages.delete(id);
+  const db = await openImageDb();
+  if (!db) return;
+  await new Promise<void>((resolve) => {
+    const tx = db.transaction(IMAGE_STORE, "readwrite");
+    tx.objectStore(IMAGE_STORE).delete(id);
+    tx.oncomplete = () => resolve();
+    tx.onerror = () => resolve();
+  });
+  db.close();
+}
+
+async function clearImages(): Promise<void> {
+  memoryImages.clear();
+  const db = await openImageDb();
+  if (!db) return;
+  await new Promise<void>((resolve) => {
+    const tx = db.transaction(IMAGE_STORE, "readwrite");
+    tx.objectStore(IMAGE_STORE).clear();
+    tx.oncomplete = () => resolve();
+    tx.onerror = () => resolve();
+  });
+  db.close();
 }
 
 function withVisibility(entry: Entry, visibility: Visibility | undefined): Pick<Entry, "visibility" | "published_at"> {
@@ -296,6 +391,7 @@ export function createMockApiClient(options: MockApiOptions = {}): MockApiClient
         published_at: null,
         created_at: timestamp,
         updated_at: timestamp,
+        attachments: [],
       };
       const entry: Entry = { ...base, ...withVisibility(base, input.visibility) };
       entries = [entry, ...entries];
@@ -332,9 +428,76 @@ export function createMockApiClient(options: MockApiOptions = {}): MockApiClient
 
     deleteEntry: async (id) => {
       await wait();
-      if (!findEntry(id)) throw new ApiError(404, "not_found", "Entry not found.");
+      const entry = findEntry(id);
+      if (!entry) throw new ApiError(404, "not_found", "Entry not found.");
+      await Promise.all(entry.attachments.map((item) => deleteImage(item.id)));
       entries = entries.filter((item) => item.id !== id);
       save();
+    },
+
+    uploadAttachment: async (entryId, image) => {
+      await wait();
+      const entry = findEntry(entryId);
+      if (!entry) throw new ApiError(404, "not_found", "Entry not found.");
+      if (image.type && image.type !== "image/webp") {
+        throw new ApiError(400, "validation_error", "Images must be uploaded as image/webp.");
+      }
+      if (image.size > MAX_IMAGE_BYTES) {
+        throw new ApiError(413, "payload_too_large", "Image must be at most 2097152 bytes.");
+      }
+      if (entry.attachments.length >= MAX_IMAGES_PER_ENTRY) {
+        throw new ApiError(400, "validation_error", "An entry can have at most 6 images.");
+      }
+      const attachment: EntryAttachment = {
+        id: newId(),
+        media_type: "image/webp",
+        byte_size: image.size,
+        created_at: nowIso(),
+      };
+      await putImage(attachment.id, image);
+      const next = { ...entry, attachments: [...entry.attachments, attachment], updated_at: nowIso() };
+      entries = entries.map((item) => (item.id === entryId ? next : item));
+      save();
+      return attachment;
+    },
+
+    deleteAttachment: async (entryId, attachmentId) => {
+      await wait();
+      const entry = findEntry(entryId);
+      if (!entry) throw new ApiError(404, "not_found", "Entry not found.");
+      if (!entry.attachments.some((item) => item.id === attachmentId)) {
+        throw new ApiError(404, "not_found", "Image not found.");
+      }
+      await deleteImage(attachmentId);
+      const next = {
+        ...entry,
+        attachments: entry.attachments.filter((item) => item.id !== attachmentId),
+        updated_at: nowIso(),
+      };
+      entries = entries.map((item) => (item.id === entryId ? next : item));
+      save();
+    },
+
+    getOwnerAttachmentObjectUrl: async (entryId, attachmentId) => {
+      await wait();
+      const entry = findEntry(entryId);
+      if (!entry || !entry.attachments.some((item) => item.id === attachmentId)) {
+        throw new ApiError(404, "not_found", "Image not found.");
+      }
+      const blob = await getImage(attachmentId);
+      if (!blob) throw new ApiError(404, "not_found", "Image not found.");
+      return URL.createObjectURL(blob);
+    },
+
+    getPublicAttachmentSrc: async (postId, attachmentId) => {
+      await wait();
+      const entry = findEntry(postId);
+      if (!entry || entry.visibility !== "public" || !entry.attachments.some((item) => item.id === attachmentId)) {
+        throw new ApiError(404, "not_found", "Image not found.");
+      }
+      const blob = await getImage(attachmentId);
+      if (!blob) throw new ApiError(404, "not_found", "Image not found.");
+      return URL.createObjectURL(blob);
     },
 
     reset: () => {
@@ -342,6 +505,7 @@ export function createMockApiClient(options: MockApiOptions = {}): MockApiClient
       idempotency.clear();
       lastPersonalId = null;
       lastPublicId = null;
+      void clearImages();
       save();
     },
 
@@ -350,6 +514,7 @@ export function createMockApiClient(options: MockApiOptions = {}): MockApiClient
       idempotency.clear();
       lastPersonalId = null;
       lastPublicId = null;
+      void clearImages();
       save();
     },
   };

@@ -4,7 +4,7 @@
 >
 > Pricing and limits can change. This document summarizes information published on Upstash's pricing and documentation pages; verify the live console before relying on it for a design or budget.
 
-Upstash provides the serverless Redis and Blob services in the Munjuttu stack. Redis is live for realtime Pub/Sub. Blob is the planned private media store; uploads are deferred.
+Upstash provides the serverless Redis and Blob services in the Munjuttu stack. Redis is live for realtime Pub/Sub. Blob is the private store for Worker-proxied WebP images.
 
 The repo overview is [`../README.md`](../README.md). Worker publish details are in [`../api/README.md`](../api/README.md). Gateway subscribe details are in [`../ws-service/README.md`](../ws-service/README.md). Durable records stay in [`../turso/README.md`](../turso/README.md).
 
@@ -14,7 +14,7 @@ The repo overview is [`../README.md`](../README.md). Worker publish details are 
 - The Go gateway subscribes with the TLS Redis URL (`UPSTASH_REDIS_URL`, `rediss://...`).
 - A publish failure does not fail the HTTP write. Turso remains the source of truth.
 - Redis rate limiting, create idempotency, and recent-list caching are deferred.
-- Blob uploads are deferred. The planned design is worker-proxied private uploads; Turso keeps attachment metadata.
+- Image uploads are Worker-proxied. The API accepts WebP only, at most 2 MiB each and 6 images per entry. The Worker stores bytes in a private bucket with `UPSTASH_BLOB_TOKEN`. Turso keeps attachment metadata. The browser never receives the Blob token or a Blob URL. Public posts read images through unauthenticated Worker routes. Video and audio stay deferred.
 - Vector, QStash, and Workflow are unused in this POC.
 
 Local secret names are in [`../.dev.vars.example`](../.dev.vars.example).
@@ -73,7 +73,7 @@ Confirm current tiers on the pricing page before upgrading.
 
 ## Upstash Blob
 
-Upstash Blob is the planned object store for diary images, video, and audio. Objects stay private. The Worker will authorize uploads and downloads. Direct public media access is outside the planned design.
+Upstash Blob is the object store for diary images. Objects stay private. The Worker authorizes uploads and downloads. Direct public media access is outside the design. This pass stores still WebP images only.
 
 ### Free Blob tier
 
@@ -97,7 +97,7 @@ The free caps reset on the 1st of each UTC month. After an operations or egress 
 - Free caps are per bucket.
 - Advanced operations are limited to 2,000 per month on the free tier.
 - Private buckets require credentials or signed access for reads.
-- Check live documentation for retention, multipart, signed URL, CORS, and cache behavior before enabling uploads.
+- Check live documentation for retention, multipart, signed URL, CORS, and cache behavior. Munjuttu does not use browser signed upload URLs.
 
 ### Blob paid scale
 

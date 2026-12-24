@@ -19,6 +19,7 @@ import {
   type CreateEntryInput,
 } from "../src/db/entries";
 import { databaseSchema } from "../src/db/schema";
+import { resetTestBlobStore } from "../src/lib/blob";
 
 const schemaSql = readFileSync(new URL("../src/db/schema.sql", import.meta.url).pathname, "utf8");
 
@@ -48,6 +49,7 @@ type PublicPostResponse = {
   body: string;
   mood: string | null;
   publishedAt: string;
+  attachments: { id: string }[];
 };
 
 type ErrorResponse = { error: { code: string; message: string } };
@@ -56,6 +58,7 @@ let client: Client;
 let db: AppDatabase;
 
 beforeEach(async () => {
+  resetTestBlobStore();
   client = createClient({ url: ":memory:" });
   await client.executeMultiple(schemaSql);
   db = drizzle(client, { schema: databaseSchema });
@@ -310,6 +313,7 @@ describe("entries routes", () => {
       body: "Hello",
       mood: null,
       publishedAt: created.publishedAt,
+      attachments: [],
     });
     expect(publicPost).not.toHaveProperty("clerkUserId");
     expect(publicPost).not.toHaveProperty("visibility");

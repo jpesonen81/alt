@@ -25,6 +25,7 @@ app.get("/", (c) => {
       "/api/entries (auth required)",
       "/api/posts/:id",
       "/api/posts/random",
+      "/api/posts/:id/attachments/:attachmentId",
     ],
   });
 });
@@ -32,7 +33,12 @@ app.get("/", (c) => {
 app.route("/", healthRoutes);
 
 function isPublicPostRead(method: string, pathname: string): boolean {
-  return method === "GET" && (pathname === "/api/posts/random" || /^\/api\/posts\/[^/]+$/.test(pathname));
+  return (
+    method === "GET" &&
+    (pathname === "/api/posts/random" ||
+      /^\/api\/posts\/[^/]+$/.test(pathname) ||
+      /^\/api\/posts\/[^/]+\/attachments\/[^/]+$/.test(pathname))
+  );
 }
 
 // Public post reads skip Clerk auth. Every other /api/* route still requires a verified session.

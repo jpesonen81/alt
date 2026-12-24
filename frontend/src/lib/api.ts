@@ -11,6 +11,17 @@
 
 export type Visibility = "private" | "public";
 
+export type EntryAttachment = {
+  id: string;
+  media_type: string;
+  byte_size: number;
+  created_at: string;
+};
+
+export type PublicAttachment = {
+  id: string;
+};
+
 /** Sanitized projection of a public entry. Never contains private fields or user IDs. */
 export type PublicPost = {
   id: string;
@@ -18,6 +29,7 @@ export type PublicPost = {
   body: string;
   mood: string | null;
   published_at: string;
+  attachments: PublicAttachment[];
   author_label?: string | null;
 };
 
@@ -30,9 +42,17 @@ export type Entry = {
   published_at: string | null;
   created_at: string;
   updated_at: string;
+  attachments: EntryAttachment[];
 };
 
 /** Worker entry JSON. Ownership stays on the server; the UI never stores clerkUserId. */
+type WorkerAttachment = {
+  id: string;
+  mediaType?: string;
+  byteSize?: number;
+  createdAt?: string;
+};
+
 type WorkerEntry = {
   id: string;
   title: string;
@@ -42,6 +62,7 @@ type WorkerEntry = {
   publishedAt?: string | null;
   createdAt: string;
   updatedAt: string;
+  attachments?: WorkerAttachment[];
 };
 
 type WorkerPublicPost = {
@@ -50,6 +71,7 @@ type WorkerPublicPost = {
   body: string;
   mood: string | null;
   publishedAt: string;
+  attachments?: { id: string }[];
   author_label?: string | null;
 };
 
@@ -93,6 +115,7 @@ export type ApiErrorCode =
   | "method_not_allowed"
   | "not_implemented"
   | "validation_error"
+  | "payload_too_large"
   | "network_error";
 
 export class ApiError extends Error {
@@ -140,6 +163,10 @@ export type ApiClient = {
   createEntry: (input: CreateEntryInput, idempotencyKey?: string) => Promise<Entry>;
   updateEntry: (id: string, patch: PatchEntryInput) => Promise<Entry>;
   deleteEntry: (id: string) => Promise<void>;
+  uploadAttachment: (entryId: string, image: Blob) => Promise<EntryAttachment>;
+  deleteAttachment: (entryId: string, attachmentId: string) => Promise<void>;
+  getOwnerAttachmentObjectUrl: (entryId: string, attachmentId: string) => Promise<string>;
+  getPublicAttachmentSrc: (postId: string, attachmentId: string) => Promise<string>;
 };
 
 const KNOWN_ERROR_CODES = new Set<ApiErrorCode>([
@@ -153,6 +180,7 @@ const KNOWN_ERROR_CODES = new Set<ApiErrorCode>([
   "method_not_allowed",
   "not_implemented",
   "validation_error",
+  "payload_too_large",
 ]);
 
 function errorCodeFromStatus(status: number): ApiErrorCode {
@@ -162,6 +190,7 @@ function errorCodeFromStatus(status: number): ApiErrorCode {
     case 403: return "forbidden";
     case 404: return "not_found";
     case 409: return "conflict";
+    case 413: return "payload_too_large";
     case 429: return "rate_limited";
     case 405: return "method_not_allowed";
     case 501: return "not_implemented";
@@ -171,6 +200,15 @@ function errorCodeFromStatus(status: number): ApiErrorCode {
 
 function newRequestId(): string {
   return globalThis.crypto?.randomUUID?.() ?? `req-${Date.now()}`;
+}
+
+function toAttachment(raw: WorkerAttachment): EntryAttachment {
+  return {
+    id: raw.id,
+    media_type: raw.mediaType ?? "image/webp",
+    byte_size: raw.byteSize ?? 0,
+    created_at: raw.createdAt ?? "",
+  };
 }
 
 function toEntry(raw: WorkerEntry): Entry {
@@ -183,6 +221,7 @@ function toEntry(raw: WorkerEntry): Entry {
     published_at: raw.publishedAt ?? null,
     created_at: raw.createdAt,
     updated_at: raw.updatedAt,
+    attachments: (raw.attachments ?? []).map(toAttachment),
   };
 }
 
@@ -193,6 +232,7 @@ function toPublicPost(raw: WorkerPublicPost): PublicPost {
     body: raw.body,
     mood: raw.mood ?? null,
     published_at: raw.publishedAt,
+    attachments: (raw.attachments ?? []).map((item) => ({ id: item.id })),
     ...(raw.author_label === undefined ? {} : { author_label: raw.author_label }),
   };
 }
@@ -245,6 +285,11 @@ export function createApiClient(config: ApiClientConfig): ApiClient {
       throw new ApiError(0, "network_error", "Could not reach the API. Check your connection.");
     }
 
+    return parseResponse<T>(response, requestId);
+  }
+
+  async function parseResponse<T>(response: Response, requestId: string): Promise<T> {
+
     const responseRequestId = response.headers.get("x-request-id") ?? requestId;
 
     if (!response.ok) {
@@ -274,6 +319,40 @@ export function createApiClient(config: ApiClientConfig): ApiClient {
       return undefined as T;
     }
     return await response.json() as T;
+  }
+
+  async function authorizedFetch(
+    method: "GET" | "POST" | "DELETE",
+    path: string,
+    options: { body?: Blob; contentType?: string; auth?: boolean } = {},
+  ): Promise<Response> {
+    const requestId = newRequestId();
+    const headers: Record<string, string> = {
+      "X-Request-Id": requestId,
+    };
+    if (options.contentType) headers["Content-Type"] = options.contentType;
+    if (options.auth !== false) {
+      const token = await config.getToken();
+      if (!token) {
+        throw new ApiError(401, "unauthorized", "Sign in to continue.");
+      }
+      headers["Authorization"] = `Bearer ${token}`;
+    }
+
+    let response: Response;
+    try {
+      response = await fetch(`${baseUrl}${path}`, {
+        method,
+        headers,
+        body: options.body,
+      });
+    } catch {
+      throw new ApiError(0, "network_error", "Could not reach the API. Check your connection.");
+    }
+    if (!response.ok) {
+      await parseResponse(response, requestId);
+    }
+    return response;
   }
 
   return {
@@ -322,5 +401,32 @@ export function createApiClient(config: ApiClientConfig): ApiClient {
 
     deleteEntry: (id) =>
       request<void>("DELETE", `/api/entries/${encodeURIComponent(id)}`),
+
+    uploadAttachment: async (entryId, image) => {
+      const response = await authorizedFetch(
+        "POST",
+        `/api/entries/${encodeURIComponent(entryId)}/attachments`,
+        { body: image, contentType: "image/webp" },
+      );
+      return toAttachment(await response.json() as WorkerAttachment);
+    },
+
+    deleteAttachment: async (entryId, attachmentId) => {
+      await authorizedFetch(
+        "DELETE",
+        `/api/entries/${encodeURIComponent(entryId)}/attachments/${encodeURIComponent(attachmentId)}`,
+      );
+    },
+
+    getOwnerAttachmentObjectUrl: async (entryId, attachmentId) => {
+      const response = await authorizedFetch(
+        "GET",
+        `/api/entries/${encodeURIComponent(entryId)}/attachments/${encodeURIComponent(attachmentId)}`,
+      );
+      return URL.createObjectURL(await response.blob());
+    },
+
+    getPublicAttachmentSrc: async (postId, attachmentId) =>
+      `${baseUrl}/api/posts/${encodeURIComponent(postId)}/attachments/${encodeURIComponent(attachmentId)}`,
   };
 }

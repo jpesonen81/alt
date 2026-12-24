@@ -13,13 +13,14 @@ Munjuttu is a quiet, private diary: fast to write in, easy to revisit, and expli
 3. **Small, honest POC.** A few polished flows over many half-finished features.
 4. **Clear boundaries.** A public post is a sanitized projection of an entry, never the raw private record.
 
-The UI implements diary plus opt-in sharing: entry CRUD, visibility, shareable `/p/:id` links, Flashback, and Discover. The Cloudflare testing deploy talks to the Worker for private entry CRUD, visibility, and public post reads. When `VITE_WS_BASE_URL` is set, a signed-in Clerk session also opens the WebSocket gateway and refreshes the diary, Discover, and a matching `/p/:id` view after remote changes.
+The UI implements diary plus opt-in sharing: entry CRUD, visibility, image attachments, shareable `/p/:id` links, Flashback, and Discover. The Cloudflare testing deploy talks to the Worker for private entry CRUD, visibility, image uploads, and public post reads. When `VITE_WS_BASE_URL` is set, a signed-in Clerk session also opens the WebSocket gateway and refreshes the diary, Discover, and a matching `/p/:id` view after remote changes.
 
 ## Current behavior
 
-- **Mock API by default** (blank `VITE_API_BASE_URL`): create, edit, list, share, and delete against `src/lib/mockApi.ts`, seeded with three sample entries (one public). Data stays in `localStorage` and the UI labels it as mock. Mock mode opens no WebSocket.
-- **Diary:** chronological list, title, body, optional mood, private-by-default visibility, edit, and delete with confirmation.
-- **Sharing:** `Public` entries get a shareable `/p/:id` page (no sign-in, `noindex, nofollow`) and can appear in Discover. Public responses use a `PublicPost` projection.
+- **Mock API by default** (blank `VITE_API_BASE_URL`): create, edit, list, share, attach images, and delete against `src/lib/mockApi.ts`, seeded with three sample entries (one public). Entry metadata stays in `localStorage`; mock image bytes stay in IndexedDB. The UI labels it as mock. Mock mode opens no WebSocket.
+- **Diary:** chronological list, title, body, optional mood, private-by-default visibility, image thumbnails, edit, and delete with confirmation.
+- **Images:** an entry can hold up to 6 still images. The picker accepts JPEG, PNG, WebP, and GIF. The browser converts each file to WebP and shrinks it until the result is at most 2 MiB. Upload happens after the entry exists. Animated GIF becomes a still WebP.
+- **Sharing:** `Public` entries get a shareable `/p/:id` page (no sign-in, `noindex, nofollow`) and can appear in Discover. Public responses use a `PublicPost` projection. Public images load through unauthenticated Worker reads.
 - **Flashback** picks a random personal entry. **Discover** picks a random public post.
 - **Without `VITE_CLERK_PUBLISHABLE_KEY`:** a valid email and non-empty password opens the local diary. Nothing is authenticated or sent.
 - **With `VITE_CLERK_PUBLISHABLE_KEY`:** Clerk's hosted sign-in (`@clerk/clerk-js`) opens the same diary. With `VITE_API_BASE_URL` set, protected requests send `Authorization: Bearer <Clerk token>`. With `VITE_WS_BASE_URL` also set, the signed-in diary reconnects to the gateway and refetches after `ENTRY_CHANGED` or `PUBLIC_POST_CHANGED`.
@@ -30,11 +31,11 @@ The UI implements diary plus opt-in sharing: entry CRUD, visibility, shareable `
 Sign-in gate, entries home, create/edit form, Flashback, Discover, and `/p/:id` all live in `src/App.tsx` and `src/PublicPostView.tsx`. There is no separate entry-detail route; the list shows the body and hosts inline edit.
 
 - **Sign-in.** Clerk when the publishable key is set; otherwise the demo email/password form. Mock mode is labeled so browser-local entries are not mistaken for synced ones. The Clerk development instance offers email code plus GitHub, GitLab, and Google. Google uses Clerk's shared development OAuth credentials and can be rejected by Google in automated or embedded browsers.
-- **Entries home.** Newest `created_at` first. Each row shows title, date, body, mood, and a Private/Public badge. Actions: new entry, refresh, edit, delete (confirm), and for public entries share-link copy and view. Loading, empty, and error states use `role="status"` or `role="alert"`.
-- **Editor.** Title and body required. Mood optional, free text. The editor caps title at 100 characters, body at 2,000, and mood at 40. The Worker accepts moods up to 50 characters. Visibility defaults to Private, with copy that Public entries are readable by link and can appear in Discover. Submit stays disabled while saving. Create sends an `Idempotency-Key`. After a successful save, the diary shows a confirmation and scrolls back to the saved entry.
-- **Flashback.** One of the signed-in user's entries, skipping the previous pick when more than one exists. Empty state asks the user to write a first entry.
-- **Discover.** One public post. Empty state when none exist. Shows title, body, mood, and publication date. No comments.
-- **`/p/:id`.** Public post without a Clerk session, `noindex, nofollow`, and a path back home. Missing or unpublished posts get a calm not-found message.
+- **Entries home.** Newest `created_at` first. Each row shows title, date, body, mood, image thumbnails, and a Private/Public badge. Actions: new entry, refresh, edit, delete (confirm), and for public entries share-link copy and view. Loading, empty, and error states use `role="status"` or `role="alert"`.
+- **Editor.** Title and body required. Mood optional, free text. The editor caps title at 100 characters, body at 2,000, and mood at 40. The Worker accepts moods up to 50 characters. Visibility defaults to Private, with copy that Public entries are readable by link and can appear in Discover. A multi-file image picker accepts JPEG, PNG, WebP, and GIF, up to 6 images per entry. Existing images can be removed while editing. Submit stays disabled while saving. Create sends an `Idempotency-Key`. After a successful save, the diary shows a confirmation and scrolls back to the saved entry.
+- **Flashback.** One of the signed-in user's entries, skipping the previous pick when more than one exists. Shows that entry's images. Empty state asks the user to write a first entry.
+- **Discover.** One public post. Empty state when none exist. Shows title, body, mood, publication date, and public images. No comments.
+- **`/p/:id`.** Public post without a Clerk session, `noindex, nofollow`, and a path back home. Shows public images. Missing or unpublished posts get a calm not-found message.
 
 UI constraints: mobile-first layout, usable from a narrow phone width up, labeled controls, keyboard use, visible focus. Sign-in and public posts stay within Open Props `--size-content-3`. At `64rem` and wider, the signed-in diary uses the same tokens in two columns: entries beside the new-entry form. Type is IBM Plex Mono at Open Props `--font-size-1` or larger. Styling stays on Open Props tokens (`--font-size-*`, `--size-*`, `--size-fluid-*`, `--size-content-*`) with no pixel values. Error copy stays free of SQL, provider, stack, and token details. Map `unauthorized` to sign-in again, `rate_limited` to wait, `not_implemented` to a pending API route, `network_error` to connection, and anything else to a generic retry.
 
@@ -45,6 +46,13 @@ Defined in `src/lib/api.ts`:
 ```ts
 type Visibility = "private" | "public";
 
+type EntryAttachment = {
+  id: string;
+  media_type: string;
+  byte_size: number;
+  created_at: string;
+};
+
 type Entry = {
   id: string;
   title: string;
@@ -54,6 +62,7 @@ type Entry = {
   published_at: string | null;
   created_at: string; // ISO-8601 UTC
   updated_at: string; // ISO-8601 UTC
+  attachments: EntryAttachment[];
 };
 
 type PublicPost = {
@@ -62,14 +71,16 @@ type PublicPost = {
   body: string;
   mood: string | null;
   published_at: string;
+  attachments: { id: string }[];
   author_label?: string | null; // optional alias, never email or clerk_user_id
 };
 ```
 
 - The frontend never sends or stores `clerk_user_id`. The Worker derives it from the verified session.
-- `PublicPost` is an allowlist: no private entries, no created/updated timestamps, no email, no owner id, no object keys.
-- Setting visibility back to private removes the public post. Deleting an entry removes both.
+- `PublicPost` is an allowlist: no private entries, no created/updated timestamps, no email, no owner id, no object keys, no Blob URLs.
+- Setting visibility back to private removes the public post. Deleting an entry removes both, including its images.
 - Public URLs are `/p/:id`.
+- Owner images are fetched with the Clerk bearer token and shown through object URLs, because `<img>` cannot send `Authorization`. Public images use `<img src="{API}/api/posts/:id/attachments/:attachmentId">`.
 
 ## API
 
@@ -82,7 +93,9 @@ Client routes:
 - `GET /health/live`, `GET /health/ready`
 - `GET /api/entries`, `GET /api/entries/:id`
 - `POST /api/entries`, `PATCH /api/entries/:id`, `DELETE /api/entries/:id`
+- `POST /api/entries/:id/attachments`, `GET /api/entries/:id/attachments/:attachmentId`, `DELETE /api/entries/:id/attachments/:attachmentId`
 - `GET /api/posts/random`, `GET /api/posts/:id` (unauthenticated public reads)
+- `GET /api/posts/:id/attachments/:attachmentId` (unauthenticated public image read)
 - Mock-only: `GET /api/entries/random`
 
 Errors use `{ "error": { "code", "message", "details" } }` and surface as `ApiError`.
@@ -95,7 +108,10 @@ The Worker client maps the live API:
 
 - Create and patch send `title`, `body`, `mood`, and `visibility`.
 - Responses use camelCase fields including `visibility` and `publishedAt`. The client maps them to the UI `Entry` shape and drops `clerkUserId`.
-- Public posts come from unauthenticated `GET /api/posts/:id` and `GET /api/posts/random`. Those responses are a `PublicPost` allowlist.
+- Public posts come from unauthenticated `GET /api/posts/:id` and `GET /api/posts/random`. Those responses are a `PublicPost` allowlist, including `attachments: [{ id }]`.
+- After create or save, the client converts chosen images to WebP and `POST`s each raw WebP body to `/api/entries/:id/attachments` with `Content-Type: image/webp`.
+- Owner image bytes come from authenticated `GET /api/entries/:id/attachments/:attachmentId`. Public image bytes come from unauthenticated `GET /api/posts/:id/attachments/:attachmentId`.
+- The browser never receives a Blob token or a Blob URL.
 - The diary list calls `GET /api/entries` with no `limit`, so the Worker default of 20 applies. Flashback picks from `GET /api/entries?limit=100`.
 - `Idempotency-Key` is sent and ignored by the Worker.
 - The client does not send `cursor`.
@@ -110,8 +126,9 @@ The Worker client maps the live API:
 Used when `VITE_API_BASE_URL` is blank.
 
 - Storage key `munjuttu.mock.entries.v1`, with an in-memory fallback if `localStorage` is unavailable. First visit seeds three entries, one public.
+- Mock image bytes live in IndexedDB (`munjuttu.mock.images.v1`) because `localStorage` cannot hold several 2 MiB images. Entry metadata still lists attachment ids.
 - Small simulated latency, `404` for missing or non-public posts, visibility updates `published_at`, delete returns empty, create dedupes on `Idempotency-Key`, and Flashback/Discover avoid an immediate repeat.
-- No tokens, secrets, or Clerk identity. Clearing site data restores the seed on next load.
+- No tokens, secrets, or Clerk identity. Clearing site data restores the seed on next load. Demo sign-in still sends nothing.
 
 ## Configuration
 
@@ -164,9 +181,9 @@ The current testing hosts are:
 
 ## Out of scope
 
-Server code or secrets in `frontend/`, public sharing without an explicit Public choice, comments, follows, notifications, rich text, end-to-end encryption, offline sync, full-text search, media uploads, internationalization, and production observability.
+Server code or secrets in `frontend/`, public sharing without an explicit Public choice, comments, follows, notifications, rich text, end-to-end encryption, offline sync, full-text search, video or audio uploads, internationalization, and production observability.
 
-Later product ideas, not in this UI: "on this day", mood filters, calendar, export/import, attachments, prompts, and streaks.
+Later product ideas, not in this UI: "on this day", mood filters, calendar, export/import, video and audio attachments, prompts, and streaks.
 
 ## Open decisions
 
@@ -180,7 +197,9 @@ Later product ideas, not in this UI: "on this day", mood filters, calendar, expo
 - `src/App.tsx` — sign-in, diary, editor, Flashback, Discover, and routing.
 - `src/PublicPostView.tsx` — `/p/:id`.
 - `src/lib/api.ts` — Worker client and shared types.
-- `src/lib/mockApi.ts` — `localStorage` mock of the same interface.
+- `src/lib/image.ts` — browser WebP conversion under 2 MiB.
+- `src/lib/mockApi.ts` — `localStorage` mock of the same interface, with IndexedDB image bytes.
+- `src/EntryImages.tsx` — owner and public image thumbnails.
 - `src/lib/realtime.ts` — signed-in WebSocket client.
 - `src/styles.css` — mobile-first layout on [Open Props](https://open-props.style/) (`open-props/style`, `open-props/normalize`, `open-props/durations` imported from `src/index.tsx`). IBM Plex Mono is self-hosted through `@fontsource/ibm-plex-mono`.
 - `src/index.tsx` — Solid mount and font/style imports.

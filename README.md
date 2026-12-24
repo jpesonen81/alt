@@ -32,7 +32,7 @@ Browser
   |      +--> Clerk: application sign-in and user identity
   |      +--> Turso: durable entries and attachment metadata
   |      +--> Upstash Redis: realtime Pub/Sub
-  |      +--> Upstash Blob: image, video, and audio objects (deferred)
+  |      +--> Upstash Blob: private WebP image objects
   |
   +--> WebSocket gateway (Render)
          https://munjuttu-ws.onrender.com
@@ -47,7 +47,7 @@ Browser
 | Durable structured data | Turso + Drizzle ORM | Source of truth for entries and attachment metadata |
 | Ephemeral/supporting data | Upstash Redis | Realtime Pub/Sub now; rate limits, idempotency, and list cache later |
 | Realtime fan-out | Go `ws-service` on Render | Clerk-authenticated WebSockets that deliver Redis events to signed-in browsers |
-| Media files | Upstash Blob | Images, video, and audio, private by default; uploads are deferred |
+| Media files | Upstash Blob | Private WebP images, Worker-proxied; video and audio later |
 
 The Worker API stays the HTTP source of truth. Redis carries events; Turso holds the durable records.
 
@@ -58,9 +58,9 @@ The Worker API stays the HTTP source of truth. Redis carries events; Turso holds
 3. The Worker verifies the session and derives the Clerk user ID.
 4. The Worker reads and writes diary records in Turso through Drizzle ORM, scoped to that user ID.
 5. After a successful write, the Worker publishes a Redis event. The WebSocket gateway delivers owner events to that user's sockets and public-post events to every signed-in socket.
-6. Media bytes will be stored in Blob. Turso will store attachment ownership, entry association, object key, type, and size.
+6. The browser converts chosen images to WebP. The Worker validates WebP under 2 MiB, stores bytes in private Blob, and keeps attachment metadata in Turso. Owners and public posts read images through the Worker.
 
-Diary operations: create, list, view, update, and delete entries. Owners can publish a sanitized public post. Attachments should support images, videos, and audio.
+Diary operations: create, list, view, update, and delete entries. Owners can publish a sanitized public post. An entry can hold up to 6 images. Video and audio stay later.
 
 ## Current status
 
@@ -72,7 +72,7 @@ The testing deploy is live:
 
 Clerk login works on that frontend. A signed-in session can list private entries from the Worker. The Worker implements authenticated entry CRUD with private-by-default visibility. Unauthenticated `GET /api/posts/:id` and `GET /api/posts/random` return sanitized public posts. Successful writes publish Redis events. The Cloudflare testing frontend includes `VITE_WS_BASE_URL`, so a signed-in session can open the gateway.
 
-The entry list defaults to 20 items (maximum 100). Cursor pagination is unimplemented. Entry writes allow titles up to 100 characters, bodies up to 2,000 characters, and moods up to 50 characters. JSON request bodies are capped at 16 KiB. Redis rate limiting, create idempotency, recent-list caching, and media uploads remain deferred.
+The entry list defaults to 20 items (maximum 100). Cursor pagination is unimplemented. Entry writes allow titles up to 100 characters, bodies up to 2,000 characters, and moods up to 50 characters. JSON request bodies are capped at 16 KiB. Image uploads accept WebP only, at most 2 MiB each and 6 images per entry. Redis rate limiting, create idempotency, and recent-list caching remain deferred. Live image enablement still needs `UPSTASH_BLOB_TOKEN` on the Worker and an API plus frontend deploy.
 
 Local frontend development still uses a browser-local mock when `VITE_API_BASE_URL` is blank. Sharing, `/p/:id`, and Discover work in that mock and on the testing deploy.
 
@@ -92,8 +92,7 @@ Clerk authenticates application users only. Operator credentials for Cloudflare,
 
 - Rate-limit thresholds, idempotency TTL, and cache TTL.
 - Redis failure policy for rate limiting if the Redis backend is down.
-- Upload size, duration, MIME allowlist, and private-media URL behavior.
-- Whether to generate image thumbnails or compress media.
+- Video and audio upload size, duration, and MIME allowlist.
 - Discover eligibility and public author labels, tracked in [`frontend/README.md`](./frontend/README.md).
 
 ## Out of scope for the first POC

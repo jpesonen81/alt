@@ -19,6 +19,7 @@ export default defineConfig({
 			TURSO_AUTH_TOKEN: bindings.secret(),
 			UPSTASH_REDIS_REST_URL: bindings.secret(),
 			UPSTASH_REDIS_REST_TOKEN: bindings.secret(),
+			UPSTASH_BLOB_TOKEN: bindings.secret(),
 		},
 	},
 });

@@ -13,23 +13,28 @@ The deployed API is `https://munjuttu-api.munjuttu.workers.dev`.
 - Drizzle schema, edge-safe `@libsql/client` connection, owner-scoped entry queries, and Turso connectivity readiness.
 - Authenticated list, create, get, partial update, and delete with validation and ownership checks.
 - Public sharing: entries store `visibility` and `published_at`. `GET /api/posts/:id` and `GET /api/posts/random` are unauthenticated and return a sanitized public post.
-- Realtime publish: after a successful create, patch, or delete, the Worker publishes best-effort Redis events on `realtime:events`. A publish failure does not fail the HTTP write.
+- Image attachments: the Worker accepts WebP only, up to 2 MiB each and 6 images per entry. Bytes go to a private Upstash Blob bucket. Turso keeps attachment metadata. Owner reads and public post image reads are Worker-proxied. The browser never receives the Blob token or a Blob URL.
+- Realtime publish: after a successful create, patch, delete, image add, or image delete, the Worker publishes best-effort Redis events on `realtime:events`. A publish failure does not fail the HTTP write.
 
 ## Endpoints
 
 - `GET /health/live` - liveness check
-- `GET /health/ready` - config and dependency readiness; Turso must be configured and reachable for `ready: true`. Redis is reported as configured or degraded from the REST secrets; readiness does not ping Redis.
+- `GET /health/ready` - config and dependency readiness; Turso must be configured and reachable for `ready: true`. Redis and Blob are reported as configured or degraded from their secrets; readiness does not ping Redis or Blob, and missing Blob config does not fail Turso readiness.
 - `GET /` - small JSON index
 - `GET /api/entries` - list the current user's entries (default limit 20, maximum 100)
 - `POST /api/entries` - create an entry
 - `GET /api/entries/:id` - get an owned entry
 - `PATCH /api/entries/:id` - partially update an owned entry
-- `DELETE /api/entries/:id` - delete an owned entry
+- `DELETE /api/entries/:id` - delete an owned entry and its Blob objects
+- `POST /api/entries/:id/attachments` - owner-only raw WebP upload
+- `GET /api/entries/:id/attachments/:attachmentId` - owner-only WebP stream
+- `DELETE /api/entries/:id/attachments/:attachmentId` - owner-only image delete
 - `GET /api/posts/:id` - unauthenticated read of a public post
 - `GET /api/posts/random` - unauthenticated random public post, or `null` when none exist
+- `GET /api/posts/:id/attachments/:attachmentId` - unauthenticated public image read when the parent entry is public
 - Other private `/api/*` routes require auth; unimplemented routes return `501 not_implemented`; unsupported methods on entry or post resources return `405 method_not_allowed`
 
-Single-entry responses return the entry object, including `clerkUserId`, `visibility`, and `publishedAt`. New entries default to `private`. Setting `visibility` to `public` sets `publishedAt`; setting it back to `private` clears `publishedAt` and removes the public post. Public post responses contain only `id`, `title`, `body`, `mood`, and `publishedAt`. Private or missing posts return `404`. List responses use `{ "items": [...], "nextCursor": null }`. A `cursor` query returns `400` because cursor pagination is unimplemented. Validation failures use the `validation_error` code. Entry writes allow titles up to 100 characters, bodies up to 2,000 characters, and moods up to 50 characters. JSON request bodies are capped at 16 KiB and oversized bodies return `413 payload_too_large`. Cross-user entry access returns `403`; missing entries return `404`.
+Single-entry responses return the entry object, including `clerkUserId`, `visibility`, `publishedAt`, and `attachments: [{ id, mediaType, byteSize, createdAt }]`. Attachment responses never include `blobKey` or a Blob URL. New entries default to `private`. Setting `visibility` to `public` sets `publishedAt`; setting it back to `private` clears `publishedAt` and removes the public post. Public post responses contain only `id`, `title`, `body`, `mood`, `publishedAt`, and `attachments: [{ id }]`. Private or missing posts return `404`. List responses use `{ "items": [...], "nextCursor": null }`. A `cursor` query returns `400` because cursor pagination is unimplemented. Validation failures use the `validation_error` code. Entry writes allow titles up to 100 characters, bodies up to 2,000 characters, and moods up to 50 characters. JSON request bodies are capped at 16 KiB and oversized bodies return `413 payload_too_large`. Image uploads require `Content-Type: image/webp` and WebP magic bytes, are capped at 2 MiB, and reject a seventh image with `400`. Cross-user entry or image access returns `403`; missing entries or images return `404`. A public image read returns `404` when the parent entry is private or missing.
 
 Fresh databases use [`src/db/schema.sql`](./src/db/schema.sql). A database created from the original entries schema needs [`src/db/migrate-visibility.sql`](./src/db/migrate-visibility.sql) once. The live Turso database already has `visibility` and `published_at`.
 
@@ -43,7 +48,7 @@ The Worker publishes with `UPSTASH_REDIS_REST_URL` and `UPSTASH_REDIS_REST_TOKEN
 ## Deferred
 
 - Upstash Redis rate limiting, idempotency, and recent-list cache. Redis stays non-authoritative. Cache failures should fall back to Turso. Idempotency storage failure on create should return an explicit error rather than risk a duplicate write. Rate-limit backend failure policy is still TBD; the current recommendation is fail-closed for writes. The frontend already sends `Idempotency-Key`; the Worker ignores it.
-- Worker-proxied private media uploads to Upstash Blob. The browser sends the file to the Worker; the Worker validates ownership, stores bytes in a private bucket, and keeps attachment metadata in Turso. Media stays private.
+- Video, audio, and other non-image files. Direct public Blob URLs and browser-to-Blob uploads stay out of this pass.
 
 ## Prerequisites
 
@@ -67,7 +72,7 @@ cp .dev.vars.example .dev.vars
 ln -sfn ../.dev.vars api/.dev.vars
 ```
 
-2. Set `CLERK_SECRET_KEY` in the repo-root `.dev.vars` for auth testing. Set `TURSO_DATABASE_URL` and `TURSO_AUTH_TOKEN` for database operations and a ready health check. Set `UPSTASH_REDIS_REST_URL` and `UPSTASH_REDIS_REST_TOKEN` for realtime publish. `cloudflare.config.ts` declares these as `bindings.secret()`, which makes `cf dev` load them from `api/.dev.vars`.
+2. Set `CLERK_SECRET_KEY` in the repo-root `.dev.vars` for auth testing. Set `TURSO_DATABASE_URL` and `TURSO_AUTH_TOKEN` for database operations and a ready health check. Set `UPSTASH_REDIS_REST_URL` and `UPSTASH_REDIS_REST_TOKEN` for realtime publish. Set `UPSTASH_BLOB_TOKEN` for image uploads. `cloudflare.config.ts` declares these as `bindings.secret()`, which makes `cf dev` load them from `api/.dev.vars`.
 3. Start the Worker dev server:
 
 ```bash
@@ -139,6 +144,7 @@ cf workers secrets update TURSO_DATABASE_URL
 cf workers secrets update TURSO_AUTH_TOKEN
 cf workers secrets update UPSTASH_REDIS_REST_URL
 cf workers secrets update UPSTASH_REDIS_REST_TOKEN
+cf workers secrets update UPSTASH_BLOB_TOKEN
 ```
 
 Alternatively, pass `cf deploy --secrets-file <path>` with a gitignored `.env`-format file containing only production secrets.
@@ -163,7 +169,7 @@ cf deploy --dry-run   # validate build + bindings without changing traffic
 cf deploy             # build and deploy to munjuttu-api.munjuttu.workers.dev
 ```
 
-Set `CLERK_SECRET_KEY`, `TURSO_DATABASE_URL`, `TURSO_AUTH_TOKEN`, `UPSTASH_REDIS_REST_URL`, and `UPSTASH_REDIS_REST_TOKEN` as Worker secrets before authenticated requests and realtime publish. `APP_ENV` and `ALLOWED_ORIGINS` are plain vars in `cloudflare.config.ts`.
+Set `CLERK_SECRET_KEY`, `TURSO_DATABASE_URL`, `TURSO_AUTH_TOKEN`, `UPSTASH_REDIS_REST_URL`, `UPSTASH_REDIS_REST_TOKEN`, and `UPSTASH_BLOB_TOKEN` as Worker secrets before authenticated requests, realtime publish, and image uploads. `APP_ENV` and `ALLOWED_ORIGINS` are plain vars in `cloudflare.config.ts`.
 
 ## Manual smoke script
 
@@ -201,6 +207,6 @@ Options:
 ## Notes
 
 - Provider secrets stay in env and Worker secrets.
-- Redis Pub/Sub is used for realtime publish after entry writes. Rate limiting, idempotency, list cache, and Blob remain deferred. Turso is used by Entries CRUD, the data layer, and readiness checks.
-- `src/db/schema.sql` contains the Turso schema; `src/db/schema.ts` mirrors it in Drizzle, and `src/db/entries.ts` provides owner-scoped queries. Attachments remain deferred for worker-proxied private uploads.
+- Redis Pub/Sub is used for realtime publish after entry and image writes. Rate limiting, idempotency, and list cache remain deferred. Turso is used by Entries CRUD, attachment metadata, the data layer, and readiness checks. Blob stores private WebP bytes.
+- `src/db/schema.sql` contains the Turso schema, including the `attachments` table; `src/db/schema.ts` mirrors it in Drizzle, and `src/db/entries.ts` provides owner-scoped queries.
 - Responses and errors are JSON. Internal stack traces stay out of client responses.
