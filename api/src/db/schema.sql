@@ -20,7 +20,7 @@ CREATE INDEX IF NOT EXISTS idx_entries_user_created_at
 CREATE INDEX IF NOT EXISTS idx_entries_visibility_published_at
   ON entries (visibility, published_at DESC);
 
--- Deferred implementation (planned; worker-proxied private media uploads).
+-- Image attachment metadata. Bytes live in private Upstash Blob.
 CREATE TABLE IF NOT EXISTS attachments (
   id TEXT PRIMARY KEY,
   clerk_user_id TEXT NOT NULL,

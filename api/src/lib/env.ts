@@ -6,7 +6,8 @@ export type AppEnv = {
   TURSO_AUTH_TOKEN?: string;
   UPSTASH_REDIS_REST_URL?: string;
   UPSTASH_REDIS_REST_TOKEN?: string;
-  BLOB_READ_WRITE_TOKEN?: string;
+  UPSTASH_BLOB_TOKEN?: string;
+  SENTRY_DSN?: string;
 };
 
 export type EnvBindings = Partial<AppEnv>;
@@ -36,7 +37,8 @@ export function getEnv(cEnv: EnvBindings): AppEnv {
     TURSO_AUTH_TOKEN: emptyToUndefined(cEnv.TURSO_AUTH_TOKEN),
     UPSTASH_REDIS_REST_URL: emptyToUndefined(cEnv.UPSTASH_REDIS_REST_URL),
     UPSTASH_REDIS_REST_TOKEN: emptyToUndefined(cEnv.UPSTASH_REDIS_REST_TOKEN),
-    BLOB_READ_WRITE_TOKEN: emptyToUndefined(cEnv.BLOB_READ_WRITE_TOKEN),
+    UPSTASH_BLOB_TOKEN: emptyToUndefined(cEnv.UPSTASH_BLOB_TOKEN),
+    SENTRY_DSN: emptyToUndefined(cEnv.SENTRY_DSN),
   };
 }
 
@@ -58,6 +60,13 @@ export function boolFromEnv(value: string | undefined): boolean {
 
 function emptyToUndefined(value: string | undefined): string | undefined {
   if (value === undefined) return undefined;
-  const trimmed = value.trim();
+  let trimmed = value.trim();
+  if (
+    trimmed.length >= 2 &&
+    ((trimmed.startsWith('"') && trimmed.endsWith('"')) ||
+      (trimmed.startsWith("'") && trimmed.endsWith("'")))
+  ) {
+    trimmed = trimmed.slice(1, -1).trim();
+  }
   return trimmed === "" ? undefined : trimmed;
 }

@@ -36,6 +36,9 @@ func DSN(tursoURL, tursoToken string) (string, error) {
 	if tursoURL == "" || tursoToken == "" {
 		return "", fmt.Errorf("turso url and auth token are required")
 	}
+	if !strings.Contains(tursoURL, "://") {
+		tursoURL = "libsql://" + tursoURL
+	}
 	sep := "?"
 	if strings.Contains(tursoURL, "?") {
 		sep = "&"

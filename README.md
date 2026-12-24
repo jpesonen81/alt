@@ -1,6 +1,22 @@
-# Munjuttu: plan so far
+# Munjuttu
 
-Munjuttu is a small private diary/journal application. These notes describe the cloud services in use for the current proof of concept. [`project/REQUIREMENTS.md`](./project/REQUIREMENTS.md) is the detailed, still-evolving specification; unresolved choices remain open for feedback.
+Munjuttu is a private diary/journal application. This repository holds the proof of concept: authenticated diary entries, opt-in public sharing, and signed-in realtime refresh.
+
+The root README is the architecture overview. Each service directory keeps its own README.
+
+## Directories
+
+| Path | README | Role |
+| --- | --- | --- |
+| [`frontend/`](./frontend/) | [`frontend/README.md`](./frontend/README.md) | SolidJS diary UI, Clerk sign-in, mock or Worker client, Cloudflare static deploy |
+| [`api/`](./api/) | [`api/README.md`](./api/README.md) | Cloudflare Worker HTTP API, Clerk verification, Turso, Redis publish |
+| [`ws-service/`](./ws-service/) | [`ws-service/README.md`](./ws-service/README.md) | Go WebSocket gateway, Redis Pub/Sub fan-out, Render deploy |
+| [`clerk/`](./clerk/) | [`clerk/README.md`](./clerk/README.md) | Clerk authentication notes and free-tier snapshot |
+| [`turso/`](./turso/) | [`turso/README.md`](./turso/README.md) | Turso database notes and free-tier snapshot |
+| [`upstash/`](./upstash/) | [`upstash/README.md`](./upstash/README.md) | Upstash Redis and Blob notes |
+| [`render/`](./render/) | [`render/README.md`](./render/README.md) | Render hosting notes for the WebSocket gateway |
+
+Agent working rules live in [`AGENTS.md`](./AGENTS.md). Frontend-only rules live in [`frontend/AGENTS.md`](./frontend/AGENTS.md). Online services and GitHub Actions secrets are listed in [`CI.md`](./CI.md).
 
 ## Current architecture
 
@@ -11,69 +27,75 @@ Browser
   |      https://munjuttu-frontend.munjuttu.workers.dev
   |
   +--> Cloudflare Worker API
-          https://munjuttu-api.munjuttu.workers.dev
-          |
-          +--> Clerk: application sign-in and user identity
-          +--> Turso: durable entries and attachment metadata
-          +--> Upstash Redis: cache, rate limits, idempotency (deferred)
-          +--> Upstash Blob: image, video, and audio objects (deferred)
+  |      https://munjuttu-api.munjuttu.workers.dev
+  |      |
+  |      +--> Clerk: application sign-in and user identity
+  |      +--> Turso: durable entries and attachment metadata
+  |      +--> Upstash Redis: realtime Pub/Sub
+  |      +--> Upstash Blob: private WebP image objects
+  |
+  +--> WebSocket gateway (Render)
+         https://munjuttu-ws.onrender.com
+         Clerk-authenticated `/ws`, Redis Pub/Sub fan-out
 ```
-
-### Service responsibilities
 
 | Concern | Service | Role |
 | --- | --- | --- |
 | Application identity and sessions | Clerk | User sign-in; supplies the verified user ID used for data ownership |
-| Application API | Cloudflare Workers | Stateless HTTP endpoints for diary operations and later media authorization/upload coordination |
-| Frontend | SolidJS + TypeScript, static deployment | Cloudflare Workers Static Assets for the testing deploy; Render Static Site remains an open alternative |
-| Durable structured data | Turso + Drizzle ORM | Source of truth for entries and attachment metadata, accessed through type-safe queries |
-| Ephemeral/supporting data | Upstash Redis | Rate limits, idempotency, and short-lived list cache; not wired yet |
-| Media files | Upstash Blob | Images, video, and audio, private by default; uploads are deferred |
+| Application API | Cloudflare Workers | Stateless HTTP endpoints for diary operations |
+| Frontend | SolidJS + TypeScript | Static Cloudflare Workers Static Assets deploy |
+| Durable structured data | Turso + Drizzle ORM | Source of truth for entries and attachment metadata |
+| Ephemeral/supporting data | Upstash Redis | Realtime Pub/Sub now; rate limits, idempotency, and list cache later |
+| Realtime fan-out | Go `ws-service` on Render | Clerk-authenticated WebSockets that deliver Redis events to signed-in browsers |
+| Media files | Upstash Blob | Private WebP images, Worker-proxied; video and audio later |
+| Observability | Sentry | Errors, traces, and logs from the frontend, Worker, and gateway; source maps uploaded at build time |
 
-This is a working plan, not an irreversible provider commitment. The API should remain stateless and HTTP-based so its runtime can be replaced without changing the data model.
+The Worker API stays the HTTP source of truth. Redis carries events; Turso holds the durable records.
 
 ## Core application flow
 
 1. A user signs in through Clerk.
 2. The frontend calls the Worker API with the Clerk session.
-3. The Worker verifies the session and derives the Clerk user ID; clients cannot choose another identity.
-4. The Worker reads/writes diary records in Turso through Drizzle ORM, always scoped to that user ID.
-5. Redis may later accelerate recent-entry lists and enforce request limits; it is not the source of truth.
-6. Media bytes will be stored in Blob. Turso will store attachment ownership, entry association, object key, type, and size.
+3. The Worker verifies the session and derives the Clerk user ID.
+4. The Worker reads and writes diary records in Turso through Drizzle ORM, scoped to that user ID.
+5. After a successful write, the Worker publishes a Redis event. The WebSocket gateway delivers owner events to that user's sockets and public-post events to every signed-in socket.
+6. The browser converts chosen images to WebP. The Worker validates WebP under 2 MiB, stores bytes in private Blob, and keeps attachment metadata in Turso. Owners and public posts read images through the Worker.
 
-Initial diary operations: create, list, view, update, and delete entries. Attachments should support images, videos, and audio. Upload size/duration limits, MIME allowlist, and cleanup rules still need decisions.
+Diary operations: create, list, view, update, and delete entries. Owners can publish a sanitized public post. An entry can hold up to 6 images. Video and audio stay later.
 
 ## Current status
 
-The Cloudflare testing deploy is live:
+The testing deploy is live:
 
 - Frontend: `https://munjuttu-frontend.munjuttu.workers.dev`
 - API: `https://munjuttu-api.munjuttu.workers.dev`
+- Gateway: `https://munjuttu-ws.onrender.com`
 
-Clerk login works on that frontend. GitHub sign-in was confirmed, and a signed-in session can list private entries from the Worker. The Worker implements authenticated entry CRUD with Clerk verification and owner-scoped Turso/Drizzle queries, including private-by-default visibility. Unauthenticated `GET /api/posts/:id` and `GET /api/posts/random` return sanitized public posts. Redis rate limiting, idempotency, and recent-list caching are deferred. The current list endpoint uses a default limit of 20 (maximum 100) and does not implement cursor pagination.
+Clerk login works on that frontend. A signed-in session can list private entries from the Worker. The Worker implements authenticated entry CRUD with private-by-default visibility. Unauthenticated `GET /api/posts/:id` and `GET /api/posts/random` return sanitized public posts. Successful writes publish Redis events. The Cloudflare testing frontend includes `VITE_WS_BASE_URL`, so a signed-in session can open the gateway.
 
-Local frontend development still uses a browser-local mock when `VITE_API_BASE_URL` is blank. Sharing, `/p/:id`, and Discover work in that mock and on the Cloudflare testing deploy.
+The entry list defaults to 20 items (maximum 100). Cursor pagination is unimplemented. Entry writes allow titles up to 100 characters, bodies up to 2,000 characters, and moods up to 50 characters. JSON request bodies are capped at 16 KiB. Image uploads accept WebP only, at most 2 MiB each and 6 images per entry. Redis rate limiting, create idempotency, and recent-list caching remain deferred. Live image enablement still needs `UPSTASH_BLOB_TOKEN` on the Worker and an API plus frontend deploy.
+
+Local frontend development still uses a browser-local mock when `VITE_API_BASE_URL` is blank. Sharing, `/p/:id`, and Discover work in that mock and on the testing deploy.
 
 The Clerk development instance offers email code, GitHub, GitLab, and Google. Google OAuth uses Clerk's shared development credentials and can fail in automated or embedded browsers.
 
-## Realtime and future growth
+## Local secrets
 
-The first version only needs ordinary request/response HTTP. WebSockets or SSE for live updates are deferred. [`ws-service/`](./ws-service/) contains an unused Go gateway; leave it unwired and undeployed for now.
+Shared local secrets live in gitignored `.dev.vars` at the repo root. Copy [`.dev.vars.example`](./.dev.vars.example) and fill in values. The Worker loads `api/.dev.vars` under `cf dev`, so that path is a symlink to `../.dev.vars`. [`ws-service/`](./ws-service/) fills missing process environment variables from that same root file.
+
+Frontend env may contain only the Clerk publishable key, the API base URL, and the WebSocket gateway URL. Clerk secrets and provider credentials stay in the Worker and gateway environments.
 
 ## Authentication and account boundaries
 
-Clerk authenticates **application users only**. It does not replace the operator/deployment accounts or service credentials for Cloudflare, Render, Turso, Upstash, or GitHub. Backend secrets stay in the relevant provider's environment configuration and never go to browser code.
+Clerk authenticates application users only. Operator credentials for Cloudflare, Render, Turso, Upstash, and GitHub stay separate from Clerk sessions. Backend secrets stay in the relevant provider environment and never go to browser code.
 
-## Provider notes
+## Open decisions
 
-- [`clerk/README.md`](./clerk/README.md) - Clerk authentication, free tier, and session integration.
-- [`turso/README.md`](./turso/README.md) - Turso database overview.
-- [`upstash/README.md`](./upstash/README.md) - Upstash Redis and Blob (plus other services); Blob is the initial media-storage choice.
-- [`render/README.md`](./render/README.md) - Render static sites and web/container services; retain as a frontend option and possible future container host.
-- [`frontend/README.md`](./frontend/README.md) - SolidJS + TypeScript diary UI, Clerk sign-in, mock versus Worker client, and Cloudflare static deploy.
-- [`frontend/AGENTS.md`](./frontend/AGENTS.md) - working rules for `frontend/` only.
-- [`api/README.md`](./api/README.md) - Worker API, Clerk verification, Turso, and `cf` deploy.
-- [`project/REQUIREMENTS.md`](./project/REQUIREMENTS.md) - detailed draft requirements and open decisions.
-- [`project/BACKEND_PLAN.md`](./project/BACKEND_PLAN.md) - backend implementation plan (Cloudflare Worker `api/`, Hono + TS, Clerk/Turso/Redis; worker-proxied media uploads deferred).
+- Rate-limit thresholds, idempotency TTL, and cache TTL.
+- Redis failure policy for rate limiting if the Redis backend is down.
+- Video and audio upload size, duration, and MIME allowlist.
+- Discover eligibility and public author labels, tracked in [`frontend/README.md`](./frontend/README.md).
 
-Fly.io was evaluated and rejected as too restricted for this project; its research directory has been removed. Koyeb is also not a current deployment choice; an existing GitHub-SSO account can be checked later if needed.
+## Out of scope for the first POC
+
+Collaborative diaries, teams, rich text, full-text search, offline sync, push notifications, end-to-end encryption, import/export, mobile apps, an admin dashboard, internationalization, and marketing pages.

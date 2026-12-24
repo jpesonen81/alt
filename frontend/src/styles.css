@@ -580,6 +580,39 @@ a:hover {
   white-space: nowrap;
 }
 
+.entry-images {
+  display: grid;
+  grid-template-columns: repeat(auto-fill, minmax(var(--size-12), 1fr));
+  gap: var(--size-2);
+  margin: var(--size-3) 0 0;
+  padding: 0;
+  list-style: none;
+}
+
+.entry-images img {
+  display: block;
+  width: 100%;
+  height: auto;
+  border-radius: var(--radius-2);
+  background: var(--stone-1);
+}
+
+.pending-images {
+  display: grid;
+  gap: var(--size-2);
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+
+.pending-images li {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: var(--size-2);
+}
+
 .secondary-button {
   width: 100%;
   margin-top: var(--size-8);

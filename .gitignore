@@ -7,5 +7,7 @@ dist/
 .vite/
 .cloudflare/
 .dev.vars
-ws-service/.env
+.dev.vars.*
+!.dev.vars.example
+.env.sentry-build-plugin
 ws-service/server

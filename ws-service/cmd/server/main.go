@@ -3,6 +3,7 @@ package main
 import (
 	"context"
 	"errors"
+	"fmt"
 	"log"
 	"net/http"
 	"os"
@@ -11,11 +12,13 @@ import (
 	"time"
 
 	"github.com/coder/websocket"
+	sentryhttp "github.com/getsentry/sentry-go/http"
 
 	"github.com/jpesonen81/alt/ws-service/internal/auth"
 	"github.com/jpesonen81/alt/ws-service/internal/config"
 	"github.com/jpesonen81/alt/ws-service/internal/db"
 	"github.com/jpesonen81/alt/ws-service/internal/hub"
+	"github.com/jpesonen81/alt/ws-service/internal/observe"
 	"github.com/jpesonen81/alt/ws-service/internal/pubsub"
 )
 
@@ -30,6 +33,16 @@ func main() {
 		log.Fatalf("config: %v", err)
 	}
 
+	environment := "development"
+	if cfg.AppEnv == "testing" {
+		environment = "testing"
+	}
+	if err := observe.Init(cfg.SentryDSN, environment); err != nil {
+		log.Printf("sentry disabled: %v", err)
+	}
+	defer observe.Flush()
+	observe.SetService()
+
 	ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
 	defer stop()
 
@@ -38,27 +51,32 @@ func main() {
 
 	sqlDB, err := db.Open(startupCtx, cfg.TursoURL, cfg.TursoToken)
 	if err != nil {
-		log.Fatalf("turso: %v", err)
+		fatal("turso", err)
 	}
 	defer sqlDB.Close()
 
 	h := hub.New()
 	sub, err := pubsub.NewSubscriber(cfg.RedisURL, h)
 	if err != nil {
-		log.Fatalf("redis: %v", err)
+		fatal("redis", err)
 	}
 	defer sub.Close()
 
 	if err := sub.Ping(startupCtx); err != nil {
-		log.Fatalf("redis ping: %v", err)
+		fatal("redis ping", err)
 	}
 
 	go func() {
 		if err := sub.Run(ctx); err != nil && ctx.Err() == nil {
 			log.Printf("pubsub subscriber stopped: %v", err)
+			observe.CaptureError(err)
+			observe.LogWarn(ctx, "pubsub_subscriber_stopped")
+			observe.Flush()
 			stop()
 		}
 	}()
+
+	observe.LogInfo(ctx, "ws_gateway_started")
 
 	verifier := auth.NewVerifier(cfg.ClerkSecretKey)
 	mux := http.NewServeMux()
@@ -66,7 +84,10 @@ func main() {
 		w.WriteHeader(http.StatusOK)
 		_, _ = w.Write([]byte("ok"))
 	})
-	mux.HandleFunc("/ws", wsHandler(cfg, verifier, h))
+	sentryHandler := sentryhttp.New(sentryhttp.Options{
+		Repanic: true,
+	})
+	mux.Handle("/ws", sentryHandler.Handle(wsHandler(cfg, verifier, h)))
 
 	srv := &http.Server{
 		Addr:              ":" + cfg.Port,
@@ -85,7 +106,7 @@ func main() {
 		log.Printf("shutdown signal received")
 	case err := <-errCh:
 		if err != nil && !errors.Is(err, http.ErrServerClosed) {
-			log.Fatalf("http server: %v", err)
+			fatal("http server", err)
 		}
 	}
 
@@ -95,7 +116,14 @@ func main() {
 	h.CloseAll("server shutting down")
 	if err := srv.Shutdown(shutdownCtx); err != nil {
 		log.Printf("http shutdown: %v", err)
+		observe.CaptureWarning(shutdownCtx, err)
 	}
+}
+
+func fatal(stage string, err error) {
+	observe.CaptureError(fmt.Errorf("%s: %w", stage, err))
+	observe.Flush()
+	log.Fatalf("%s: %v", stage, err)
 }
 
 func wsHandler(cfg *config.Config, verifier *auth.Verifier, h *hub.Hub) http.HandlerFunc {
@@ -117,6 +145,8 @@ func wsHandler(cfg *config.Config, verifier *auth.Verifier, h *hub.Hub) http.Han
 		})
 		if err != nil {
 			log.Printf("websocket accept: %v", err)
+			observe.CaptureWarning(r.Context(), err)
+			observe.LogWarn(r.Context(), "websocket_accept_failed")
 			return
 		}
 
@@ -150,6 +180,7 @@ func keepalive(ctx context.Context, h *hub.Hub, conn *websocket.Conn, cancel con
 			err := h.Ping(pingCtx, conn)
 			pingCancel()
 			if err != nil {
+				observe.LogWarn(ctx, "websocket_ping_failed")
 				cancel()
 				_ = conn.Close(websocket.StatusGoingAway, "ping failed")
 				return

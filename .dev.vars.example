@@ -1,0 +1,33 @@
+# Shared local secrets for Munjuttu services.
+# Copy to .dev.vars at the repo root (gitignored) and fill values.
+# `cf dev` reads Worker secrets from api/.dev.vars, so keep that path as a
+# symlink to ../.dev.vars. ws-service fills missing process env from this file.
+
+APP_ENV=development
+ALLOWED_ORIGINS=http://localhost:5173,http://127.0.0.1:5173
+PORT=8080
+
+# Clerk (Munjuttu app-user auth; server-side verification)
+# For alpha, a secret key is enough if we verify via Clerk backend SDK/API.
+CLERK_SECRET_KEY=
+
+# Turso (durable source of truth; required for database operations and readiness)
+TURSO_DATABASE_URL=
+TURSO_AUTH_TOKEN=
+
+# Upstash Redis REST (Worker realtime publish; later rate limit/idempotency/cache)
+UPSTASH_REDIS_REST_URL=
+UPSTASH_REDIS_REST_TOKEN=
+
+# Upstash Redis TLS URL for ws-service (must be rediss://)
+UPSTASH_REDIS_URL=
+
+# Upstash Blob (private WebP images; worker-proxied)
+UPSTASH_BLOB_TOKEN=
+
+# Sentry DSN for the Worker and gateway. Keep this server-side.
+SENTRY_DSN=
+
+# Sentry auth token for source map upload during frontend and API builds.
+# Keep this server-side. Do not put it in frontend env or the browser bundle.
+SENTRY_AUTH_TOKEN=

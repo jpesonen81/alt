@@ -1,0 +1,164 @@
+name: Deploy testing stack
+
+on:
+  push:
+    branches:
+      - master
+      - feat/frontend-integration
+  workflow_dispatch:
+
+concurrency:
+  group: deploy-testing
+  cancel-in-progress: false
+
+permissions:
+  contents: read
+
+jobs:
+  authorize-deploy:
+    runs-on: ubuntu-latest
+    steps:
+      - name: Allow manual deploys only from approved branches
+        env:
+          EVENT_NAME: ${{ github.event_name }}
+          REF: ${{ github.ref }}
+        run: |
+          set -euo pipefail
+          if [[ "$EVENT_NAME" == "workflow_dispatch" ]]; then
+            case "$REF" in
+              refs/heads/master|refs/heads/feat/frontend-integration)
+                echo "manual deploy allowed from $REF"
+                ;;
+              *)
+                echo "Manual deploys are allowed only from master or feat/frontend-integration." >&2
+                exit 1
+                ;;
+            esac
+          fi
+
+  detect-changes:
+    needs: authorize-deploy
+    runs-on: ubuntu-latest
+    outputs:
+      frontend: ${{ steps.changes.outputs.frontend }}
+      api: ${{ steps.changes.outputs.api }}
+      ws-service: ${{ steps.changes.outputs.ws-service }}
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+      - name: Detect component code changes
+        id: changes
+        env:
+          EVENT_NAME: ${{ github.event_name }}
+          BEFORE_SHA: ${{ github.event.before }}
+        run: |
+          frontend="$(bash .github/scripts/changed-code.sh frontend)"
+          api="$(bash .github/scripts/changed-code.sh api)"
+          ws_service="$(bash .github/scripts/changed-code.sh ws-service)"
+          echo "frontend=$frontend" >> "$GITHUB_OUTPUT"
+          echo "api=$api" >> "$GITHUB_OUTPUT"
+          echo "ws-service=$ws_service" >> "$GITHUB_OUTPUT"
+          echo "frontend changed: $frontend"
+          echo "api changed: $api"
+          echo "ws-service changed: $ws_service"
+
+  deploy-frontend:
+    needs: [authorize-deploy, detect-changes]
+    if: needs.detect-changes.outputs.frontend == 'true' && (github.event_name == 'push' || github.ref == 'refs/heads/master' || github.ref == 'refs/heads/feat/frontend-integration')
+    runs-on: ubuntu-latest
+    environment: testing
+    defaults:
+      run:
+        working-directory: frontend
+    env:
+      CLOUDFLARE_API_TOKEN: ${{ secrets.CLOUDFLARE_API_TOKEN }}
+      CLOUDFLARE_ACCOUNT_ID: ${{ secrets.CLOUDFLARE_ACCOUNT_ID }}
+      SENTRY_AUTH_TOKEN: ${{ secrets.SENTRY_AUTH_TOKEN }}
+      VITE_CLERK_PUBLISHABLE_KEY: ${{ vars.VITE_CLERK_PUBLISHABLE_KEY }}
+      VITE_API_BASE_URL: ${{ vars.VITE_API_BASE_URL }}
+      VITE_WS_BASE_URL: ${{ vars.VITE_WS_BASE_URL }}
+      VITE_SENTRY_DSN: ${{ vars.VITE_SENTRY_DSN }}
+      VITE_SENTRY_ENVIRONMENT: ${{ vars.VITE_SENTRY_ENVIRONMENT }}
+      CF_SEND_TELEMETRY: "false"
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 24
+          cache: npm
+          cache-dependency-path: frontend/package-lock.json
+      - run: npm ci
+      - run: npm run build
+      - run: npx cf deploy dist
+
+  deploy-api:
+    needs: [authorize-deploy, detect-changes]
+    if: needs.detect-changes.outputs.api == 'true' && (github.event_name == 'push' || github.ref == 'refs/heads/master' || github.ref == 'refs/heads/feat/frontend-integration')
+    runs-on: ubuntu-latest
+    environment: testing
+    defaults:
+      run:
+        working-directory: api
+    env:
+      CLOUDFLARE_API_TOKEN: ${{ secrets.CLOUDFLARE_API_TOKEN }}
+      CLOUDFLARE_ACCOUNT_ID: ${{ secrets.CLOUDFLARE_ACCOUNT_ID }}
+      SENTRY_AUTH_TOKEN: ${{ secrets.SENTRY_AUTH_TOKEN }}
+      CF_SEND_TELEMETRY: "false"
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 24
+          cache: npm
+          cache-dependency-path: api/package-lock.json
+      - run: npm ci
+      - run: npm test
+      - run: npx cf deploy
+
+  build-ws-service:
+    needs: [authorize-deploy, detect-changes]
+    if: needs.detect-changes.outputs.ws-service == 'true' && (github.event_name == 'push' || github.ref == 'refs/heads/master' || github.ref == 'refs/heads/feat/frontend-integration')
+    runs-on: ubuntu-latest
+    environment: testing
+    defaults:
+      run:
+        working-directory: ws-service
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-go@v5
+        with:
+          go-version-file: ws-service/go.mod
+          cache-dependency-path: ws-service/go.sum
+      - run: go test ./...
+      - name: Build, push, and deploy gateway image
+        working-directory: .
+        env:
+          DOCKERHUB_USERNAME: ${{ secrets.DOCKERHUB_USERNAME }}
+          DOCKERHUB_TOKEN: ${{ secrets.DOCKERHUB_TOKEN }}
+          RENDER_API_KEY: ${{ secrets.RENDER_API_KEY }}
+          IMAGE: docker.io/jeesusbock/munjuttu-ws
+          RENDER_SERVICE_ID: srv-dcm98ef40ujc73a4onmg
+          RENDER_WORKSPACE_ID: tea-dcm24bafngtc73e82i20
+        run: |
+          set -euo pipefail
+          echo "$DOCKERHUB_TOKEN" | docker login -u "$DOCKERHUB_USERNAME" --password-stdin
+          docker build --platform linux/amd64 -t "$IMAGE:$GITHUB_SHA" ws-service
+          docker push "$IMAGE:$GITHUB_SHA"
+          digest="$(docker inspect --format='{{index .RepoDigests 0}}' "$IMAGE:$GITHUB_SHA")"
+          digest="${digest#docker.io/}"
+          digest="docker.io/${digest}"
+          curl -fsSL https://github.com/render-oss/cli/releases/download/v2.46.1/cli_2.46.1_linux_amd64.zip -o /tmp/render.zip
+          unzip -o /tmp/render.zip -d /tmp/render-cli
+          sudo mv /tmp/render-cli/cli_v2.46.1 /usr/local/bin/render
+          render workspace set "$RENDER_WORKSPACE_ID" --confirm -o text
+          render deploys create "$RENDER_SERVICE_ID" --image "$digest" --wait --confirm -o json
+          for i in $(seq 1 30); do
+            if curl -fsS "https://munjuttu-ws.onrender.com/healthz" | grep -qx ok; then
+              echo "gateway healthy"
+              exit 0
+            fi
+            sleep 10
+          done
+          echo "gateway health check timed out" >&2
+          exit 1

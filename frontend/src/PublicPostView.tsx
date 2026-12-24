@@ -1,10 +1,12 @@
 import { Match, Show, Switch, createResource, onMount } from "solid-js";
+import EntryImages from "./EntryImages";
 import { ApiError } from "./lib/api";
 import type { ApiClient, PublicPost } from "./lib/api";
 
 type Props = {
   api: ApiClient;
   id: string;
+  refreshKey?: number;
   onHome: () => void;
 };
 
@@ -16,7 +18,7 @@ function formatDate(value: string): string {
 /** Standalone view for a shared public post (/p/:id). No sign-in required. */
 export default function PublicPostView(props: Props) {
   const [post] = createResource(
-    () => ({ id: props.id, api: props.api }),
+    () => ({ id: props.id, api: props.api, refreshKey: props.refreshKey ?? 0 }),
     ({ id, api }) => api.getPublicPost(id),
   );
 
@@ -65,6 +67,13 @@ export default function PublicPostView(props: Props) {
                   </Show>
                 </p>
                 <p class="public-text">{item().body}</p>
+                <EntryImages
+                  api={props.api}
+                  entryId={item().id}
+                  attachments={item().attachments}
+                  kind="public"
+                  alt={item().title}
+                />
                 <Show when={item().mood}>
                   <span class="entry-mood">{item().mood}</span>
                 </Show>

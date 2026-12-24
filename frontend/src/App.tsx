@@ -17,6 +17,14 @@ import type { Clerk as ClerkInstance } from "@clerk/clerk-js";
 import { ApiError, createApiClient } from "./lib/api";
 import type { ApiClient, Entry, PublicPost, Visibility } from "./lib/api";
 import { createMockApiClient } from "./lib/mockApi";
+import {
+  ACCEPTED_IMAGE_TYPES,
+  MAX_IMAGES_PER_ENTRY,
+  convertImageToWebp,
+  isAcceptedImage,
+} from "./lib/image";
+import { connectRealtime, type RealtimeEvent } from "./lib/realtime";
+import EntryImages from "./EntryImages";
 import PublicPostView from "./PublicPostView";
 
 type ClerkUser = {
@@ -40,7 +48,9 @@ type EntryForm = { title: string; body: string; mood: string; visibility: Visibi
 
 const publishableKey = import.meta.env.VITE_CLERK_PUBLISHABLE_KEY?.trim();
 const apiBaseUrl = import.meta.env.VITE_API_BASE_URL?.trim();
+const wsBaseUrl = import.meta.env.VITE_WS_BASE_URL?.trim();
 const useRealApi = Boolean(apiBaseUrl);
+const useRealtime = Boolean(apiBaseUrl && wsBaseUrl && publishableKey);
 const clerkEnabled = Boolean(publishableKey);
 const clerkAppearance = {
   variables: {
@@ -176,6 +186,10 @@ export default function App() {
     mood: "",
     visibility: "private",
   });
+  const [newImages, setNewImages] = createSignal<File[]>([]);
+  const [editImages, setEditImages] = createSignal<File[]>([]);
+  const [removedAttachmentIds, setRemovedAttachmentIds] = createSignal<string[]>([]);
+  const [pendingCreateId, setPendingCreateId] = createSignal<string | null>(null);
 
   const [saving, setSaving] = createSignal(false);
   const [saveError, setSaveError] = createSignal<string | null>(null);
@@ -191,6 +205,7 @@ export default function App() {
   const [shareNote, setShareNote] = createSignal<string | null>(null);
   const [saveNote, setSaveNote] = createSignal<string | null>(null);
   const [deleteError, setDeleteError] = createSignal<string | null>(null);
+  const [postRefreshKey, setPostRefreshKey] = createSignal(0);
 
   let welcomeTitle: HTMLHeadingElement | undefined;
   let signInMount: HTMLDivElement | undefined;
@@ -292,6 +307,45 @@ export default function App() {
     }),
   );
 
+  const refreshPublicPost = async (postId: string, action?: string) => {
+    if (discover()?.id === postId) {
+      if (action === "unpublished") {
+        setDiscover(null);
+      } else {
+        try {
+          setDiscover(await api().getPublicPost(postId));
+        } catch {
+          setDiscover(null);
+        }
+      }
+    }
+    if (currentPostId() === postId) {
+      setPostRefreshKey((value) => value + 1);
+    }
+  };
+
+  const handleRealtimeEvent = (event: RealtimeEvent) => {
+    if (event.event_type === "ENTRY_CHANGED") {
+      void loadEntries();
+      return;
+    }
+    if (event.event_type === "PUBLIC_POST_CHANGED" && event.data?.id) {
+      void refreshPublicPost(event.data.id, event.data.action);
+    }
+  };
+
+  createEffect(
+    on([clerk, clerkUser, clerkLoading], ([instance, user, loading]) => {
+      if (!useRealtime || loading || !instance || !user) return;
+      const connection = connectRealtime({
+        baseUrl: wsBaseUrl!,
+        getToken: async () => (await instance.session?.getToken()) ?? null,
+        onEvent: handleRealtimeEvent,
+      });
+      onCleanup(() => connection.close());
+    }),
+  );
+
   onCleanup(() => {
     unsubscribe?.();
     const instance = clerk();
@@ -313,6 +367,24 @@ export default function App() {
     });
   };
 
+  const addPendingImages = (current: File[], existingCount: number, list: FileList | null) => {
+    const incoming = [...(list ?? [])].filter(isAcceptedImage);
+    const room = Math.max(0, MAX_IMAGES_PER_ENTRY - existingCount - current.length);
+    return [...current, ...incoming.slice(0, room)];
+  };
+
+  const uploadPendingImages = async (
+    entryId: string,
+    files: File[],
+    onUploaded: (file: File) => void,
+  ) => {
+    for (const file of files) {
+      const webp = await convertImageToWebp(file);
+      await api().uploadAttachment(entryId, webp);
+      onUploaded(file);
+    }
+  };
+
   const handleCreate = async (event: SubmitEvent) => {
     event.preventDefault();
     const form = event.currentTarget as HTMLFormElement;
@@ -323,18 +395,38 @@ export default function App() {
     setSaveNote(null);
     setShareNote(null);
     try {
-      const created = await api().createEntry({
+      const write = {
         title: newEntry.title.trim(),
         body: newEntry.body.trim(),
         mood: newEntry.mood.trim() || null,
         visibility: newEntry.visibility,
+      };
+      let entryId = pendingCreateId();
+      let visibility = write.visibility;
+      if (!entryId) {
+        const created = await api().createEntry(write);
+        entryId = created.id;
+        visibility = created.visibility;
+        setPendingCreateId(entryId);
+      } else {
+        const updated = await api().updateEntry(entryId, write);
+        visibility = updated.visibility;
+      }
+      await uploadPendingImages(entryId, newImages(), (file) => {
+        setNewImages((current) => current.filter((item) => item !== file));
       });
+      setPendingCreateId(null);
       setNewEntry({ title: "", body: "", mood: "", visibility: "private" });
-      setSaveNote(created.visibility === "public" ? "Public entry saved." : "Entry saved.");
+      setNewImages([]);
+      setSaveNote(visibility === "public" ? "Public entry saved." : "Entry saved.");
       await loadEntries();
-      revealSavedEntry(created.id);
+      revealSavedEntry(entryId);
     } catch (error) {
-      setSaveError(apiErrorMessage(asApiError(error) ?? new ApiError(0, "network_error", "Network error")));
+      setSaveError(
+        error instanceof Error && !(error instanceof ApiError)
+          ? error.message
+          : apiErrorMessage(asApiError(error) ?? new ApiError(0, "network_error", "Network error")),
+      );
     } finally {
       setSaving(false);
     }
@@ -349,6 +441,8 @@ export default function App() {
         mood: entry.mood ?? "",
         visibility: entry.visibility,
       });
+      setEditImages([]);
+      setRemovedAttachmentIds([]);
       setSaveError(null);
       setSaveNote(null);
       setShareNote(null);
@@ -358,6 +452,8 @@ export default function App() {
   const cancelEdit = () => {
     batch(() => {
       setEditingId(null);
+      setEditImages([]);
+      setRemovedAttachmentIds([]);
       setSaveError(null);
     });
   };
@@ -379,12 +475,29 @@ export default function App() {
         mood: editEntry.mood.trim() || null,
         visibility: editEntry.visibility,
       });
+      for (const attachmentId of [...removedAttachmentIds()]) {
+        try {
+          await api().deleteAttachment(id, attachmentId);
+        } catch (error) {
+          if (!(error instanceof ApiError) || error.status !== 404) throw error;
+        }
+        setRemovedAttachmentIds((current) => current.filter((item) => item !== attachmentId));
+      }
+      await uploadPendingImages(id, editImages(), (file) => {
+        setEditImages((current) => current.filter((item) => item !== file));
+      });
       setEditingId(null);
+      setEditImages([]);
+      setRemovedAttachmentIds([]);
       setSaveNote(updated.visibility === "public" ? "Public entry updated." : "Entry updated.");
       await loadEntries();
       revealSavedEntry(updated.id);
     } catch (error) {
-      setSaveError(apiErrorMessage(asApiError(error) ?? new ApiError(0, "network_error", "Network error")));
+      setSaveError(
+        error instanceof Error && !(error instanceof ApiError)
+          ? error.message
+          : apiErrorMessage(asApiError(error) ?? new ApiError(0, "network_error", "Network error")),
+      );
     } finally {
       setSaving(false);
     }
@@ -647,6 +760,13 @@ export default function App() {
                       </div>
                       <h3>{entry().title}</h3>
                       <p class="random-text">{entry().body}</p>
+                      <EntryImages
+                        api={api()}
+                        entryId={entry().id}
+                        attachments={entry().attachments}
+                        kind="owner"
+                        alt={entry().title}
+                      />
                       <div class="entry-item-foot">
                         <time class="quiet-note" datetime={entry().created_at}>
                           {formatEntryDate(entry().created_at)}
@@ -670,6 +790,13 @@ export default function App() {
                       </div>
                       <h3>{post().title}</h3>
                       <p class="random-text">{post().body}</p>
+                      <EntryImages
+                        api={api()}
+                        entryId={post().id}
+                        attachments={post().attachments}
+                        kind="public"
+                        alt={post().title}
+                      />
                       <div class="entry-item-foot">
                         <time class="quiet-note" datetime={post().published_at}>
                           {formatEntryDate(post().published_at)}
@@ -727,6 +854,13 @@ export default function App() {
                                     </time>
                                   </div>
                                   <p class="entry-preview">{entry.body}</p>
+                                  <EntryImages
+                                    api={api()}
+                                    entryId={entry.id}
+                                    attachments={entry.attachments}
+                                    kind="owner"
+                                    alt={entry.title}
+                                  />
                                   <div class="entry-item-foot">
                                     <div class="entry-badges">
                                       <span class={`visibility-badge ${entry.visibility}`}>
@@ -805,6 +939,64 @@ export default function App() {
                                   <option value="private">Private — only you</option>
                                   <option value="public">Public — shareable and discoverable</option>
                                 </select>
+                                <Show when={entry.attachments.length > 0}>
+                                  <ul class="pending-images">
+                                    <For each={entry.attachments.filter((item) => !removedAttachmentIds().includes(item.id))}>
+                                      {(attachment) => (
+                                        <li>
+                                          <span>Saved image</span>
+                                          <button
+                                            class="link-button danger-link"
+                                            type="button"
+                                            onClick={() =>
+                                              setRemovedAttachmentIds((ids) => [...ids, attachment.id])
+                                            }
+                                          >
+                                            Remove
+                                          </button>
+                                        </li>
+                                      )}
+                                    </For>
+                                  </ul>
+                                </Show>
+                                <label for={`edit-images-${entry.id}`}>Images (optional)</label>
+                                <input
+                                  id={`edit-images-${entry.id}`}
+                                  type="file"
+                                  accept={ACCEPTED_IMAGE_TYPES}
+                                  multiple
+                                  onChange={(e) => {
+                                    const remaining =
+                                      entry.attachments.length - removedAttachmentIds().length;
+                                    setEditImages((files) =>
+                                      addPendingImages(files, remaining, e.currentTarget.files),
+                                    );
+                                    e.currentTarget.value = "";
+                                  }}
+                                />
+                                <Show when={editImages().length > 0}>
+                                  <ul class="pending-images">
+                                    <For each={editImages()}>
+                                      {(file, index) => (
+                                        <li>
+                                          <span>{file.name}</span>
+                                          <button
+                                            class="link-button"
+                                            type="button"
+                                            onClick={() =>
+                                              setEditImages((files) => files.filter((_, i) => i !== index()))
+                                            }
+                                          >
+                                            Remove
+                                          </button>
+                                        </li>
+                                      )}
+                                    </For>
+                                  </ul>
+                                </Show>
+                                <p class="quiet-note">
+                                  Up to 6 images. JPEG, PNG, WebP, or GIF. Each image is converted to WebP under 2 MiB.
+                                </p>
                                 <Show when={saveError()}>
                                   <p class="error-note" role="alert">{saveError()}</p>
                                 </Show>
@@ -870,6 +1062,39 @@ export default function App() {
                     <option value="private">Private — only you</option>
                     <option value="public">Public — shareable and discoverable</option>
                   </select>
+                  <label for="entry-images">Images (optional)</label>
+                  <input
+                    id="entry-images"
+                    name="images"
+                    type="file"
+                    accept={ACCEPTED_IMAGE_TYPES}
+                    multiple
+                    onChange={(e) => {
+                      setNewImages((files) => addPendingImages(files, 0, e.currentTarget.files));
+                      e.currentTarget.value = "";
+                    }}
+                  />
+                  <Show when={newImages().length > 0}>
+                    <ul class="pending-images">
+                      <For each={newImages()}>
+                        {(file, index) => (
+                          <li>
+                            <span>{file.name}</span>
+                            <button
+                              class="link-button"
+                              type="button"
+                              onClick={() => setNewImages((files) => files.filter((_, i) => i !== index()))}
+                            >
+                              Remove
+                            </button>
+                          </li>
+                        )}
+                      </For>
+                    </ul>
+                  </Show>
+                  <p class="quiet-note">
+                    Up to 6 images. JPEG, PNG, WebP, or GIF. Each image is converted to WebP under 2 MiB.
+                  </p>
                   <p class="quiet-note">
                     Public entries can be read by anyone with the link and can appear in Discover.
                   </p>
@@ -895,7 +1120,14 @@ export default function App() {
         </main>
       }
     >
-      {(id) => <PublicPostView api={api()} id={id()} onHome={() => navigate("/")} />}
+      {(id) => (
+        <PublicPostView
+          api={api()}
+          id={id()}
+          refreshKey={postRefreshKey()}
+          onHome={() => navigate("/")}
+        />
+      )}
     </Show>
   );
 }

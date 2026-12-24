@@ -1,9 +1,11 @@
 package config
 
 import (
+	"bufio"
 	"fmt"
 	"net/url"
 	"os"
+	"path/filepath"
 	"strings"
 )
 
@@ -15,16 +17,24 @@ type Config struct {
 	TursoURL       string
 	TursoToken     string
 	AllowedOrigins []string
+	SentryDSN      string
+	AppEnv         string
 }
 
 // Load reads and validates required environment variables.
+// Local runs fill missing values from the nearest repo-root .dev.vars file
+// without overriding variables already present in the process environment.
 func Load() (*Config, error) {
+	loadLocalDevVars()
+
 	cfg := &Config{
 		Port:           getenv("PORT", "8080"),
 		ClerkSecretKey: strings.TrimSpace(os.Getenv("CLERK_SECRET_KEY")),
 		RedisURL:       strings.TrimSpace(os.Getenv("UPSTASH_REDIS_URL")),
 		TursoURL:       strings.TrimSpace(os.Getenv("TURSO_DATABASE_URL")),
 		TursoToken:     strings.TrimSpace(os.Getenv("TURSO_AUTH_TOKEN")),
+		SentryDSN:      strings.TrimSpace(os.Getenv("SENTRY_DSN")),
+		AppEnv:         getenv("APP_ENV", "development"),
 	}
 
 	origins, err := parseOrigins(os.Getenv("ALLOWED_ORIGINS"))
@@ -69,6 +79,70 @@ func getenv(key, fallback string) string {
 		return v
 	}
 	return fallback
+}
+
+func loadLocalDevVars() {
+	path := findDevVars()
+	if path == "" {
+		return
+	}
+	file, err := os.Open(path)
+	if err != nil {
+		return
+	}
+	defer file.Close()
+
+	scanner := bufio.NewScanner(file)
+	for scanner.Scan() {
+		key, value, ok := parseDevVarLine(scanner.Text())
+		if !ok {
+			continue
+		}
+		if strings.TrimSpace(os.Getenv(key)) == "" {
+			_ = os.Setenv(key, value)
+		}
+	}
+}
+
+func findDevVars() string {
+	dir, err := os.Getwd()
+	if err != nil {
+		return ""
+	}
+	for i := 0; i < 6; i++ {
+		candidate := filepath.Join(dir, ".dev.vars")
+		if info, err := os.Stat(candidate); err == nil && !info.IsDir() {
+			return candidate
+		}
+		parent := filepath.Dir(dir)
+		if parent == dir {
+			break
+		}
+		dir = parent
+	}
+	return ""
+}
+
+func parseDevVarLine(raw string) (string, string, bool) {
+	line := strings.TrimSpace(raw)
+	if line == "" || strings.HasPrefix(line, "#") {
+		return "", "", false
+	}
+	eq := strings.IndexByte(line, '=')
+	if eq <= 0 {
+		return "", "", false
+	}
+	key := strings.TrimSpace(line[:eq])
+	value := strings.TrimSpace(line[eq+1:])
+	if len(value) >= 2 {
+		if (value[0] == '"' && value[len(value)-1] == '"') || (value[0] == '\'' && value[len(value)-1] == '\'') {
+			value = value[1 : len(value)-1]
+		}
+	}
+	if key == "" {
+		return "", "", false
+	}
+	return key, value, true
 }
 
 func parseOrigins(raw string) ([]string, error) {

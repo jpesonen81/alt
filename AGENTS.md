@@ -1,6 +1,6 @@
 # Munjuttu project context
 
-Keep this file current as project decisions are made. Update it when the application scope, architecture, selected providers, or implementation status materially changes. Keep detailed behavior and unresolved requirements in [`project/REQUIREMENTS.md`](./project/REQUIREMENTS.md), and provider research in each provider directory.
+Keep this file current as project decisions are made. Update it when the application scope, architecture, selected providers, or implementation status materially changes. Keep detailed UI behavior in [`frontend/README.md`](./frontend/README.md), the Worker contract in [`api/README.md`](./api/README.md), and provider research in each provider directory.
 
 ## Project
 
@@ -9,22 +9,26 @@ Munjuttu is a private diary/journal application. The current goal is a small end
 ## Current API implementation status
 
 - Milestones 1–4 are implemented: Worker scaffold, Clerk authentication, Drizzle/Turso data layer, and Entries CRUD. Public sharing is implemented in code: visibility on entries plus unauthenticated public post reads.
-- Entries CRUD supports list, create, get, partial update, and delete with validation and owner scoping. Entries default to private; owners can set `visibility` to `public`. Redis rate limiting, create idempotency, and recent-list caching are deferred.
+- Entries CRUD supports list, create, get, partial update, and delete with validation and owner scoping. Entries default to private; owners can set `visibility` to `public`. After a successful write, the Worker publishes best-effort Redis events for signed-in realtime clients. Redis rate limiting, create idempotency, and recent-list caching are deferred.
 - The entry list currently defaults to 20 items with a maximum of 100; cursor pagination is not implemented. Entry writes enforce title/body/mood limits of 100/2,000/50 characters and a 16 KiB JSON body cap; unsupported entry methods return `405`.
 - Cross-user entry access returns `403` and missing entries return `404`. Entry content and mutations are owner-scoped; a minimal owner-ID existence check is used only to distinguish those errors.
-- Public reads are unauthenticated: `GET /api/posts/:id` and `GET /api/posts/random` return a sanitized `PublicPost` (`id`, `title`, `body`, `mood`, `publishedAt`) and never include `clerkUserId`. Private or missing posts return `404`. The live Turso database received `api/src/db/migrate-visibility.sql` on 2026-12-24.
+- Public reads are unauthenticated: `GET /api/posts/:id` and `GET /api/posts/random` return a sanitized `PublicPost` (`id`, `title`, `body`, `mood`, `publishedAt`, `attachments`) and never include `clerkUserId`. Private or missing posts return `404`. The live Turso database received `api/src/db/migrate-visibility.sql` on 2026-12-24.
+- Image attachments are Worker-proxied. The API accepts WebP only, at most 2 MiB each and 6 images per entry. Bytes live in a private Upstash Blob bucket; Turso keeps metadata. Owner image reads require Clerk. Public posts serve images through unauthenticated `GET /api/posts/:id/attachments/:attachmentId`. The Blob secret is `UPSTASH_BLOB_TOKEN`. The browser never receives the Blob token or a Blob URL.
 
 ## Current architecture direction
 
 - **Frontend:** SolidJS + TypeScript + Vite static app. [`frontend/README.md`](./frontend/README.md) is the product and implementation spec; [`frontend/AGENTS.md`](./frontend/AGENTS.md) contains directory-specific working rules.
-- **API:** Cloudflare Workers for stateless HTTP endpoints. `api/` uses Hono + TypeScript + the `cf` CLI (`cloudflare.config.ts`, Vite + Cloudflare Vite plugin); see [`project/BACKEND_PLAN.md`](./project/BACKEND_PLAN.md).
+- **API:** Cloudflare Workers for stateless HTTP endpoints. `api/` uses Hono + TypeScript + the `cf` CLI (`cloudflare.config.ts`, Vite + Cloudflare Vite plugin); see [`api/README.md`](./api/README.md).
 - **Authentication:** Clerk for application-user sign-in and identity.
 - **Structured data:** Turso is the source of truth for entries and attachment metadata, accessed via Drizzle ORM.
-- **Ephemeral data:** Upstash Redis for rate limits, idempotency, and short-lived caching.
-- **Media:** Upstash Blob for images, video, and audio; private by default. Upload implementation is deferred, but the planned design is worker-proxied uploads/download authorization through the API (no direct public media access).
-- **Realtime:** Deferred. [`ws-service/`](./ws-service/) holds an unused Go WebSocket gateway; leave it unwired and undeployed until realtime is in scope again. The Worker API remains the HTTP source of truth.
+- **Ephemeral data:** Upstash Redis for realtime Pub/Sub now, and later for rate limits, idempotency, and short-lived caching.
+- **Media:** Upstash Blob for private image objects. This pass is image-only WebP, Worker-proxied, with public posts included. Video and audio stay deferred. The browser never talks to Blob directly.
+- **Observability:** One Sentry project `munjuttu` on team `munjuttu` receives errors, traces, and logs from the frontend, API Worker, and WebSocket gateway. Events are tagged `service=frontend|api|ws`. Turso, Redis, and Blob are monitored through those services. Session replay and the feedback widget stay off. Frontend and API production builds upload hidden source maps when `SENTRY_AUTH_TOKEN` is available.
+- **Realtime:** [`ws-service/`](./ws-service/) is the Go WebSocket gateway. The Worker publishes `ENTRY_CHANGED` and sanitized `PUBLIC_POST_CHANGED` events to Redis; the gateway fans them out to Clerk-authenticated sockets. The Worker API remains the HTTP source of truth. The live Worker now publishes those events. The gateway is hosted at `https://munjuttu-ws.onrender.com` as the Render web service `munjuttu-ws` (`srv-dcm98ef40ujc73a4onmg`) in workspace Munjuttu. That service currently runs a private Docker Hub image because Render cannot yet fetch the private GitHub repo. The Cloudflare testing frontend was rebuilt on 2026-12-24 with Sentry source maps and `VITE_WS_BASE_URL=https://munjuttu-ws.onrender.com` and deployed as version `227e63b2-4c48-4b13-9464-8fa26d699dd3`. The live API Worker version is `c3839786-4dfa-49f6-8579-edc0fae99248`.
+- **Deploys:** GitHub Actions is the only deploy controller. [`.github/workflows/deploy.yaml`](./.github/workflows/deploy.yaml) rebuilds the frontend when `frontend/src/` or a frontend build input changes, and deploys `api/` and `ws-service/` only when that component's deployable files change. Test-only and Markdown-only edits never trigger a deploy. Credential-bearing jobs use the `testing` environment, which accepts only `master` and `feat/frontend-integration`. Manual runs from any other branch fail before deploy credentials are used. Cloudflare Workers Builds and Render auto-deploy stay off.
+- **Local secrets:** Shared gitignored `.dev.vars` lives at the repo root. `api/.dev.vars` is a symlink to that file because `cf dev` reads secrets from the Worker project directory. `ws-service` fills missing process env from that same file. Frontend and API production builds read `SENTRY_AUTH_TOKEN` from the environment or that file to upload source maps. The token is not a Worker secret and must not enter the browser bundle.
 
-This is the working plan and may change with user direction. The root [`README.md`](./README.md) is the high-level architecture overview and [`project/BACKEND_PLAN.md`](./project/BACKEND_PLAN.md) is the backend implementation plan.
+This is the working plan and may change with user direction. The root [`README.md`](./README.md) is the high-level architecture overview and [`api/README.md`](./api/README.md) is the backend contract.
 
 ## Identity and credentials
 
@@ -32,6 +36,7 @@ This is the working plan and may change with user direction. The root [`README.m
 - Derive the application user ID from a verified Clerk session; never trust a client-supplied owner ID.
 - Keep Cloudflare, Render, Turso, Upstash, and GitHub operator credentials separate from Clerk sessions.
 - Store provider secrets in the relevant deployment environment; never commit secrets or expose backend credentials to browser code.
+- Local Worker and ws-service secrets belong in the repo-root `.dev.vars`. Do not commit that file.
 
 ## Current frontend status
 
@@ -40,13 +45,13 @@ This is the working plan and may change with user direction. The root [`README.m
 - The UI implements the diary-plus-sharing MVP. Local mock mode still covers visibility, `/p/:id`, Flashback, and Discover. The Cloudflare testing deploy at `https://munjuttu-frontend.munjuttu.workers.dev` uses Clerk and the Worker at `https://munjuttu-api.munjuttu.workers.dev`.
 - Without `VITE_CLERK_PUBLISHABLE_KEY`, demo sign-in (valid email, non-empty password) opens that diary and sends nothing. With the key, Clerk sign-in opens the same diary. Clerk login on the Cloudflare testing deploy works; GitHub sign-in was confirmed there, and a signed-in session can list entries from the Worker.
 - The Clerk development instance offers email code, GitHub, GitLab, and Google. Google OAuth uses Clerk's shared development credentials and can fail in automated or embedded browsers with Google's "This browser or app may not be secure" page.
-- The Worker implements authenticated entry CRUD with `visibility`/`publishedAt`, plus unauthenticated public post reads. JSON is camelCase and private entry responses still include `clerkUserId`. Title/body/mood limits are 100/2,000/50. The Worker client maps that JSON, sends `visibility`, and loads `/p/:id` and Discover from the public post routes.
-- Static hosting in this repo is Cloudflare Workers Static Assets (`frontend/cloudflare.config.ts`, deployed with the `cf` CLI). Render Static Site is still an open alternative in [`project/REQUIREMENTS.md`](./project/REQUIREMENTS.md).
-- Frontend env may contain only the Clerk publishable key and the API base URL. Clerk secrets and provider credentials stay in the Worker environment.
+- The Worker implements authenticated entry CRUD with `visibility`/`publishedAt`, image attachments, plus unauthenticated public post and public image reads. JSON is camelCase and private entry responses still include `clerkUserId`. Title/body/mood limits are 100/2,000/50. Images are WebP, 2 MiB each, 6 per entry. The Worker client maps that JSON, sends `visibility`, uploads converted WebP files, and loads `/p/:id` and Discover from the public post routes.
+- Static hosting in this repo is Cloudflare Workers Static Assets (`frontend/cloudflare.config.ts`, deployed with the `cf` CLI). Render Static Site remains an open alternative.
+- Frontend env may contain the Clerk publishable key, the API base URL, the WebSocket gateway URL, and the public Sentry DSN. Clerk secrets, provider credentials, and the Worker/gateway Sentry DSN stay in the Worker and gateway environments.
 
 ## Working conventions
 
-- Treat [`project/REQUIREMENTS.md`](./project/REQUIREMENTS.md) as the current detailed specification and [`project/BACKEND_PLAN.md`](./project/BACKEND_PLAN.md) as the backend implementation plan; resolve TBD decisions with the user rather than silently making major product choices.
+- Treat [`frontend/README.md`](./frontend/README.md) as the UI specification and [`api/README.md`](./api/README.md) as the Worker contract; resolve TBD decisions with the user rather than silently making major product choices.
 - For work under `frontend/`, follow [`frontend/AGENTS.md`](./frontend/AGENTS.md) and use [`frontend/README.md`](./frontend/README.md) as the UI spec; keep this root file focused on repo-wide context.
 - Keep provider-specific pricing and free-tier claims sourced and date-stamped in the relevant provider notes.
 - Make changes surgical. Preserve demo sign-in and the mock API default in [`frontend/AGENTS.md`](./frontend/AGENTS.md) unless the user asks to change them.

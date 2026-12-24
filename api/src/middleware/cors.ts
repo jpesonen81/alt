@@ -3,7 +3,7 @@ import type { EnvBindings } from "../lib/env";
 import { getEnv, isOriginAllowed, parseAllowedOrigins } from "../lib/env";
 
 const ALLOW_METHODS = "GET,POST,PATCH,DELETE,OPTIONS";
-const ALLOW_HEADERS = "Authorization,Content-Type,Idempotency-Key,X-Request-Id";
+const ALLOW_HEADERS = "Authorization,Content-Type,Idempotency-Key,X-Request-Id,sentry-trace,baggage";
 
 export const corsMiddleware = (): MiddlewareHandler<{ Bindings: EnvBindings }> => {
   return async (c, next) => {
