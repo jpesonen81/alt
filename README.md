@@ -19,7 +19,7 @@ The root README is the architecture overview. Each service directory keeps its o
 
 | Path | README | Role |
 | --- | --- | --- |
-| [`frontend/`](./frontend/) | [`frontend/README.md`](./frontend/README.md) | SolidJS diary UI, Clerk sign-in, mock or Worker client, Cloudflare static deploy |
+| [`frontend/`](./frontend/) | [`frontend/README.md`](./frontend/README.md) | SolidJS 2 diary UI, Clerk sign-in, mock or Worker client, Cloudflare static deploy |
 | [`api/`](./api/) | [`api/README.md`](./api/README.md) | Cloudflare Worker HTTP API, Clerk verification, Turso, Redis publish |
 | [`ws-service/`](./ws-service/) | [`ws-service/README.md`](./ws-service/README.md) | Go WebSocket gateway, Redis Pub/Sub fan-out, Render deploy |
 | [`clerk/`](./clerk/) | [`clerk/README.md`](./clerk/README.md) | Clerk authentication notes and free-tier snapshot |
@@ -54,7 +54,7 @@ Browser
 | --- | --- | --- |
 | Application identity and sessions | Clerk | User sign-in; supplies the verified user ID used for data ownership |
 | Application API | Cloudflare Workers | Stateless HTTP endpoints for diary operations |
-| Frontend | SolidJS + TypeScript | Static Cloudflare Workers Static Assets deploy |
+| Frontend | SolidJS 2 + TypeScript | Static Cloudflare Workers Static Assets deploy |
 | Durable structured data | Turso + Drizzle ORM | Source of truth for entries and attachment metadata |
 | Ephemeral/supporting data | Upstash Redis | Realtime Pub/Sub now; rate limits, idempotency, and list cache later |
 | Realtime fan-out | Go `ws-service` on Render | Clerk-authenticated WebSockets that deliver Redis events to signed-in browsers |

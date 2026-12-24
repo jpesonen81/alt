@@ -1,4 +1,4 @@
-import { Match, Show, Switch, createResource, onMount } from "solid-js";
+import { Match, Show, Switch, createEffect, createSignal, onSettled } from "solid-js";
 import EntryImages from "./EntryImages";
 import { ApiError } from "./lib/api";
 import type { ApiClient, PublicPost } from "./lib/api";
@@ -17,12 +17,39 @@ function formatDate(value: string): string {
 
 /** Standalone view for a shared public post (/p/:id). No sign-in required. */
 export default function PublicPostView(props: Props) {
-  const [post] = createResource(
+  const [post, setPost] = createSignal<PublicPost | null>(null);
+  const [postError, setPostError] = createSignal<unknown>(null);
+  const [postLoading, setPostLoading] = createSignal(true);
+  let postRequest = 0;
+  let loadedId: string | null = null;
+
+  createEffect(
     () => ({ id: props.id, api: props.api, refreshKey: props.refreshKey ?? 0 }),
-    ({ id, api }) => api.getPublicPost(id),
+    ({ id, api }) => {
+      const requestId = ++postRequest;
+      if (loadedId !== id) {
+        setPost(null);
+        loadedId = id;
+      }
+      setPostLoading(true);
+      setPostError(null);
+      void api.getPublicPost(id).then(
+        (next) => {
+          if (requestId !== postRequest) return;
+          setPost(next);
+          setPostLoading(false);
+        },
+        (error: unknown) => {
+          if (requestId !== postRequest) return;
+          setPost(null);
+          setPostError(error);
+          setPostLoading(false);
+        },
+      );
+    },
   );
 
-  onMount(() => {
+  onSettled(() => {
     let meta = document.querySelector('meta[name="robots"]');
     if (!meta) {
       meta = document.createElement("meta");
@@ -33,7 +60,7 @@ export default function PublicPostView(props: Props) {
   });
 
   const errorMessage = () =>
-    post.error instanceof ApiError && post.error.code === "not_found"
+    postError() instanceof ApiError && (postError() as ApiError).code === "not_found"
       ? "This post is no longer public or does not exist."
       : "This post could not be loaded right now.";
 
@@ -52,8 +79,14 @@ export default function PublicPostView(props: Props) {
           A shared thought
         </div>
 
-        <Switch fallback={<p class="status-note" role="status">Loading post…</p>}>
-          <Match when={post.error}>
+        <Switch
+          fallback={
+            postLoading() && !post() ? (
+              <p class="status-note" role="status">Loading post…</p>
+            ) : null
+          }
+        >
+          <Match when={postError()}>
             <p class="error-note" role="alert">{errorMessage()}</p>
           </Match>
           <Match when={post()}>

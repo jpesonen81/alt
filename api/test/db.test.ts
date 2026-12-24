@@ -14,7 +14,7 @@ import {
   updateEntryForUser,
   type CreateEntryInput,
 } from "../src/db/entries";
-import { attachments, databaseSchema, entries } from "../src/db/schema";
+import { attachments, entries } from "../src/db/schema";
 
 let client: Client;
 let db: AppDatabase;
@@ -23,7 +23,7 @@ beforeEach(async () => {
   client = createClient({ url: ":memory:" });
   await client.execute("PRAGMA foreign_keys = ON");
   await migrateDatabase(client);
-  db = drizzle(client, { schema: databaseSchema });
+  db = drizzle({ client });
 });
 
 afterEach(() => {

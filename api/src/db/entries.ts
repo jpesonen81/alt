@@ -4,12 +4,11 @@ import type { LibSQLDatabase } from "drizzle-orm/libsql";
 import {
   attachments,
   entries,
-  type DatabaseSchema,
   type Entry,
   type NewEntry,
 } from "./schema";
 
-export type EntryDatabase = LibSQLDatabase<DatabaseSchema>;
+export type EntryDatabase = LibSQLDatabase;
 export type CreateEntryInput = Pick<
   NewEntry,
   "id" | "title" | "body" | "mood" | "createdAt" | "updatedAt"

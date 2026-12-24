@@ -56,7 +56,9 @@ while IFS= read -r file; do
       esac
       ;;
     api)
-      if [[ "$file" == api/* ]]; then
+      # API tests import turso/scripts and apply turso/drizzle, so those files
+      # must run the API job even when Worker source is unchanged.
+      if [[ "$file" == api/* || "$file" == turso/* ]]; then
         changed=true
         break
       fi

@@ -3,16 +3,12 @@ import {
   Match,
   Show,
   Switch,
-  batch,
   createEffect,
   createMemo,
-  createResource,
   createSignal,
-  on,
-  onCleanup,
-  onMount,
+  createStore,
+  onSettled,
 } from "solid-js";
-import { createStore } from "solid-js/store";
 import type { Clerk as ClerkInstance } from "@clerk/clerk-js";
 import { ApiError, createApiClient } from "./lib/api";
 import type { ApiClient, Entry, PublicPost, Visibility } from "./lib/api";
@@ -28,6 +24,7 @@ import EntryImages from "./EntryImages";
 import PublicPostView from "./PublicPostView";
 
 type ClerkUser = {
+  id: string;
   primaryEmailAddress?: { emailAddress: string } | null;
   firstName?: string | null;
   username?: string | null;
@@ -140,26 +137,50 @@ export default function App() {
 
   // Derived state
   const signedIn = createMemo(() => (clerkEnabled ? Boolean(clerkUser()) : demoSignedIn()));
+  const sessionIdentity = createMemo(() => {
+    if (clerkEnabled) return clerkUser()?.id ?? null;
+    return demoSignedIn() ? "demo" : null;
+  });
   const userName = createMemo(() => displayName(clerkUser()));
   const currentPostId = createMemo(() => {
     const current = route();
     return current.kind === "post" ? current.id : null;
   });
 
-  // Entry list is a Solid resource: loads automatically when signed in,
-  // clears on sign-out, and exposes loading/error state.
-  const [entriesResource, { refetch: reloadEntries }] = createResource(
-    () => (signedIn() ? api() : null),
-    (client) => client.listEntries(),
-  );
-  const entries = createMemo(() => entriesResource()?.items ?? []);
-  const entriesError = createMemo(() => asApiError(entriesResource.error));
+  // Entry list loads for the current identity and clears when that identity changes.
+  const [entries, setEntries] = createSignal<Entry[]>([]);
+  const [entriesLoading, setEntriesLoading] = createSignal(false);
+  const [entriesError, setEntriesError] = createSignal<ApiError | null>(null);
+  let entriesRequest = 0;
 
-  const loadEntries = async () => {
+  const clearEntries = () => {
+    entriesRequest += 1;
+    setEntries([]);
+    setEntriesError(null);
+    setEntriesLoading(false);
+  };
+
+  const loadEntries = async (client: ApiClient | null = sessionIdentity() ? api() : null) => {
+    const identity = sessionIdentity();
+    if (!client || !identity) {
+      clearEntries();
+      return;
+    }
+
+    const requestId = ++entriesRequest;
+    setEntriesLoading(true);
     try {
-      await reloadEntries();
-    } catch {
-      // Error is already exposed through entriesResource.error.
+      const result = await client.listEntries();
+      if (requestId !== entriesRequest || identity !== sessionIdentity()) return;
+      setEntries(result.items);
+      setEntriesError(null);
+    } catch (error) {
+      if (requestId !== entriesRequest || identity !== sessionIdentity()) return;
+      setEntriesError(asApiError(error));
+    } finally {
+      if (requestId === entriesRequest && identity === sessionIdentity()) {
+        setEntriesLoading(false);
+      }
     }
   };
 
@@ -216,68 +237,88 @@ export default function App() {
     if (window.location.pathname !== path) {
       window.history.pushState({}, "", path);
     }
-    batch(() => {
-      setRoute(parseRoute(path));
-      setShareNote(null);
-    });
+    setRoute(parseRoute(path));
+    setShareNote(null);
     window.scrollTo(0, 0);
   };
 
   const onPopState = () => setRoute(parseRoute(window.location.pathname));
 
-  onMount(() => {
+  onSettled(() => {
     window.addEventListener("popstate", onPopState);
-    onCleanup(() => window.removeEventListener("popstate", onPopState));
+    return () => window.removeEventListener("popstate", onPopState);
   });
 
-  onMount(async () => {
+  onSettled(() => {
     if (!publishableKey) return;
 
-    try {
-      const encodedDomain = publishableKey.split("_")[2];
-      if (!encodedDomain) {
-        throw new Error("The Clerk publishable key is malformed.");
-      }
+    void (async () => {
+      try {
+        const encodedDomain = publishableKey.split("_")[2];
+        if (!encodedDomain) {
+          throw new Error("The Clerk publishable key is malformed.");
+        }
 
-      const clerkDomain = atob(encodedDomain).slice(0, -1);
-      await loadClerkUI(clerkDomain);
-      if (!window.__internal_ClerkUICtor) {
-        throw new Error("The Clerk UI bundle loaded without its component constructor.");
-      }
+        const clerkDomain = atob(encodedDomain).slice(0, -1);
+        await loadClerkUI(clerkDomain);
+        if (!window.__internal_ClerkUICtor) {
+          throw new Error("The Clerk UI bundle loaded without its component constructor.");
+        }
 
-      const { Clerk } = await import("@clerk/clerk-js");
-      const instance = new Clerk(publishableKey);
-      const loadOptions = {
-        appearance: clerkAppearance,
-        ui: { ClerkUI: window.__internal_ClerkUICtor },
-      };
-      await instance.load(loadOptions);
-      setClerk(instance);
-      if (useRealApi) {
-        setApi(
-          createApiClient({
-            baseUrl: apiBaseUrl,
-            // Contract: Worker verifies this Clerk session token and derives clerk_user_id.
-            getToken: async () => (await instance.session?.getToken()) ?? null,
-          }),
-        );
-      }
-      setClerkUser(instance.user ?? null);
-      setClerkError(null);
+        const { Clerk } = await import("@clerk/clerk-js");
+        const instance = new Clerk(publishableKey);
+        const loadOptions = {
+          appearance: clerkAppearance,
+          ui: { ClerkUI: window.__internal_ClerkUICtor },
+        };
+        await instance.load(loadOptions);
+        setClerk(instance);
+        if (useRealApi) {
+          setApi(
+            createApiClient({
+              baseUrl: apiBaseUrl,
+              // Contract: Worker verifies this Clerk session token and derives clerk_user_id.
+              getToken: async () => (await instance.session?.getToken()) ?? null,
+            }),
+          );
+        }
+        setClerkUser(instance.user ?? null);
+        setClerkError(null);
 
-      unsubscribe = instance.addListener?.(({ user }) => {
-        setClerkUser(user ?? null);
-      });
-    } catch (error) {
-      const message = error instanceof Error ? error.message : "Clerk could not be initialized.";
-      setClerkError(message);
-    } finally {
-      setClerkLoading(false);
-    }
+        unsubscribe = instance.addListener?.(({ user }) => {
+          setClerkUser(user ?? null);
+        });
+      } catch (error) {
+        const message = error instanceof Error ? error.message : "Clerk could not be initialized.";
+        setClerkError(message);
+      } finally {
+        setClerkLoading(false);
+      }
+    })();
+
+    return () => {
+      unsubscribe?.();
+      const instance = clerk();
+      if (instance?.unmountSignIn && signInMount && signInMounted) {
+        instance.unmountSignIn(signInMount);
+      }
+    };
   });
 
   createEffect(
-    on([clerk, clerkUser, clerkLoading], ([instance, user, loading]) => {
+    () => [sessionIdentity(), api()] as const,
+    ([identity, client]) => {
+      clearEntries();
+      setFlashback(null);
+      setEditingId(null);
+      if (!identity) return;
+      void loadEntries(client);
+    },
+  );
+
+  createEffect(
+    () => [clerk(), clerkUser(), clerkLoading()] as const,
+    ([instance, user, loading]) => {
       const node = signInMount;
       if (loading || !instance || !node || !instance.mountSignIn) return;
 
@@ -298,13 +339,14 @@ export default function App() {
         });
         signInMounted = true;
       }
-    }),
+    },
   );
 
   createEffect(
-    on(signedIn, (isSignedIn) => {
+    () => signedIn(),
+    (isSignedIn) => {
       if (isSignedIn) queueMicrotask(() => welcomeTitle?.focus());
-    }),
+    },
   );
 
   const refreshPublicPost = async (postId: string, action?: string) => {
@@ -335,24 +377,17 @@ export default function App() {
   };
 
   createEffect(
-    on([clerk, clerkUser, clerkLoading], ([instance, user, loading]) => {
+    () => [clerk(), clerkUser(), clerkLoading()] as const,
+    ([instance, user, loading]) => {
       if (!useRealtime || loading || !instance || !user) return;
       const connection = connectRealtime({
         baseUrl: wsBaseUrl!,
         getToken: async () => (await instance.session?.getToken()) ?? null,
         onEvent: handleRealtimeEvent,
       });
-      onCleanup(() => connection.close());
-    }),
+      return () => connection.close();
+    },
   );
-
-  onCleanup(() => {
-    unsubscribe?.();
-    const instance = clerk();
-    if (instance?.unmountSignIn && signInMount && signInMounted) {
-      instance.unmountSignIn(signInMount);
-    }
-  });
 
   const handleDemoSubmit = (event: SubmitEvent) => {
     event.preventDefault();
@@ -361,10 +396,8 @@ export default function App() {
 
     // Demo-only fallback used when VITE_CLERK_PUBLISHABLE_KEY is not configured.
     // It does not authenticate, store, or send credentials.
-    batch(() => {
-      setStatus("Demo sign-in only. Configure Clerk to enable real authentication.");
-      setDemoSignedIn(true);
-    });
+    setStatus("Demo sign-in only. Configure Clerk to enable real authentication.");
+    setDemoSignedIn(true);
   };
 
   const addPendingImages = (current: File[], existingCount: number, list: FileList | null) => {
@@ -416,7 +449,7 @@ export default function App() {
         setNewImages((current) => current.filter((item) => item !== file));
       });
       setPendingCreateId(null);
-      setNewEntry({ title: "", body: "", mood: "", visibility: "private" });
+      setNewEntry(() => ({ title: "", body: "", mood: "", visibility: "private" }));
       setNewImages([]);
       setSaveNote(visibility === "public" ? "Public entry saved." : "Entry saved.");
       await loadEntries();
@@ -433,29 +466,25 @@ export default function App() {
   };
 
   const startEdit = (entry: Entry) => {
-    batch(() => {
-      setEditingId(entry.id);
-      setEditEntry({
-        title: entry.title,
-        body: entry.body,
-        mood: entry.mood ?? "",
-        visibility: entry.visibility,
-      });
-      setEditImages([]);
-      setRemovedAttachmentIds([]);
-      setSaveError(null);
-      setSaveNote(null);
-      setShareNote(null);
-    });
+    setEditingId(entry.id);
+    setEditEntry(() => ({
+      title: entry.title,
+      body: entry.body,
+      mood: entry.mood ?? "",
+      visibility: entry.visibility,
+    }));
+    setEditImages([]);
+    setRemovedAttachmentIds([]);
+    setSaveError(null);
+    setSaveNote(null);
+    setShareNote(null);
   };
 
   const cancelEdit = () => {
-    batch(() => {
-      setEditingId(null);
-      setEditImages([]);
-      setRemovedAttachmentIds([]);
-      setSaveError(null);
-    });
+    setEditingId(null);
+    setEditImages([]);
+    setRemovedAttachmentIds([]);
+    setSaveError(null);
   };
 
   const handleUpdate = async (event: SubmitEvent) => {
@@ -505,16 +534,12 @@ export default function App() {
 
   const handleDelete = async (entry: Entry) => {
     if (!window.confirm(`Delete "${entry.title}"? This cannot be undone.`)) return;
-    batch(() => {
-      setShareNote(null);
-      setDeleteError(null);
-    });
+    setShareNote(null);
+    setDeleteError(null);
     try {
       await api().deleteEntry(entry.id);
-      batch(() => {
-        if (flashback()?.id === entry.id) setFlashback(null);
-        if (discover()?.id === entry.id) setDiscover(null);
-      });
+      if (flashback()?.id === entry.id) setFlashback(null);
+      if (discover()?.id === entry.id) setDiscover(null);
       await loadEntries();
     } catch (error) {
       setDeleteError(
@@ -524,26 +549,25 @@ export default function App() {
   };
 
   const handleFlashback = async () => {
-    batch(() => {
-      setFlashbackLoading(true);
-      setRandomNote(null);
-    });
+    const identity = sessionIdentity();
+    setFlashbackLoading(true);
+    setRandomNote(null);
     try {
       const picked = await api().getRandomPersonalPost();
+      if (identity !== sessionIdentity()) return;
       setFlashback(picked);
       if (!picked) setRandomNote("No entries yet. Write your first one to get a memory.");
     } catch (error) {
+      if (identity !== sessionIdentity()) return;
       setRandomNote(apiErrorMessage(asApiError(error) ?? new ApiError(0, "network_error", "Network error")));
     } finally {
-      setFlashbackLoading(false);
+      if (identity === sessionIdentity()) setFlashbackLoading(false);
     }
   };
 
   const handleDiscover = async () => {
-    batch(() => {
-      setDiscoverLoading(true);
-      setRandomNote(null);
-    });
+    setDiscoverLoading(true);
+    setRandomNote(null);
     try {
       const picked = await api().getRandomPublicPost();
       setDiscover(picked);
@@ -567,15 +591,13 @@ export default function App() {
   };
 
   const handleSignOut = async () => {
-    batch(() => {
-      setStatus(null);
-      setShareNote(null);
-      setRandomNote(null);
-      setDeleteError(null);
-      setFlashback(null);
-      setDiscover(null);
-      cancelEdit();
-    });
+    setStatus(null);
+    setShareNote(null);
+    setRandomNote(null);
+    setDeleteError(null);
+    setFlashback(null);
+    setDiscover(null);
+    cancelEdit();
     const instance = clerk();
     if (instance?.signOut && clerkUser()) {
       await instance.signOut();
@@ -583,11 +605,9 @@ export default function App() {
       return;
     }
 
-    batch(() => {
-      setDemoSignedIn(false);
-      setEmail("");
-      setPassword("");
-    });
+    setDemoSignedIn(false);
+    setEmail("");
+    setPassword("");
     queueMicrotask(() => document.getElementById("email")?.focus());
   };
 
@@ -691,7 +711,7 @@ export default function App() {
                 <span class="eyebrow-dot" />
                 Your space is ready
               </div>
-              <h1 id="welcome-title" ref={welcomeTitle} tabIndex={-1}>
+              <h1 id="welcome-title" ref={welcomeTitle} tabindex={-1}>
                 Welcome{clerkUser() ? `, ${userName()}` : " world"}!
               </h1>
               <p class="intro">
@@ -713,10 +733,10 @@ export default function App() {
                   <button
                     class="link-button"
                     type="button"
-                    onClick={loadEntries}
-                    disabled={entriesResource.loading}
+                    onClick={() => void loadEntries()}
+                    disabled={entriesLoading()}
                   >
-                    {entriesResource.loading ? "Loading…" : "Refresh"}
+                    {entriesLoading() ? "Loading…" : "Refresh"}
                   </button>
                 </div>
 
@@ -831,7 +851,7 @@ export default function App() {
                 <Switch
                   fallback={
                     <p class="status-note">
-                      {entriesResource.loading ? "Loading entries…" : "No entries yet. Write your first one below."}
+                      {entriesLoading() ? "Loading entries…" : "No entries yet. Write your first one below."}
                     </p>
                   }
                 >
@@ -842,7 +862,7 @@ export default function App() {
                     <ul class="entry-list">
                       <For each={entries()}>
                         {(entry) => (
-                          <li class="entry-item" id={`entry-${entry.id}`} tabIndex={-1}>
+                          <li class="entry-item" id={`entry-${entry.id}`} tabindex={-1}>
                             <Show
                               when={editingId() === entry.id}
                               fallback={
@@ -911,7 +931,7 @@ export default function App() {
                                   required
                                   maxlength={100}
                                   value={editEntry.title}
-                                  onInput={(e) => setEditEntry("title", e.currentTarget.value)}
+                                  onInput={(e) => setEditEntry((draft) => { draft.title = e.currentTarget.value; })}
                                 />
                                 <label for={`edit-body-${entry.id}`}>Body</label>
                                 <textarea
@@ -920,7 +940,7 @@ export default function App() {
                                   rows={4}
                                   maxlength={2000}
                                   value={editEntry.body}
-                                  onInput={(e) => setEditEntry("body", e.currentTarget.value)}
+                                  onInput={(e) => setEditEntry((draft) => { draft.body = e.currentTarget.value; })}
                                 />
                                 <label for={`edit-mood-${entry.id}`}>Mood (optional)</label>
                                 <input
@@ -928,13 +948,13 @@ export default function App() {
                                   type="text"
                                   maxlength={40}
                                   value={editEntry.mood}
-                                  onInput={(e) => setEditEntry("mood", e.currentTarget.value)}
+                                  onInput={(e) => setEditEntry((draft) => { draft.mood = e.currentTarget.value; })}
                                 />
                                 <label for={`edit-visibility-${entry.id}`}>Visibility</label>
                                 <select
                                   id={`edit-visibility-${entry.id}`}
                                   value={editEntry.visibility}
-                                  onChange={(e) => setEditEntry("visibility", e.currentTarget.value as Visibility)}
+                                  onChange={(e) => setEditEntry((draft) => { draft.visibility = e.currentTarget.value as Visibility; })}
                                 >
                                   <option value="private">Private — only you</option>
                                   <option value="public">Public — shareable and discoverable</option>
@@ -1029,7 +1049,7 @@ export default function App() {
                     maxlength={100}
                     placeholder="A small moment"
                     value={newEntry.title}
-                    onInput={(e) => setNewEntry("title", e.currentTarget.value)}
+                    onInput={(e) => setNewEntry((draft) => { draft.title = e.currentTarget.value; })}
                   />
                   <label for="entry-body">Body</label>
                   <textarea
@@ -1040,7 +1060,7 @@ export default function App() {
                     maxlength={2000}
                     placeholder="What would you like to remember?"
                     value={newEntry.body}
-                    onInput={(e) => setNewEntry("body", e.currentTarget.value)}
+                    onInput={(e) => setNewEntry((draft) => { draft.body = e.currentTarget.value; })}
                   />
                   <label for="entry-mood">Mood (optional)</label>
                   <input
@@ -1050,14 +1070,14 @@ export default function App() {
                     maxlength={40}
                     placeholder="calm, grateful, reflective…"
                     value={newEntry.mood}
-                    onInput={(e) => setNewEntry("mood", e.currentTarget.value)}
+                    onInput={(e) => setNewEntry((draft) => { draft.mood = e.currentTarget.value; })}
                   />
                   <label for="entry-visibility">Visibility</label>
                   <select
                     id="entry-visibility"
                     name="visibility"
                     value={newEntry.visibility}
-                    onChange={(e) => setNewEntry("visibility", e.currentTarget.value as Visibility)}
+                    onChange={(e) => setNewEntry((draft) => { draft.visibility = e.currentTarget.value as Visibility; })}
                   >
                     <option value="private">Private — only you</option>
                     <option value="public">Public — shareable and discoverable</option>

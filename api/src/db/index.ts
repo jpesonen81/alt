@@ -3,7 +3,6 @@ import { drizzle } from "drizzle-orm/libsql/web";
 import type { AppEnv } from "../lib/env";
 import { logApi } from "../lib/log";
 import { traceDependency } from "../lib/trace";
-import { databaseSchema } from "./schema";
 
 const TURSO_READINESS_TIMEOUT_MS = 5_000;
 
@@ -24,7 +23,7 @@ export function createDb(env: AppEnv, fetchImpl?: typeof fetch) {
     authToken,
     ...(fetchImpl ? { fetch: fetchImpl } : {}),
   });
-  return drizzle(client, { schema: databaseSchema });
+  return drizzle({ client });
 }
 
 export type AppDatabase = ReturnType<typeof createDb>;

@@ -1,6 +1,6 @@
 # Munjuttu frontend
 
-Static browser-only diary for Munjuttu, built with SolidJS, TypeScript, and Vite. It deploys as Cloudflare Workers Static Assets. This directory has no server code and no provider secrets. Clerk session verification and durable diary data belong to the Worker API in [`../api/`](../api/). Realtime refresh uses the gateway in [`../ws-service/`](../ws-service/).
+Static browser-only diary for Munjuttu, built with SolidJS 2, TypeScript, and Vite. It deploys as Cloudflare Workers Static Assets. This directory has no server code and no provider secrets. Clerk session verification and durable diary data belong to the Worker API in [`../api/`](../api/). Realtime refresh uses the gateway in [`../ws-service/`](../ws-service/).
 
 This file is the product and implementation spec for `frontend/`. The repo overview is [`../README.md`](../README.md).
 
@@ -23,7 +23,7 @@ The UI implements diary plus opt-in sharing: entry CRUD, visibility, image attac
 - **Sharing:** `Public` entries get a shareable `/p/:id` page (no sign-in, `noindex, nofollow`) and can appear in Discover. Public responses use a `PublicPost` projection. Public images load through unauthenticated Worker reads.
 - **Flashback** picks a random personal entry. **Discover** picks a random public post.
 - **Without `VITE_CLERK_PUBLISHABLE_KEY`:** a valid email and non-empty password opens the local diary. Nothing is authenticated or sent.
-- **With `VITE_CLERK_PUBLISHABLE_KEY`:** Clerk's hosted sign-in (`@clerk/clerk-js`) opens the same diary. With `VITE_API_BASE_URL` set, protected requests send `Authorization: Bearer <Clerk token>`. With `VITE_WS_BASE_URL` also set, the signed-in diary reconnects to the gateway and refetches after `ENTRY_CHANGED` or `PUBLIC_POST_CHANGED`.
+- **With `VITE_CLERK_PUBLISHABLE_KEY`:** Clerk's hosted sign-in (`@clerk/clerk-js`) opens the same diary. With `VITE_API_BASE_URL` set, protected requests send `Authorization: Bearer <Clerk token>`. If the signed-in Clerk user ID changes or the session ends, the diary clears immediately and ignores in-flight results from the previous identity. With `VITE_WS_BASE_URL` also set, the signed-in diary reconnects to the gateway and refetches after `ENTRY_CHANGED` or `PUBLIC_POST_CHANGED`.
 - **Cloudflare testing deploy:** `https://munjuttu-frontend.munjuttu.workers.dev` uses Clerk, the Worker at `https://munjuttu-api.munjuttu.workers.dev`, and the gateway at `https://munjuttu-ws.onrender.com`. Clerk login works there. A signed-in session can list private entries from the Worker. Public visibility, Discover, and `/p/:id` are live. Signed-out pages stay request/response.
 
 ## Screens
@@ -35,7 +35,7 @@ Sign-in gate, entries home, create/edit form, Flashback, Discover, and `/p/:id` 
 - **Editor.** Title and body required. Mood optional, free text. The editor caps title at 100 characters, body at 2,000, and mood at 40. The Worker accepts moods up to 50 characters. Visibility defaults to Private, with copy that Public entries are readable by link and can appear in Discover. A multi-file image picker accepts JPEG, PNG, WebP, and GIF, up to 6 images per entry. Existing images can be removed while editing. Submit stays disabled while saving. Create sends an `Idempotency-Key`. After a successful save, the diary shows a confirmation and scrolls back to the saved entry.
 - **Flashback.** One of the signed-in user's entries, skipping the previous pick when more than one exists. Shows that entry's images. Empty state asks the user to write a first entry.
 - **Discover.** One public post. Empty state when none exist. Shows title, body, mood, publication date, and public images. No comments.
-- **`/p/:id`.** Public post without a Clerk session, `noindex, nofollow`, and a path back home. Shows public images. Missing or unpublished posts get a calm not-found message.
+- **`/p/:id`.** Public post without a Clerk session, `noindex, nofollow`, and a path back home. Shows public images. A background refresh keeps the loaded post visible. Missing or unpublished posts get a calm not-found message.
 
 UI constraints: mobile-first layout, usable from a narrow phone width up, labeled controls, keyboard use, visible focus. Sign-in and public posts stay within Open Props `--size-content-3`. At `64rem` and wider, the signed-in diary uses the same tokens in two columns: entries beside the new-entry form. Type is IBM Plex Mono at Open Props `--font-size-1` or larger. Styling stays on Open Props tokens (`--font-size-*`, `--size-*`, `--size-fluid-*`, `--size-content-*`) with no pixel values. Error copy stays free of SQL, provider, stack, and token details. Map `unauthorized` to sign-in again, `rate_limited` to wait, `not_implemented` to a pending API route, `network_error` to connection, and anything else to a generic retry.
 

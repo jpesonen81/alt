@@ -1,4 +1,4 @@
-import * as Sentry from "@sentry/solid";
+import * as Sentry from "@sentry/solid/solid2";
 
 const FILTERED = "[Filtered]";
 const SENSITIVE_KEY =

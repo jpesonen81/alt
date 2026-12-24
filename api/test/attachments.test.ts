@@ -14,7 +14,7 @@ vi.mock("../src/db", () => ({
 import { verifyToken } from "@clerk/backend";
 import app from "../src/index";
 import { withDb, type AppDatabase } from "../src/db";
-import { attachments, databaseSchema } from "../src/db/schema";
+import { attachments } from "../src/db/schema";
 import { MAX_ATTACHMENT_BYTES, MAX_ATTACHMENTS_PER_ENTRY } from "../src/lib/attachmentLimits";
 import { resetTestBlobStore } from "../src/lib/blob";
 
@@ -53,7 +53,7 @@ beforeEach(async () => {
   resetTestBlobStore();
   client = createClient({ url: ":memory:" });
   await migrateDatabase(client);
-  db = drizzle(client, { schema: databaseSchema });
+  db = drizzle({ client });
 
   vi.mocked(withDb).mockReset();
   vi.mocked(withDb).mockImplementation((async (

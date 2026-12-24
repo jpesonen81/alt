@@ -11,11 +11,11 @@
   },
   "dependencies": {
     "@libsql/client": "^0.18.0",
-    "drizzle-orm": "^0.45.4"
+    "drizzle-orm": "^1.0.0-rc.6"
   },
   "devDependencies": {
-    "drizzle-kit": "^0.31.11",
+    "drizzle-kit": "^1.0.0-rc.6",
     "tsx": "^4.23.16",
-    "typescript": "^5.8.0"
+    "typescript": "^7.1.2"
   }
 }
