@@ -63,4 +63,19 @@ describe("guest session storage", () => {
     clearGuestSession();
     expect(loadGuestSession()).toBeNull();
   });
+
+  it("keeps going when localStorage refuses the write", () => {
+    Object.defineProperty(globalThis, "window", {
+      configurable: true,
+      value: {
+        localStorage: {
+          ...storage,
+          setItem() {
+            throw new Error("quota");
+          },
+        },
+      },
+    });
+    expect(() => saveGuestSession(session)).not.toThrow();
+  });
 });

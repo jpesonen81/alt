@@ -4,21 +4,34 @@ import { createGuestSession, revokeSessionByTokenHash } from "../db/principals";
 import { getEnv, type EnvBindings } from "../lib/env";
 import { AppError } from "../lib/errors";
 import { getBearerToken } from "../lib/clerk";
+import { assertGuestMintAllowed, guestClientIp } from "../lib/guestMint";
 import { hashToken, isGuestToken } from "../lib/guestToken";
+import { isMissingSchemaError } from "../lib/schemaErrors";
 import type { AuthVariables } from "../middleware/auth";
 
 export const sessionRoutes = new Hono<{ Bindings: EnvBindings; Variables: AuthVariables }>();
 
 sessionRoutes.post("/guest", async (c) => {
-  const created = await withDb(getEnv(c.env), (db) => createGuestSession(db));
-  return c.json(
-    {
-      token: created.token,
-      sessionId: created.sessionId,
-      expiresAt: created.expiresAt,
-    },
-    201,
-  );
+  const env = getEnv(c.env);
+  await assertGuestMintAllowed(env, guestClientIp({
+    get: (name) => c.req.header(name) ?? null,
+  }));
+  try {
+    const created = await withDb(env, (db) => createGuestSession(db));
+    return c.json(
+      {
+        token: created.token,
+        sessionId: created.sessionId,
+        expiresAt: created.expiresAt,
+      },
+      201,
+    );
+  } catch (error) {
+    if (isMissingSchemaError(error)) {
+      throw new AppError(503, "internal_error", "Guest sessions are not available yet.");
+    }
+    throw error;
+  }
 });
 
 sessionRoutes.delete("/current", async (c) => {

@@ -43,7 +43,11 @@ export function loadGuestSession(): GuestSession | null {
 }
 
 export function saveGuestSession(session: GuestSession): void {
-  window.localStorage.setItem(GUEST_SESSION_STORAGE_KEY, JSON.stringify(session));
+  try {
+    window.localStorage.setItem(GUEST_SESSION_STORAGE_KEY, JSON.stringify(session));
+  } catch {
+    // Quota or private-mode storage: keep the in-memory session for this tab.
+  }
 }
 
 export function clearGuestSession(): void {

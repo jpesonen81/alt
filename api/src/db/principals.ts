@@ -72,18 +72,20 @@ export async function createGuestSession(db: EntryDatabase): Promise<GuestSessio
   const tokenHash = await hashToken(token);
   const expiresAt = new Date(Date.now() + GUEST_SESSION_TTL_MS).toISOString();
 
-  await db.insert(principals).values({
-    id: principalId,
-    kind: PRINCIPAL_KIND_GUEST,
-    createdAt: now,
-  });
-  await db.insert(sessions).values({
-    id: sessionId,
-    principalId,
-    tokenHash,
-    expiresAt,
-    revokedAt: null,
-    createdAt: now,
+  await db.transaction(async (tx) => {
+    await tx.insert(principals).values({
+      id: principalId,
+      kind: PRINCIPAL_KIND_GUEST,
+      createdAt: now,
+    });
+    await tx.insert(sessions).values({
+      id: sessionId,
+      principalId,
+      tokenHash,
+      expiresAt,
+      revokedAt: null,
+      createdAt: now,
+    });
   });
 
   return { sessionId, principalId, token, expiresAt };

@@ -8,6 +8,7 @@ import { getBearerToken, verifyClerkRequestToken } from "../lib/clerk";
 import { getEnv, type EnvBindings } from "../lib/env";
 import { AppError } from "../lib/errors";
 import { hashToken, isGuestToken } from "../lib/guestToken";
+import { isMissingSchemaError } from "../lib/schemaErrors";
 import type { AppVariables } from "./requestContext";
 
 export type AuthKind = "clerk" | "guest";
@@ -32,7 +33,19 @@ export const requireAuth = (): MiddlewareHandler<{
 
     if (isGuestToken(token)) {
       const tokenHash = await hashToken(token);
-      const session = await withDb(env, (db) => getActiveSessionByTokenHash(db, tokenHash));
+      let session;
+      try {
+        session = await withDb(env, (db) => getActiveSessionByTokenHash(db, tokenHash));
+      } catch (error) {
+        if (isMissingSchemaError(error)) {
+          throw new AppError(
+            503,
+            "internal_error",
+            "Diary storage is being upgraded. Try again shortly.",
+          );
+        }
+        throw error;
+      }
       if (!session) {
         throw new AppError(401, "unauthorized", "Invalid or expired authentication token.");
       }
@@ -43,7 +56,19 @@ export const requireAuth = (): MiddlewareHandler<{
     }
 
     const auth = await verifyClerkRequestToken(c.req.header("Authorization"), env);
-    const principalId = await withDb(env, (db) => ensureClerkPrincipal(db, auth.clerkUserId));
+    let principalId: string;
+    try {
+      principalId = await withDb(env, (db) => ensureClerkPrincipal(db, auth.clerkUserId));
+    } catch (error) {
+      if (isMissingSchemaError(error)) {
+        throw new AppError(
+          503,
+          "internal_error",
+          "Diary storage is being upgraded. Try again shortly.",
+        );
+      }
+      throw error;
+    }
     c.set("principalId", principalId);
     c.set("authKind", "clerk");
     c.set("clerkUserId", auth.clerkUserId);

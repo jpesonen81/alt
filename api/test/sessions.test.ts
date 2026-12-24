@@ -61,6 +61,7 @@ beforeEach(async () => {
 });
 
 afterEach(() => {
+  vi.unstubAllGlobals();
   client.close();
 });
 
@@ -145,5 +146,26 @@ describe("guest sessions", () => {
     const listed = await guestRequest("GET", "/api/entries", `${GUEST_TOKEN_PREFIX}not-a-real-session`);
     expect(listed.status).toBe(401);
     expect(verifyToken).not.toHaveBeenCalled();
+  });
+
+  it("rate-limits guest minting when Redis says the IP is over the cap", async () => {
+    const fetchMock = vi.fn(async () =>
+      new Response(JSON.stringify([{ result: 11 }, { result: 0 }]), { status: 200 }),
+    );
+    vi.stubGlobal("fetch", fetchMock);
+    const limited = {
+      ...ENV,
+      APP_ENV: "production",
+      UPSTASH_REDIS_REST_URL: "https://redis.example.upstash.io",
+      UPSTASH_REDIS_REST_TOKEN: "redis-token",
+    };
+    const response = await app.request(
+      "http://localhost/api/sessions/guest",
+      { method: "POST", headers: { "CF-Connecting-IP": "203.0.113.8" } },
+      limited,
+    );
+    expect(response.status).toBe(429);
+    expect(((await response.json()) as ErrorResponse).error.code).toBe("rate_limited");
+    vi.unstubAllGlobals();
   });
 });

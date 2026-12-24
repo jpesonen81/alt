@@ -14,7 +14,7 @@ The repo overview is [`../README.md`](../README.md). The Worker contract is [`..
 
 - One Turso database holds diary records.
 - The Worker reads and writes owner-scoped entries. Public post reads use the same table with `visibility = 'public'`.
-- Owner schema files stay with the service that owns those tables. The current Worker tables live in [`../api/src/db/schema.ts`](../api/src/db/schema.ts). Drizzle Kit in this directory combines the listed schema files and generates SQL under [`drizzle/`](./drizzle/). Operators apply those files with `npm run db:migrate` from `turso/`.
+- Owner schema files stay with the service that owns those tables. The current Worker tables live in [`../api/src/db/schema.ts`](../api/src/db/schema.ts). Drizzle Kit in this directory combines the listed schema files and generates SQL under [`drizzle/`](./drizzle/). Operators apply those files with `npm run db:migrate` from `turso/`. Testing API deploys also run `db:migrate` before shipping the Worker so `owner_principal_id` cannot go live on an unmigrated database.
 - Local secrets use `TURSO_DATABASE_URL` and `TURSO_AUTH_TOKEN` in repo-root `.dev.vars`.
 - Redis carries realtime Pub/Sub. Turso remains authoritative for entry content.
 - The live testing database already had `entries`, `attachments`, `visibility`, and `published_at` before versioned migrations. On 2026-12-24 that database was baselined. Existing diary rows were left in place.
@@ -61,7 +61,7 @@ For this diary app, a plain remote database is the current design. Local-first s
 
 ## Schema migrations
 
-Turso schema changes are versioned. Developers edit the owner schema file for the tables they are changing. Operators apply the generated SQL from `turso/`. The Worker does not migrate on request, and GitHub Actions does not touch Turso. Runtime Turso secrets stay off GitHub.
+Turso schema changes are versioned. Developers edit the owner schema file for the tables they are changing. Operators apply the generated SQL from `turso/`. The Worker does not migrate on request. Testing API deploys apply pending migrations before `cf deploy`, using `TURSO_DATABASE_URL` and `TURSO_AUTH_TOKEN` on the GitHub `testing` environment.
 
 ### What this is
 

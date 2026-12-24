@@ -909,8 +909,8 @@ export default function App() {
     setGuestLoading(true);
     try {
       const session = await api().createGuestSession();
-      saveGuestSession(session);
       setGuestSession(session);
+      saveGuestSession(session);
     } catch (error) {
       const apiError = asApiError(error);
       setGuestError(apiError ? apiErrorMessage(apiError) : "Could not start a guest diary.");
@@ -932,13 +932,13 @@ export default function App() {
     setComposerOpen(false);
     const guest = guestSession();
     if (guest) {
-      try {
-        await api().revokeCurrentSession();
-      } catch {
-        // Clearing the browser token still ends this device's access.
-      }
       clearGuestSession();
       setGuestSession(null);
+      try {
+        await api().revokeCurrentSession(guest.token);
+      } catch {
+        // Local sign-out already happened; a hung revoke must not keep this tab in the diary.
+      }
     }
     const instance = clerk();
     if (instance?.signOut && clerkUser()) {
