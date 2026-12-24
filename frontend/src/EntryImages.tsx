@@ -9,6 +9,12 @@ type Props = {
   alt: string;
 };
 
+const ownerObjectUrls = new Map<string, string>();
+
+function ownerCacheKey(entryId: string, attachmentId: string): string {
+  return `${entryId}:${attachmentId}`;
+}
+
 export default function EntryImages(props: Props) {
   const [sources, setSources] = createSignal<string[]>([]);
 
@@ -18,32 +24,43 @@ export default function EntryImages(props: Props) {
     const ids = props.attachments.map((item) => item.id);
     const kind = props.kind;
     let cancelled = false;
-    const created: string[] = [];
 
     void (async () => {
       const next: string[] = [];
+      const liveKeys = new Set(ids.map((id) => ownerCacheKey(entryId, id)));
+      if (kind === "owner") {
+        for (const [key, src] of ownerObjectUrls) {
+          if (key.startsWith(`${entryId}:`) && !liveKeys.has(key)) {
+            URL.revokeObjectURL(src);
+            ownerObjectUrls.delete(key);
+          }
+        }
+      }
       for (const id of ids) {
         try {
-          const src =
-            kind === "owner"
-              ? await api.getOwnerAttachmentObjectUrl(entryId, id)
-              : await api.getPublicAttachmentSrc(entryId, id);
-          if (src.startsWith("blob:")) created.push(src);
-          next.push(src);
+          if (kind === "owner") {
+            const key = ownerCacheKey(entryId, id);
+            const cached = ownerObjectUrls.get(key);
+            if (cached) {
+              next.push(cached);
+              continue;
+            }
+            const src = await api.getOwnerAttachmentObjectUrl(entryId, id);
+            ownerObjectUrls.set(key, src);
+            next.push(src);
+          } else {
+            next.push(await api.getPublicAttachmentSrc(entryId, id));
+          }
         } catch {
           // Skip a missing image rather than failing the whole entry.
         }
       }
-      if (cancelled) {
-        for (const src of created) URL.revokeObjectURL(src);
-        return;
-      }
+      if (cancelled) return;
       setSources(next);
     })();
 
     onCleanup(() => {
       cancelled = true;
-      for (const src of created) URL.revokeObjectURL(src);
     });
   });
 

@@ -99,7 +99,8 @@ describe("owner-scoped entry queries", () => {
     await expect(deleteEntryForUser(db, "entry_1", "user_2")).resolves.toBeUndefined();
     await expect(getEntryForUser(db, "entry_1", "user_1")).resolves.toBeDefined();
     await expect(deleteEntryForUser(db, "entry_1", "user_1")).resolves.toMatchObject({
-      id: "entry_1",
+      entry: { id: "entry_1" },
+      blobKeys: [],
     });
     await expect(getEntryForUser(db, "entry_1", "user_1")).resolves.toBeUndefined();
   });

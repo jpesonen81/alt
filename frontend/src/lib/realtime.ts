@@ -49,7 +49,13 @@ export function connectRealtime(options: {
 
   const open = async () => {
     if (closed) return;
-    const token = await options.getToken();
+    let token: string | null;
+    try {
+      token = await options.getToken();
+    } catch {
+      scheduleReconnect();
+      return;
+    }
     if (!token || closed) {
       scheduleReconnect();
       return;

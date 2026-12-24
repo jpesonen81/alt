@@ -43,10 +43,10 @@ export async function publishRealtimeEvents(
   const env = getEnv(envBindings);
   if (!hasRedisConfig(env) || events.length === 0) return;
 
-  for (const event of events) {
-    await publishOne(env, event);
-  }
+  await Promise.all(events.map((event) => publishOne(env, event)));
 }
+
+const REDIS_PUBLISH_TIMEOUT_MS = 5_000;
 
 async function publishOne(env: AppEnv, event: RealtimeEvent): Promise<void> {
   const baseUrl = env.UPSTASH_REDIS_REST_URL?.replace(/\/$/, "");
@@ -62,6 +62,7 @@ async function publishOne(env: AppEnv, event: RealtimeEvent): Promise<void> {
           "Content-Type": "application/json",
         },
         body: JSON.stringify(event),
+        signal: AbortSignal.timeout(REDIS_PUBLISH_TIMEOUT_MS),
       }),
     );
     if (!response.ok) {

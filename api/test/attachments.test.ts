@@ -174,6 +174,13 @@ describe("image attachments", () => {
     });
     expect(jpegBytes.status).toBe(400);
     expect(((await jpegBytes.json()) as ErrorResponse).error.code).toBe("validation_error");
+
+    const headerOnly = await imageRequest("POST", `/api/entries/${entry.id}/attachments`, {
+      contentType: "image/webp",
+      body: Uint8Array.from([0x52, 0x49, 0x46, 0x46, 0, 0, 0, 0, 0x57, 0x45, 0x42, 0x50, 0, 0, 0, 0]),
+    });
+    expect(headerOnly.status).toBe(400);
+    expect(((await headerOnly.json()) as ErrorResponse).error.code).toBe("validation_error");
   });
 
   it("rejects oversized image bodies", async () => {
@@ -255,6 +262,7 @@ describe("image attachments", () => {
     );
     expect(visible.status).toBe(200);
     expect(visible.headers.get("content-type")).toBe("image/webp");
+    expect(visible.headers.get("cache-control")).toBe("no-store");
     expect(new Uint8Array(await visible.arrayBuffer())).toEqual(TINY_WEBP);
   });
 

@@ -23,7 +23,7 @@ Missing or invalid tokens return `401` before the upgrade.
 | `TURSO_DATABASE_URL` | LibSQL URL. A value without a scheme is treated as `libsql://...` |
 | `TURSO_AUTH_TOKEN` | Turso database token |
 | `ALLOWED_ORIGINS` | Comma-separated frontend origins allowed to open `/ws` |
-| `SENTRY_DSN` | Optional Sentry DSN. Blank disables Sentry. |
+| `SENTRY_DSN` | Optional Sentry DSN. Blank disables Sentry. A malformed DSN is logged and the gateway still starts. |
 | `APP_ENV` | `development` locally, `testing` on the Render testing host |
 
 Shared local secrets belong in the repo-root `.dev.vars` (see [`../.dev.vars.example`](../.dev.vars.example)). On startup, missing process environment variables are filled from the nearest `.dev.vars` file without overriding values already set in the environment. `UPSTASH_REDIS_URL` must be the TLS Redis URL (`rediss://...`). The Worker uses `UPSTASH_REDIS_REST_URL` and `UPSTASH_REDIS_REST_TOKEN` to publish. [`.env.example`](./.env.example) remains a non-secret template. Do not commit real credentials.
@@ -37,7 +37,7 @@ cd ws-service
 go run ./cmd/server
 ```
 
-The process fills missing env from the repo-root `.dev.vars`. `PORT` defaults to `8080`. When `SENTRY_DSN` is set, the gateway reports errors, traces, and logs tagged `service=ws`. `/healthz` stays the Render liveness check.
+The process fills missing env from the repo-root `.dev.vars`. `PORT` defaults to `8080`. When `SENTRY_DSN` is set, the gateway reports errors, traces, and logs tagged `service=ws`. `/healthz` stays the Render liveness check and is not wrapped in Sentry tracing.
 
 ## Event schema
 

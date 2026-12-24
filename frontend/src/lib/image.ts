@@ -62,6 +62,16 @@ async function encodeWebp(
   const blob = await new Promise<Blob | null>((resolve) => {
     canvas.toBlob(resolve, "image/webp", quality);
   });
-  if (!blob) throw new Error("This browser cannot write WebP images.");
-  return blob;
+  if (blob?.type === "image/webp") return blob;
+  return encodeWebpWithWasm(context.getImageData(0, 0, width, height), quality);
+}
+
+async function encodeWebpWithWasm(imageData: ImageData, quality: number): Promise<Blob> {
+  try {
+    const { default: encode } = await import("@jsquash/webp/encode");
+    const buffer = await encode(imageData, { quality: Math.round(quality * 100) });
+    return new Blob([buffer], { type: "image/webp" });
+  } catch {
+    throw new Error("This browser cannot write WebP images.");
+  }
 }

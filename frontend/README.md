@@ -19,7 +19,7 @@ The UI implements diary plus opt-in sharing: entry CRUD, visibility, image attac
 
 - **Mock API by default** (blank `VITE_API_BASE_URL`): create, edit, list, share, attach images, and delete against `src/lib/mockApi.ts`, seeded with three sample entries (one public). Entry metadata stays in `localStorage`; mock image bytes stay in IndexedDB. The UI labels it as mock. Mock mode opens no WebSocket.
 - **Diary:** chronological list, title, body, optional mood, private-by-default visibility, image thumbnails, edit, and delete with confirmation.
-- **Images:** an entry can hold up to 6 still images. The picker accepts JPEG, PNG, WebP, and GIF. The browser converts each file to WebP and shrinks it until the result is at most 2 MiB. Upload happens after the entry exists. Animated GIF becomes a still WebP.
+- **Images:** an entry can hold up to 6 still images. The picker accepts JPEG, PNG, WebP, and GIF. The browser converts each file to WebP and shrinks it until the result is at most 2 MiB. Safari uses a WebAssembly encoder when canvas cannot write WebP. Upload happens after the entry exists. If create succeeds and an image upload fails, Save retries that same entry instead of creating another. Animated GIF becomes a still WebP.
 - **Sharing:** `Public` entries get a shareable `/p/:id` page (no sign-in, `noindex, nofollow`) and can appear in Discover. Public responses use a `PublicPost` projection. Public images load through unauthenticated Worker reads.
 - **Flashback** picks a random personal entry. **Discover** picks a random public post.
 - **Without `VITE_CLERK_PUBLISHABLE_KEY`:** a valid email and non-empty password opens the local diary. Nothing is authenticated or sent.

@@ -189,6 +189,7 @@ export default function App() {
   const [newImages, setNewImages] = createSignal<File[]>([]);
   const [editImages, setEditImages] = createSignal<File[]>([]);
   const [removedAttachmentIds, setRemovedAttachmentIds] = createSignal<string[]>([]);
+  const [pendingCreateId, setPendingCreateId] = createSignal<string | null>(null);
 
   const [saving, setSaving] = createSignal(false);
   const [saveError, setSaveError] = createSignal<string | null>(null);
@@ -372,10 +373,15 @@ export default function App() {
     return [...current, ...incoming.slice(0, room)];
   };
 
-  const uploadPendingImages = async (entryId: string, files: File[]) => {
+  const uploadPendingImages = async (
+    entryId: string,
+    files: File[],
+    onUploaded: (file: File) => void,
+  ) => {
     for (const file of files) {
       const webp = await convertImageToWebp(file);
       await api().uploadAttachment(entryId, webp);
+      onUploaded(file);
     }
   };
 
@@ -389,18 +395,32 @@ export default function App() {
     setSaveNote(null);
     setShareNote(null);
     try {
-      const created = await api().createEntry({
+      const write = {
         title: newEntry.title.trim(),
         body: newEntry.body.trim(),
         mood: newEntry.mood.trim() || null,
         visibility: newEntry.visibility,
+      };
+      let entryId = pendingCreateId();
+      let visibility = write.visibility;
+      if (!entryId) {
+        const created = await api().createEntry(write);
+        entryId = created.id;
+        visibility = created.visibility;
+        setPendingCreateId(entryId);
+      } else {
+        const updated = await api().updateEntry(entryId, write);
+        visibility = updated.visibility;
+      }
+      await uploadPendingImages(entryId, newImages(), (file) => {
+        setNewImages((current) => current.filter((item) => item !== file));
       });
-      await uploadPendingImages(created.id, newImages());
+      setPendingCreateId(null);
       setNewEntry({ title: "", body: "", mood: "", visibility: "private" });
       setNewImages([]);
-      setSaveNote(created.visibility === "public" ? "Public entry saved." : "Entry saved.");
+      setSaveNote(visibility === "public" ? "Public entry saved." : "Entry saved.");
       await loadEntries();
-      revealSavedEntry(created.id);
+      revealSavedEntry(entryId);
     } catch (error) {
       setSaveError(
         error instanceof Error && !(error instanceof ApiError)
@@ -455,10 +475,17 @@ export default function App() {
         mood: editEntry.mood.trim() || null,
         visibility: editEntry.visibility,
       });
-      for (const attachmentId of removedAttachmentIds()) {
-        await api().deleteAttachment(id, attachmentId);
+      for (const attachmentId of [...removedAttachmentIds()]) {
+        try {
+          await api().deleteAttachment(id, attachmentId);
+        } catch (error) {
+          if (!(error instanceof ApiError) || error.status !== 404) throw error;
+        }
+        setRemovedAttachmentIds((current) => current.filter((item) => item !== attachmentId));
       }
-      await uploadPendingImages(id, editImages());
+      await uploadPendingImages(id, editImages(), (file) => {
+        setEditImages((current) => current.filter((item) => item !== file));
+      });
       setEditingId(null);
       setEditImages([]);
       setRemovedAttachmentIds([]);

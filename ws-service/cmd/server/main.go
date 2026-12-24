@@ -38,7 +38,7 @@ func main() {
 		environment = "testing"
 	}
 	if err := observe.Init(cfg.SentryDSN, environment); err != nil {
-		log.Fatalf("sentry: %v", err)
+		log.Printf("sentry disabled: %v", err)
 	}
 	defer observe.Flush()
 	observe.SetService()
@@ -84,15 +84,14 @@ func main() {
 		w.WriteHeader(http.StatusOK)
 		_, _ = w.Write([]byte("ok"))
 	})
-	mux.HandleFunc("/ws", wsHandler(cfg, verifier, h))
-
 	sentryHandler := sentryhttp.New(sentryhttp.Options{
 		Repanic: true,
 	})
+	mux.Handle("/ws", sentryHandler.Handle(wsHandler(cfg, verifier, h)))
 
 	srv := &http.Server{
 		Addr:              ":" + cfg.Port,
-		Handler:           sentryHandler.Handle(mux),
+		Handler:           mux,
 		ReadHeaderTimeout: 10 * time.Second,
 	}
 
@@ -117,7 +116,7 @@ func main() {
 	h.CloseAll("server shutting down")
 	if err := srv.Shutdown(shutdownCtx); err != nil {
 		log.Printf("http shutdown: %v", err)
-		observe.CaptureWarning(err)
+		observe.CaptureWarning(shutdownCtx, err)
 	}
 }
 
@@ -146,7 +145,7 @@ func wsHandler(cfg *config.Config, verifier *auth.Verifier, h *hub.Hub) http.Han
 		})
 		if err != nil {
 			log.Printf("websocket accept: %v", err)
-			observe.CaptureWarning(err)
+			observe.CaptureWarning(r.Context(), err)
 			observe.LogWarn(r.Context(), "websocket_accept_failed")
 			return
 		}
@@ -181,7 +180,6 @@ func keepalive(ctx context.Context, h *hub.Hub, conn *websocket.Conn, cancel con
 			err := h.Ping(pingCtx, conn)
 			pingCancel()
 			if err != nil {
-				observe.CaptureWarning(err)
 				observe.LogWarn(ctx, "websocket_ping_failed")
 				cancel()
 				_ = conn.Close(websocket.StatusGoingAway, "ping failed")

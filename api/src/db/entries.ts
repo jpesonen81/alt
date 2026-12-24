@@ -100,20 +100,34 @@ export async function updateEntryForUser(
   return entry;
 }
 
+export type DeletedEntry = {
+  entry: Entry;
+  blobKeys: string[];
+};
+
 export async function deleteEntryForUser(
   db: EntryDatabase,
   id: string,
   clerkUserId: string,
-): Promise<Entry | undefined> {
+): Promise<DeletedEntry | undefined> {
   return db.transaction(async (tx) => {
     const [entry] = await tx
-      .delete(entries)
+      .select()
+      .from(entries)
       .where(and(eq(entries.id, id), eq(entries.clerkUserId, clerkUserId)))
-      .returning();
+      .limit(1);
     if (!entry) return undefined;
 
+    const items = await tx
+      .select({ blobKey: attachments.blobKey })
+      .from(attachments)
+      .where(eq(attachments.entryId, id));
+
+    await tx
+      .delete(entries)
+      .where(and(eq(entries.id, id), eq(entries.clerkUserId, clerkUserId)));
     await tx.delete(attachments).where(eq(attachments.entryId, id));
-    return entry;
+    return { entry, blobKeys: items.map((item) => item.blobKey) };
   });
 }
 

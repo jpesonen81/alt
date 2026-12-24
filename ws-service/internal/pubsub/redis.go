@@ -88,7 +88,7 @@ func (s *Subscriber) route(payload string) {
 	var event Event
 	if err := json.Unmarshal([]byte(payload), &event); err != nil {
 		log.Printf("pubsub: drop invalid JSON: %v", err)
-		observe.CaptureWarning(err)
+		observe.CaptureWarning(context.Background(), err)
 		observe.LogWarn(context.Background(), "pubsub_invalid_json")
 		return
 	}

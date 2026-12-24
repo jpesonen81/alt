@@ -266,19 +266,18 @@ entryRoutes.get("/:id/attachments/:attachmentId", async (c) => {
 entryRoutes.delete("/:id/attachments/:attachmentId", async (c) => {
   const env = getEnv(c.env);
   const clerkUserId = c.get("clerkUserId");
-  const blob = createBlobStore(env);
   const deleted = await withDb(env, async (db) => {
     const entry = await getEntryOrThrow(db, c.req.param("id"), clerkUserId);
     const attachment = await getAttachmentForEntry(db, entry.id, c.req.param("attachmentId"));
     if (!attachment || attachment.clerkUserId !== clerkUserId) {
       throw new AppError(404, "not_found", "Image not found.");
     }
-    await blob.del([attachment.blobKey]);
     const removed = await deleteAttachmentForEntry(db, entry.id, attachment.id);
     if (!removed) throw new AppError(404, "not_found", "Image not found.");
-    return entry;
+    return { entry, blobKey: removed.blobKey };
   });
-  await publishEntryChange(c.env, clerkUserId, deleted, "updated");
+  await createBlobStore(env).del([deleted.blobKey]).catch(() => undefined);
+  await publishEntryChange(c.env, clerkUserId, deleted.entry, "updated");
   return c.body(null, 204);
 });
 
@@ -335,22 +334,17 @@ entryRoutes.patch("/:id", async (c) => {
 entryRoutes.delete("/:id", async (c) => {
   const env = getEnv(c.env);
   const clerkUserId = c.get("clerkUserId");
-  const existing = await withDb(env, async (db) => {
-    const entry = await getEntryOrThrow(db, c.req.param("id"), clerkUserId);
-    const items = await listAttachmentsForEntry(db, entry.id);
-    return { entry, blobKeys: items.map((item) => item.blobKey) };
-  });
-  if (existing.blobKeys.length > 0) {
-    await createBlobStore(env).del(existing.blobKeys);
-  }
-  await withDb(env, async (db) => {
-    const deleted = await deleteEntryForUser(db, c.req.param("id"), clerkUserId);
-    if (deleted) return;
+  const deleted = await withDb(env, async (db) => {
+    const result = await deleteEntryForUser(db, c.req.param("id"), clerkUserId);
+    if (result) return result;
     throw await entryAccessError(db, c.req.param("id"), clerkUserId);
   });
+  if (deleted.blobKeys.length > 0) {
+    await createBlobStore(env).del(deleted.blobKeys).catch(() => undefined);
+  }
   await publishRealtimeEvents(c.env, [
-    entryChangedEvent(clerkUserId, existing.entry.id, "deleted"),
-    ...(existing.entry.visibility === "public" ? [publicPostChangedEvent(existing.entry.id, "unpublished")] : []),
+    entryChangedEvent(clerkUserId, deleted.entry.id, "deleted"),
+    ...(deleted.entry.visibility === "public" ? [publicPostChangedEvent(deleted.entry.id, "unpublished")] : []),
   ]);
   return c.body(null, 204);
 });

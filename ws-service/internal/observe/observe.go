@@ -46,13 +46,17 @@ func CaptureError(err error) {
 }
 
 // CaptureWarning reports a handled failure without treating it as a crash.
-func CaptureWarning(err error) {
+func CaptureWarning(ctx context.Context, err error) {
 	if err == nil {
 		return
 	}
-	sentry.WithScope(func(scope *sentry.Scope) {
+	hub := sentry.GetHubFromContext(ctx)
+	if hub == nil {
+		hub = sentry.CurrentHub()
+	}
+	hub.WithScope(func(scope *sentry.Scope) {
 		scope.SetLevel(sentry.LevelWarning)
-		sentry.CaptureException(err)
+		hub.CaptureException(err)
 	})
 }
 
@@ -105,14 +109,13 @@ func scrubQuery(raw string) string {
 		return raw
 	}
 	values, err := url.ParseQuery(raw)
-	if err != nil {
-		if strings.Contains(strings.ToLower(raw), "token=") {
-			return "token=" + filtered
+	for key := range values {
+		if strings.EqualFold(key, "token") {
+			values.Set(key, filtered)
 		}
-		return raw
 	}
-	if _, ok := values["token"]; ok {
-		values.Set("token", filtered)
+	if err != nil {
+		return filtered
 	}
 	return values.Encode()
 }

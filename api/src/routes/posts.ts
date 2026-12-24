@@ -49,7 +49,7 @@ postRoutes.get("/:id/attachments/:attachmentId", async (c) => {
   return new Response(stored.body, {
     headers: {
       "Content-Type": WEBP_MEDIA_TYPE,
-      "Cache-Control": "public, max-age=60",
+      "Cache-Control": "no-store",
     },
   });
 });

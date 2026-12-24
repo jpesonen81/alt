@@ -57,5 +57,6 @@ describe("publishRealtimeEvents", () => {
         "Content-Type": "application/json",
       },
     });
+    expect(fetchMock.mock.calls[0]?.[1]?.signal).toBeInstanceOf(AbortSignal);
   });
 });
