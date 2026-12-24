@@ -1,0 +1,172 @@
+import { readFileSync } from "node:fs";
+import { dirname, join } from "node:path";
+import { fileURLToPath } from "node:url";
+import { createClient, type Client } from "@libsql/client";
+import { afterEach, beforeEach, describe, expect, it } from "vitest";
+import {
+  baselineDatabase,
+  getMigrationStatus,
+  journalRows,
+  migrateDatabase,
+  MIGRATIONS_TABLE,
+  normalizeTursoUrl,
+  tableColumns,
+  tableExists,
+} from "../../turso/scripts/lib/db-ops";
+
+const schemaSql = readFileSync(
+  join(dirname(fileURLToPath(import.meta.url)), "../../turso/schema.sql"),
+  "utf8",
+);
+
+let client: Client;
+
+beforeEach(() => {
+  client = createClient({ url: ":memory:" });
+});
+
+afterEach(() => {
+  client.close();
+});
+
+describe("Turso migrations", () => {
+  it("keeps local libSQL file URLs intact", () => {
+    expect(normalizeTursoUrl("file:/tmp/munjuttu.db")).toBe("file:/tmp/munjuttu.db");
+    expect(normalizeTursoUrl(":memory:")).toBe(":memory:");
+    expect(normalizeTursoUrl("diary.turso.io")).toBe("libsql://diary.turso.io");
+  });
+
+  it("applies the initial migration to an empty database", async () => {
+    const status = await migrateDatabase(client);
+
+    expect(status.applied).toEqual(["0000_init"]);
+    expect(status.pending).toEqual([]);
+    await expect(tableExists(client, "entries")).resolves.toBe(true);
+    await expect(tableExists(client, "attachments")).resolves.toBe(true);
+    await expect(tableExists(client, MIGRATIONS_TABLE)).resolves.toBe(true);
+
+    const rows = await journalRows(client);
+    expect(rows).toHaveLength(1);
+    expect(rows[0]?.hash).toMatch(/^[a-f0-9]{64}$/);
+
+    const attachmentSql = await client.execute(
+      "SELECT sql FROM sqlite_master WHERE type = 'table' AND name = 'attachments'",
+    );
+    expect(String(attachmentSql.rows[0]?.sql)).toMatch(/ON DELETE cascade/i);
+  });
+
+  it("baselines an already-created current schema without rewriting diary rows", async () => {
+    await client.executeMultiple(schemaSql);
+    await client.execute({
+      sql: `INSERT INTO entries (
+        id, clerk_user_id, title, body, mood, visibility, published_at, created_at, updated_at
+      ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+      args: [
+        "entry_legacy",
+        "user_1",
+        "Kept title",
+        "Kept body",
+        null,
+        "private",
+        null,
+        "2026-01-01T00:00:00.000Z",
+        "2026-01-01T00:00:00.000Z",
+      ],
+    });
+
+    const status = await baselineDatabase(client);
+    expect(status.applied).toEqual(["0000_init"]);
+    expect(status.pending).toEqual([]);
+
+    const kept = await client.execute("SELECT id, title, body FROM entries");
+    expect(kept.rows).toEqual([
+      expect.objectContaining({
+        id: "entry_legacy",
+        title: "Kept title",
+        body: "Kept body",
+      }),
+    ]);
+
+    await expect(migrateDatabase(client)).resolves.toMatchObject({
+      applied: ["0000_init"],
+      pending: [],
+    });
+    const afterMigrate = await client.execute("SELECT COUNT(*) AS count FROM entries");
+    expect(Number(afterMigrate.rows[0]?.count)).toBe(1);
+  });
+
+  it("refuses to migrate a populated database that has no journal", async () => {
+    await client.executeMultiple(schemaSql);
+    await client.execute({
+      sql: `INSERT INTO entries (
+        id, clerk_user_id, title, body, mood, visibility, published_at, created_at, updated_at
+      ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+      args: [
+        "entry_legacy",
+        "user_1",
+        "Kept title",
+        "Kept body",
+        null,
+        "private",
+        null,
+        "2026-01-01T00:00:00.000Z",
+        "2026-01-01T00:00:00.000Z",
+      ],
+    });
+
+    await expect(migrateDatabase(client)).rejects.toThrow(/db:baseline/);
+    await expect(tableExists(client, MIGRATIONS_TABLE)).resolves.toBe(false);
+    const kept = await client.execute("SELECT title FROM entries WHERE id = 'entry_legacy'");
+    expect(kept.rows[0]?.title).toBe("Kept title");
+  });
+
+  it("refuses to baseline a database that is missing visibility", async () => {
+    await client.execute(`
+      CREATE TABLE entries (
+        id TEXT PRIMARY KEY,
+        clerk_user_id TEXT NOT NULL,
+        title TEXT NOT NULL,
+        body TEXT NOT NULL,
+        mood TEXT,
+        created_at TEXT NOT NULL,
+        updated_at TEXT NOT NULL
+      )
+    `);
+    await client.execute(`
+      CREATE TABLE attachments (
+        id TEXT PRIMARY KEY,
+        clerk_user_id TEXT NOT NULL,
+        entry_id TEXT NOT NULL,
+        blob_key TEXT NOT NULL,
+        file_name TEXT NOT NULL,
+        media_type TEXT NOT NULL,
+        byte_size INTEGER NOT NULL,
+        created_at TEXT NOT NULL
+      )
+    `);
+
+    await expect(baselineDatabase(client)).rejects.toThrow(/visibility/);
+    await expect(tableExists(client, MIGRATIONS_TABLE)).resolves.toBe(false);
+    await expect(tableColumns(client, "entries")).resolves.not.toContain("visibility");
+  });
+
+  it("reports pending versions before migrate and none after", async () => {
+    await expect(getMigrationStatus(client)).resolves.toMatchObject({
+      journalPresent: false,
+      entriesTablePresent: false,
+      applied: [],
+      pending: ["0000_init"],
+      unjournaled: false,
+    });
+
+    await migrateDatabase(client);
+
+    await expect(getMigrationStatus(client)).resolves.toMatchObject({
+      journalPresent: true,
+      entriesTablePresent: true,
+      applied: ["0000_init"],
+      pending: [],
+      unjournaled: false,
+    });
+  });
+});

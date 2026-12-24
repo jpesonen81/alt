@@ -17,6 +17,7 @@
     "scripts/**/*.ts",
     "test/**/*.ts",
     "vitest.config.ts",
+    "../turso/scripts/**/*.ts",
     ".cloudflare/types"
   ]
 }

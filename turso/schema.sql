@@ -1,6 +1,6 @@
--- Munjuttu initial schema (Turso/libSQL). Apply manually for now.
--- Source of truth for application data. Do NOT store secrets/session tokens.
--- Existing databases created before visibility need src/db/migrate-visibility.sql.
+-- Pre-migration history for the Munjuttu Turso schema.
+-- Current apply path: edit the owner schema files, generate from turso/, then npm run db:migrate.
+-- Do NOT store secrets/session tokens.
 
 CREATE TABLE IF NOT EXISTS entries (
   id TEXT PRIMARY KEY,
