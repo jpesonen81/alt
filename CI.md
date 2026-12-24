@@ -14,7 +14,7 @@ The testing stack needs these online services:
 | Docker Hub | Private `linux/amd64` gateway image Render pulls |
 | Sentry | Errors, traces, logs, source maps, and uptime checks |
 
-Local secrets stay in gitignored `.dev.vars`. Runtime secrets stay on Cloudflare and Render. GitHub Actions repository secrets and variables for `jpesonen81/alt` are set.
+Local secrets stay in gitignored `.dev.vars`. Runtime secrets stay on Cloudflare and Render. Deploy credentials live only as `testing` environment secrets on `jpesonen81/alt`. Frontend build variables stay repository variables.
 
 ## What CI needs
 
@@ -24,7 +24,7 @@ Leave these on the Worker `munjuttu-api`: `CLERK_SECRET_KEY`, `TURSO_DATABASE_UR
 
 Leave these on Render `munjuttu-ws`: `CLERK_SECRET_KEY`, `TURSO_DATABASE_URL`, `TURSO_AUTH_TOKEN`, `UPSTASH_REDIS_URL`, `SENTRY_DSN`, `APP_ENV`, `ALLOWED_ORIGINS`.
 
-Store these as GitHub Actions secrets:
+Store these as GitHub Actions environment secrets on the `testing` environment. That environment accepts deployments only from `master` and `feat/frontend-integration`:
 
 | Secret | Purpose |
 | --- | --- |
@@ -43,6 +43,6 @@ Store these as GitHub Actions variables. They are baked into the frontend bundle
 - `VITE_SENTRY_DSN`
 - `VITE_SENTRY_ENVIRONMENT=testing`
 
-The repository secrets and variables are already stored on `jpesonen81/alt`. The Cloudflare CI token is the account token `munjuttu-github-actions` with Workers Scripts read/write and Account Settings read. Render auto-deploy is off and the service runs a digest-pinned private image, so CI must build, push, and deploy that image. A deploy hook alone would restart the old image.
+The `testing` environment secrets and repository variables are stored on `jpesonen81/alt`. The Cloudflare CI token for that environment is the account token `munjuttu-github-actions-testing-env` with Workers Scripts read/write and Account Settings read. Manual workflow runs can deploy only from `master` or `feat/frontend-integration`. Repository-level copies of the deploy secrets are removed so another branch cannot read them. Render auto-deploy is off and the service runs a digest-pinned private image, so CI must build, push, and deploy that image. A deploy hook alone would restart the old image.
 
-GitHub Actions is the only deploy controller. Cloudflare Workers Builds and Render auto-deploy stay off. [`.github/workflows/deploy.yaml`](./.github/workflows/deploy.yaml) runs on push to `master` or `feat/frontend-integration`. The frontend job builds and deploys when `frontend/src/` changes, or when a frontend build input such as `package.json`, `vite.config.ts`, or `index.html` changes. The API and gateway jobs run only when that component's deployable files change. Test files, test config, and Markdown never trigger a deploy by themselves. A `ws-service` code change builds the `linux/amd64` image, pushes a digest to Docker Hub, and deploys that digest to Render. Unrelated component changes skip the matching build. `workflow_dispatch` rebuilds every component.
+GitHub Actions is the only deploy controller. Cloudflare Workers Builds and Render auto-deploy stay off. [`.github/workflows/deploy.yaml`](./.github/workflows/deploy.yaml) runs on push to `master` or `feat/frontend-integration`. The frontend job builds and deploys when `frontend/src/` changes, or when a frontend build input such as `package.json`, `vite.config.ts`, or `index.html` changes. The API and gateway jobs run only when that component's deployable files change. Test files, test config, and Markdown never trigger a deploy by themselves. A `ws-service` code change builds the `linux/amd64` image, pushes a digest to Docker Hub, and deploys that digest to Render. Unrelated component changes skip the matching build. `workflow_dispatch` rebuilds every component, and only from `master` or `feat/frontend-integration`.

@@ -15,7 +15,29 @@ permissions:
   contents: read
 
 jobs:
+  authorize-deploy:
+    runs-on: ubuntu-latest
+    steps:
+      - name: Allow manual deploys only from approved branches
+        env:
+          EVENT_NAME: ${{ github.event_name }}
+          REF: ${{ github.ref }}
+        run: |
+          set -euo pipefail
+          if [[ "$EVENT_NAME" == "workflow_dispatch" ]]; then
+            case "$REF" in
+              refs/heads/master|refs/heads/feat/frontend-integration)
+                echo "manual deploy allowed from $REF"
+                ;;
+              *)
+                echo "Manual deploys are allowed only from master or feat/frontend-integration." >&2
+                exit 1
+                ;;
+            esac
+          fi
+
   detect-changes:
+    needs: authorize-deploy
     runs-on: ubuntu-latest
     outputs:
       frontend: ${{ steps.changes.outputs.frontend }}
@@ -42,9 +64,10 @@ jobs:
           echo "ws-service changed: $ws_service"
 
   deploy-frontend:
-    needs: detect-changes
-    if: needs.detect-changes.outputs.frontend == 'true'
+    needs: [authorize-deploy, detect-changes]
+    if: needs.detect-changes.outputs.frontend == 'true' && (github.event_name == 'push' || github.ref == 'refs/heads/master' || github.ref == 'refs/heads/feat/frontend-integration')
     runs-on: ubuntu-latest
+    environment: testing
     defaults:
       run:
         working-directory: frontend
@@ -70,9 +93,10 @@ jobs:
       - run: npx cf deploy dist
 
   deploy-api:
-    needs: detect-changes
-    if: needs.detect-changes.outputs.api == 'true'
+    needs: [authorize-deploy, detect-changes]
+    if: needs.detect-changes.outputs.api == 'true' && (github.event_name == 'push' || github.ref == 'refs/heads/master' || github.ref == 'refs/heads/feat/frontend-integration')
     runs-on: ubuntu-latest
+    environment: testing
     defaults:
       run:
         working-directory: api
@@ -93,9 +117,10 @@ jobs:
       - run: npx cf deploy
 
   build-ws-service:
-    needs: detect-changes
-    if: needs.detect-changes.outputs.ws-service == 'true'
+    needs: [authorize-deploy, detect-changes]
+    if: needs.detect-changes.outputs.ws-service == 'true' && (github.event_name == 'push' || github.ref == 'refs/heads/master' || github.ref == 'refs/heads/feat/frontend-integration')
     runs-on: ubuntu-latest
+    environment: testing
     defaults:
       run:
         working-directory: ws-service
