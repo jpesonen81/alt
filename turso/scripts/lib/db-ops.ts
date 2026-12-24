@@ -42,7 +42,7 @@ type TableColumn = {
 type ExpectedIndex = {
   name: string;
   table: string;
-  columns: Array<{ name: string; desc: boolean }>;
+  columns: Array<{ name: string; desc: boolean; coll: string }>;
 };
 
 const EXPECTED_ENTRY_COLUMNS: ExpectedColumn[] = [
@@ -72,27 +72,27 @@ const REQUIRED_INDEXES: ExpectedIndex[] = [
   {
     name: "idx_attachments_entry",
     table: "attachments",
-    columns: [{ name: "entry_id", desc: false }],
+    columns: [{ name: "entry_id", desc: false, coll: "BINARY" }],
   },
   {
     name: "idx_attachments_user",
     table: "attachments",
-    columns: [{ name: "clerk_user_id", desc: false }],
+    columns: [{ name: "clerk_user_id", desc: false, coll: "BINARY" }],
   },
   {
     name: "idx_entries_user_created_at",
     table: "entries",
     columns: [
-      { name: "clerk_user_id", desc: false },
-      { name: "created_at", desc: true },
+      { name: "clerk_user_id", desc: false, coll: "BINARY" },
+      { name: "created_at", desc: true, coll: "BINARY" },
     ],
   },
   {
     name: "idx_entries_visibility_published_at",
     table: "entries",
     columns: [
-      { name: "visibility", desc: false },
-      { name: "published_at", desc: true },
+      { name: "visibility", desc: false, coll: "BINARY" },
+      { name: "published_at", desc: true, coll: "BINARY" },
     ],
   },
 ];
@@ -333,17 +333,24 @@ async function assertTableColumns(
 }
 
 async function assertAttachmentForeignKey(client: Client): Promise<void> {
-  const result = await client.execute(`PRAGMA foreign_key_list(${quoteIdent("attachments")})`);
-  const match = result.rows.find(
-    (row) =>
-      String(row.from) === "entry_id" &&
-      String(row.table) === "entries" &&
-      String(row.to) === "id" &&
-      String(row.on_delete).toUpperCase() === "CASCADE",
-  );
-  if (!match) {
+  const attachments = await client.execute(`PRAGMA foreign_key_list(${quoteIdent("attachments")})`);
+  const entries = await client.execute(`PRAGMA foreign_key_list(${quoteIdent("entries")})`);
+  const [constraint] = attachments.rows;
+  const matchesExpected =
+    attachments.rows.length === 1 &&
+    entries.rows.length === 0 &&
+    constraint != null &&
+    Number(constraint.id) === 0 &&
+    Number(constraint.seq) === 0 &&
+    String(constraint.table) === "entries" &&
+    String(constraint.from) === "entry_id" &&
+    String(constraint.to) === "id" &&
+    String(constraint.on_update).toUpperCase() === "NO ACTION" &&
+    String(constraint.on_delete).toUpperCase() === "CASCADE" &&
+    String(constraint.match).toUpperCase() === "NONE";
+  if (!matchesExpected) {
     throw new Error(
-      "Cannot baseline: attachments is missing FOREIGN KEY (entry_id) REFERENCES entries(id) ON DELETE CASCADE. Repair the schema before baselining.",
+      "Cannot baseline: attachments must have exactly FOREIGN KEY (entry_id) REFERENCES entries(id) ON UPDATE NO ACTION ON DELETE CASCADE. Repair the schema before baselining.",
     );
   }
 }
@@ -369,13 +376,15 @@ async function assertRequiredIndexes(client: Client): Promise<void> {
       .map((row) => ({
         name: String(row.name),
         desc: Number(row.desc) === 1,
+        coll: String(row.coll ?? "").toUpperCase(),
       }));
     const matches =
       columns.length === expected.columns.length &&
       columns.every(
         (column, index) =>
           column.name === expected.columns[index]?.name &&
-          column.desc === expected.columns[index]?.desc,
+          column.desc === expected.columns[index]?.desc &&
+          column.coll === expected.columns[index]?.coll,
       );
     if (!matches) {
       throw new Error(

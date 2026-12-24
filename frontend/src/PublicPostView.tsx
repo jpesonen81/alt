@@ -21,11 +21,16 @@ export default function PublicPostView(props: Props) {
   const [postError, setPostError] = createSignal<unknown>(null);
   const [postLoading, setPostLoading] = createSignal(true);
   let postRequest = 0;
+  let loadedId: string | null = null;
 
   createEffect(
     () => ({ id: props.id, api: props.api, refreshKey: props.refreshKey ?? 0 }),
     ({ id, api }) => {
       const requestId = ++postRequest;
+      if (loadedId !== id) {
+        setPost(null);
+        loadedId = id;
+      }
       setPostLoading(true);
       setPostError(null);
       void api.getPublicPost(id).then(
@@ -74,11 +79,17 @@ export default function PublicPostView(props: Props) {
           A shared thought
         </div>
 
-        <Switch fallback={<p class="status-note" role="status">Loading post…</p>}>
+        <Switch
+          fallback={
+            postLoading() && !post() ? (
+              <p class="status-note" role="status">Loading post…</p>
+            ) : null
+          }
+        >
           <Match when={postError()}>
             <p class="error-note" role="alert">{errorMessage()}</p>
           </Match>
-          <Match when={!postLoading() && post()}>
+          <Match when={post()}>
             {(item) => (
               <div class="public-body">
                 <h1 id="post-title">{item().title}</h1>

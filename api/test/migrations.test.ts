@@ -158,6 +158,54 @@ describe("Turso migrations", () => {
     await expect(tableExists(client, MIGRATIONS_TABLE)).resolves.toBe(false);
   });
 
+  it("refuses to baseline when attachments have the required foreign key plus an extra constraint", async () => {
+    await client.executeMultiple(`
+      CREATE TABLE entries (
+        id TEXT PRIMARY KEY,
+        clerk_user_id TEXT NOT NULL,
+        title TEXT NOT NULL,
+        body TEXT NOT NULL,
+        mood TEXT,
+        visibility TEXT NOT NULL DEFAULT 'private',
+        published_at TEXT,
+        created_at TEXT NOT NULL,
+        updated_at TEXT NOT NULL
+      );
+      CREATE INDEX idx_entries_user_created_at
+        ON entries (clerk_user_id, created_at DESC);
+      CREATE INDEX idx_entries_visibility_published_at
+        ON entries (visibility, published_at DESC);
+      CREATE TABLE attachments (
+        id TEXT PRIMARY KEY,
+        clerk_user_id TEXT NOT NULL,
+        entry_id TEXT NOT NULL,
+        blob_key TEXT NOT NULL,
+        file_name TEXT NOT NULL,
+        media_type TEXT NOT NULL,
+        byte_size INTEGER NOT NULL,
+        created_at TEXT NOT NULL,
+        FOREIGN KEY (entry_id) REFERENCES entries(id) ON DELETE CASCADE,
+        FOREIGN KEY (blob_key) REFERENCES entries(id)
+      );
+      CREATE INDEX idx_attachments_entry ON attachments (entry_id);
+      CREATE INDEX idx_attachments_user ON attachments (clerk_user_id);
+    `);
+
+    await expect(baselineDatabase(client)).rejects.toThrow(/exactly FOREIGN KEY/);
+    await expect(tableExists(client, MIGRATIONS_TABLE)).resolves.toBe(false);
+  });
+
+  it("refuses to baseline when idx_attachments_entry uses a different collation", async () => {
+    await client.executeMultiple(schemaSql);
+    await client.execute("DROP INDEX idx_attachments_entry");
+    await client.execute(
+      "CREATE INDEX idx_attachments_entry ON attachments (entry_id COLLATE NOCASE)",
+    );
+
+    await expect(baselineDatabase(client)).rejects.toThrow(/idx_attachments_entry/);
+    await expect(tableExists(client, MIGRATIONS_TABLE)).resolves.toBe(false);
+  });
+
   it("refuses to baseline matching columns that are missing a required index", async () => {
     await client.executeMultiple(schemaSql);
     await client.execute("DROP INDEX idx_entries_user_created_at");
