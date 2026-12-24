@@ -9,8 +9,10 @@ import {
 import { getEnv, type EnvBindings } from "../lib/env";
 import { AppError } from "../lib/errors";
 import { getBearerToken } from "../lib/clerk";
-import { assertStreetLoginAllowed, assertStreetMintAllowed, streetClientIp } from "../lib/guestMint";
+import { assertStreetLoginAllowed, assertStreetMintAllowed, recordStreetLoginFailure, streetClientIp } from "../lib/guestMint";
 import { hashToken, isGuestToken } from "../lib/guestToken";
+import { parseCappedJsonBody } from "../lib/jsonBody";
+import { MAX_STREET_LOGIN_JSON_BODY_BYTES, MAX_STREET_PASSWORD_LENGTH } from "../lib/password";
 import { isMissingSchemaError } from "../lib/schemaErrors";
 import { isValidUsername, normalizeUsername } from "../lib/username";
 import type { AuthVariables } from "../middleware/auth";
@@ -58,26 +60,31 @@ async function mintStreet(c: {
 
 sessionRoutes.post("/street", async (c) => {
   const env = getEnv(c.env);
-  let body: unknown;
-  try {
-    body = await c.req.json();
-  } catch {
-    throw new AppError(400, "bad_request", "Request body must be valid JSON.");
-  }
+  const ip = requestIp(c);
+  await assertStreetLoginAllowed(env, ip);
+  const body = await parseCappedJsonBody(c.req.raw, MAX_STREET_LOGIN_JSON_BODY_BYTES);
   if (typeof body !== "object" || body === null || Array.isArray(body)) {
     throw new AppError(400, "bad_request", "Request body must be a JSON object.");
   }
   const record = body as Record<string, unknown>;
   const username = typeof record.username === "string" ? normalizeUsername(record.username) : "";
   const password = typeof record.password === "string" ? record.password : "";
-  await assertStreetLoginAllowed(env, requestIp(c), username || "invalid");
-  if (!username || !password || !isValidUsername(username)) {
+  if (
+    !username ||
+    !password ||
+    !isValidUsername(username) ||
+    password.length > MAX_STREET_PASSWORD_LENGTH
+  ) {
+    if (username && isValidUsername(username)) {
+      await recordStreetLoginFailure(env, ip, username);
+    }
     throw new AppError(401, "unauthorized", INVALID_STREET_LOGIN);
   }
 
   try {
     const created = await withDb(env, (db) => loginStreetSession(db, username, password));
     if (!created) {
+      await recordStreetLoginFailure(env, ip, username);
       throw new AppError(401, "unauthorized", INVALID_STREET_LOGIN);
     }
     return c.json(

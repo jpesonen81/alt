@@ -22,10 +22,10 @@ The deployed API is `https://munjuttu-api.munjuttu.workers.dev`.
 - `GET /health/ready` - config and dependency readiness; Turso must be configured and reachable for `ready: true`. Redis and Blob are pinged when configured and reported as `ok` or `degraded`. Missing or unreachable Redis or Blob does not fail Turso readiness.
 - `GET /` - small JSON index
 - `POST /api/sessions/street/random` - mint a street principal with a unique username, password hash, 7-day `expires_at` (shown, not enforced), and a 1-day session. Returns `{ token, sessionId, expiresAt, username, password, accountExpiresAt }`. Password is shown only on this response. Limited to 10 mints per client IP per hour when Redis is configured; otherwise `503` outside tests. `POST /api/sessions/guest` is an alias.
-- `POST /api/sessions/street` - username+password login. Success is `{ token, sessionId, expiresAt }`. Failures return the same `401` `invalid username or password`. Limited to 20 logins per IP and 10 per username per hour; fail-closed when Redis is down.
+- `POST /api/sessions/street` - username+password login. Success is `{ token, sessionId, expiresAt }`. Failures return the same `401` `invalid username or password`. JSON bodies are capped at 1 KiB (`413` if larger). Passwords longer than 128 characters are rejected with that same `401`. Limited to 20 attempts per IP per hour, plus 10 failed attempts per username and IP per hour; fail-closed when Redis is down.
 - `DELETE /api/sessions/current` - revoke the current street session (`204` for linked Clerk sessions)
-- `GET /api/me` - `{ username, kind: "street"|"linked", accountExpiresAt, needsUsername }`. Never includes an owner id.
-- `PUT /api/me/username` - claim a unique living username once. `409` if taken or already claimed. Linked users are not auto-assigned; the UI recommends a name from GitHub handle, real name, or email.
+- `GET /api/me` - `{ username, kind: "street"|"linked", accountExpiresAt, needsUsername }`. `needsUsername` is true only for linked accounts with no username. Unnamed street sessions (migrated guests) stay usable with their current token. Never includes an owner id.
+- `PUT /api/me/username` - linked users claim a unique living username once. `409` if taken or already claimed. Street accounts cannot claim a name this way (street names come from Random creds). Linked users are not auto-assigned; the UI recommends a name from GitHub handle, real name, or email.
 - `GET /api/entries` - list the current user's entries (default limit 20, maximum 100)
 - `POST /api/entries` - create an entry
 - `GET /api/entries/:id` - get an owned entry
@@ -133,7 +133,7 @@ curl -i -X OPTIONS http://localhost:8787/api/entries \
   -H "Access-Control-Request-Method: GET"
 ```
 
-Allowed origins come from `ALLOWED_ORIGINS` (comma-separated). The configured list includes the Vite local origins and `https://munjuttu-frontend.munjuttu.workers.dev`. Allowed request headers are `Authorization`, `Content-Type`, `Idempotency-Key`, `X-Request-Id`, `sentry-trace`, and `baggage`.
+Allowed origins come from `ALLOWED_ORIGINS` (comma-separated). The configured list includes the Vite local origins and `https://munjuttu-frontend.munjuttu.workers.dev`. Allowed methods are `GET`, `POST`, `PUT`, `PATCH`, `DELETE`, and `OPTIONS`. Allowed request headers are `Authorization`, `Content-Type`, `Idempotency-Key`, `X-Request-Id`, `sentry-trace`, and `baggage`.
 
 ## Config / secrets
 

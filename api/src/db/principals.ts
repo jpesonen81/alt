@@ -5,6 +5,8 @@ import {
   dummyPasswordRecord,
   generateStreetPassword,
   hashPassword,
+  MAX_STREET_PASSWORD_LENGTH,
+  MIN_STREET_PASSWORD_LENGTH,
   verifyPassword,
   type PasswordRecord,
 } from "../lib/password";
@@ -69,7 +71,7 @@ export function toAccountProfile(principal: Principal): AccountProfile {
     username: principal.username,
     kind: accountKind(principal.kind),
     accountExpiresAt: principal.expiresAt,
-    needsUsername: !principal.username,
+    needsUsername: accountKind(principal.kind) === "linked" && !principal.username,
   };
 }
 
@@ -219,8 +221,12 @@ export async function loginStreetSession(
 ): Promise<WorkerSessionRecord | null> {
   const username = normalizeUsername(rawUsername);
   const dummy = await dummyPasswordRecord();
-  if (!isValidUsername(username)) {
-    await verifyPassword(password, dummy);
+  if (
+    !isValidUsername(username) ||
+    password.length < MIN_STREET_PASSWORD_LENGTH ||
+    password.length > MAX_STREET_PASSWORD_LENGTH
+  ) {
+    await verifyPassword("invalid", dummy);
     return null;
   }
 
@@ -257,25 +263,15 @@ export async function claimUsername(
     .limit(1);
   if (!principal) return "invalid";
   if (principal.username) return principal.username === username ? "ok" : "already";
+  if (accountKind(principal.kind) !== "linked") return "invalid";
   if (await usernameTaken(db, username)) return "taken";
 
-  const now = isoTimestamp();
   try {
     await db.transaction(async (tx) => {
       await tx
         .update(principals)
         .set({ username })
         .where(and(eq(principals.id, principalId), isNull(principals.username)));
-      if (accountKind(principal.kind) === "linked") {
-        return;
-      }
-      await tx.insert(identities).values({
-        id: createIdentityId(),
-        principalId,
-        provider: PASSWORD_IDENTITY_PROVIDER,
-        subject: username,
-        createdAt: now,
-      }).onConflictDoNothing();
     });
   } catch {
     return "taken";

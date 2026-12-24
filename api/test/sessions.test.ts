@@ -15,7 +15,9 @@ import { verifyToken } from "@clerk/backend";
 import app from "../src/index";
 import { withDb, type AppDatabase } from "../src/db";
 import { createEntryForUser } from "../src/db/entries";
-import { GUEST_TOKEN_PREFIX } from "../src/lib/guestToken";
+import { principals, sessions } from "../src/db/schema";
+import { createGuestToken, GUEST_TOKEN_PREFIX, hashToken } from "../src/lib/guestToken";
+import { MAX_STREET_LOGIN_JSON_BODY_BYTES, MAX_STREET_PASSWORD_LENGTH } from "../src/lib/password";
 
 const ENV = {
   APP_ENV: "test",
@@ -271,5 +273,157 @@ describe("street names", () => {
     expect(String(owners.rows[0]?.principal_id)).toMatch(
       /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i,
     );
+  });
+
+  it("allows PUT preflight for username claim from an allowed origin", async () => {
+    const response = await app.request(
+      "http://localhost/api/me/username",
+      {
+        method: "OPTIONS",
+        headers: {
+          Origin: "http://localhost:5173",
+          "Access-Control-Request-Method": "PUT",
+        },
+      },
+      ENV,
+    );
+    expect(response.status).toBe(204);
+    expect(response.headers.get("Access-Control-Allow-Methods")).toContain("PUT");
+    expect(response.headers.get("Access-Control-Allow-Origin")).toBe("http://localhost:5173");
+  });
+
+  it("keeps unnamed street sessions usable and refuses a passwordless name claim", async () => {
+    const token = createGuestToken();
+    const now = new Date().toISOString();
+    const expiresAt = new Date(Date.now() + 24 * 60 * 60 * 1000).toISOString();
+    await db.insert(principals).values({
+      id: "legacy_guest_1",
+      kind: "street",
+      username: null,
+      createdAt: now,
+      expiresAt,
+    });
+    await db.insert(sessions).values({
+      id: "legacy_session_1",
+      principalId: "legacy_guest_1",
+      tokenHash: await hashToken(token),
+      expiresAt,
+      revokedAt: null,
+      createdAt: now,
+    });
+
+    const me = await guestRequest("GET", "/api/me", token);
+    expect(me.status).toBe(200);
+    expect((await me.json()) as AccountProfile).toMatchObject({
+      username: null,
+      kind: "street",
+      needsUsername: false,
+    });
+
+    const claimed = await guestRequest("PUT", "/api/me/username", token, { username: "legacy-name" });
+    expect(claimed.status).toBe(400);
+    expect(((await claimed.json()) as ErrorResponse).error.code).toBe("validation_error");
+  });
+
+  it("rejects oversized street login bodies before parsing them as JSON", async () => {
+    const oversized = "x".repeat(MAX_STREET_LOGIN_JSON_BODY_BYTES + 1);
+    const response = await app.request(
+      "http://localhost/api/sessions/street",
+      {
+        method: "POST",
+        headers: {
+          "Content-Type": "application/json",
+          "Content-Length": String(oversized.length),
+        },
+        body: oversized,
+      },
+      ENV,
+    );
+    expect(response.status).toBe(413);
+    expect(((await response.json()) as ErrorResponse).error.code).toBe("payload_too_large");
+  });
+
+  it("rejects a street password that is too long without treating it as a valid login", async () => {
+    const minted = await createGuest();
+    const response = await guestRequest("POST", "/api/sessions/street", undefined, {
+      username: minted.username,
+      password: "x".repeat(MAX_STREET_PASSWORD_LENGTH + 1),
+    });
+    expect(response.status).toBe(401);
+    expect(((await response.json()) as ErrorResponse).error.message).toBe("invalid username or password");
+  });
+
+  it("rate-limits street login when Redis says the IP is over the cap", async () => {
+    const fetchMock = vi.fn(async () =>
+      new Response(JSON.stringify([{ result: 21 }, { result: 0 }]), { status: 200 }),
+    );
+    vi.stubGlobal("fetch", fetchMock);
+    const limited = {
+      ...ENV,
+      APP_ENV: "production",
+      UPSTASH_REDIS_REST_URL: "https://redis.example.upstash.io",
+      UPSTASH_REDIS_REST_TOKEN: "redis-token",
+    };
+    const response = await app.request(
+      "http://localhost/api/sessions/street",
+      {
+        method: "POST",
+        headers: {
+          "Content-Type": "application/json",
+          "CF-Connecting-IP": "203.0.113.9",
+        },
+        body: JSON.stringify({ username: "misty-mink-14", password: "abcdefgh" }),
+      },
+      limited,
+    );
+    expect(response.status).toBe(429);
+    expect(((await response.json()) as ErrorResponse).error.code).toBe("rate_limited");
+    expect(fetchMock).toHaveBeenCalledTimes(1);
+    vi.unstubAllGlobals();
+  });
+
+  it("counts failed street logins per name and IP, not successful ones", async () => {
+    const minted = await createGuest();
+    const fetchMock = vi.fn(async () =>
+      new Response(JSON.stringify([{ result: 1 }, { result: 1 }]), { status: 200 }),
+    );
+    vi.stubGlobal("fetch", fetchMock);
+    const limited = {
+      ...ENV,
+      APP_ENV: "production",
+      UPSTASH_REDIS_REST_URL: "https://redis.example.upstash.io",
+      UPSTASH_REDIS_REST_TOKEN: "redis-token",
+    };
+
+    const ok = await app.request(
+      "http://localhost/api/sessions/street",
+      {
+        method: "POST",
+        headers: {
+          "Content-Type": "application/json",
+          "CF-Connecting-IP": "203.0.113.10",
+        },
+        body: JSON.stringify({ username: minted.username, password: minted.password }),
+      },
+      limited,
+    );
+    expect(ok.status).toBe(201);
+    expect(fetchMock).toHaveBeenCalledTimes(1);
+
+    const wrong = await app.request(
+      "http://localhost/api/sessions/street",
+      {
+        method: "POST",
+        headers: {
+          "Content-Type": "application/json",
+          "CF-Connecting-IP": "203.0.113.10",
+        },
+        body: JSON.stringify({ username: minted.username, password: "owuowu-nope" }),
+      },
+      limited,
+    );
+    expect(wrong.status).toBe(401);
+    expect(fetchMock).toHaveBeenCalledTimes(3);
+    vi.unstubAllGlobals();
   });
 });

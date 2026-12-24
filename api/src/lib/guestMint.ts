@@ -42,7 +42,6 @@ export async function assertStreetMintAllowed(
 export async function assertStreetLoginAllowed(
   envBindings: EnvBindings,
   clientIp: string,
-  username: string,
 ): Promise<void> {
   const env = getEnv(envBindings);
   if (!hasRedisConfig(env) && env.APP_ENV === "test") return;
@@ -52,9 +51,18 @@ export async function assertStreetLoginAllowed(
     span: "redis.street_login",
     log: "street_login_limit_failed",
   });
+}
+
+export async function recordStreetLoginFailure(
+  envBindings: EnvBindings,
+  clientIp: string,
+  username: string,
+): Promise<void> {
+  const env = getEnv(envBindings);
+  if (!hasRedisConfig(env) && env.APP_ENV === "test") return;
   await assertLimit(
     envBindings,
-    `street-login-name:${await hashToken(username || "unknown")}`,
+    `street-login-fail:${await hashToken(`${username}\0${clientIp || "unknown"}`)}`,
     STREET_LOGIN_USERNAME_LIMIT,
     {
       unavailable: "Street login is temporarily unavailable.",

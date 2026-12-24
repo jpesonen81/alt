@@ -530,6 +530,34 @@ export default function App() {
     },
   );
 
+  const loadAccount = (identity: string) => {
+    const client = api();
+    const suggested = recommendLinkedUsername({
+      username: clerkUser()?.username,
+      firstName: clerkUser()?.firstName,
+      lastName: clerkUser()?.lastName,
+      email: clerkUser()?.primaryEmailAddress?.emailAddress,
+    });
+    setAccountLoading(true);
+    setAccountError(null);
+    void (async () => {
+      try {
+        const profile = await client.getAccount();
+        if (sessionIdentity() !== identity) return;
+        setAccount(profile);
+        if (profile.needsUsername) {
+          setClaimName((current) => current || suggested);
+        }
+      } catch (error) {
+        if (sessionIdentity() !== identity) return;
+        const apiError = asApiError(error);
+        setAccountError(apiError ? apiErrorMessage(apiError) : "Could not load this account.");
+      } finally {
+        if (sessionIdentity() === identity) setAccountLoading(false);
+      }
+    })();
+  };
+
   createEffect(
     () => [sessionIdentity(), signedIn()] as const,
     ([identity, isSignedIn]) => {
@@ -540,30 +568,7 @@ export default function App() {
         setAccountLoading(false);
         return;
       }
-      const client = api();
-      const suggested = recommendLinkedUsername({
-        username: clerkUser()?.username,
-        firstName: clerkUser()?.firstName,
-        lastName: clerkUser()?.lastName,
-        email: clerkUser()?.primaryEmailAddress?.emailAddress,
-      });
-      setAccountLoading(true);
-      void (async () => {
-        try {
-          const profile = await client.getAccount();
-          if (sessionIdentity() !== identity) return;
-          setAccount(profile);
-          if (profile.needsUsername) {
-            setClaimName((current) => current || suggested);
-          }
-        } catch (error) {
-          if (sessionIdentity() !== identity) return;
-          const apiError = asApiError(error);
-          setAccountError(apiError ? apiErrorMessage(apiError) : "Could not load this account.");
-        } finally {
-          if (sessionIdentity() === identity) setAccountLoading(false);
-        }
-      })();
+      loadAccount(identity);
     },
   );
 
@@ -1019,16 +1024,19 @@ export default function App() {
       setClaimError("Choose a username of 3–32 letters, numbers, or hyphens.");
       return;
     }
+    const identity = sessionIdentity();
     setClaimError(null);
     setClaimLoading(true);
     try {
       const profile = await api().claimUsername(username);
+      if (sessionIdentity() !== identity) return;
       setAccount(profile);
       const guest = guestSession();
-      if (guest && profile.username) {
+      if (guest && guestSessionIdentity(guest) === identity && profile.username) {
         persistStreetSession({ ...guest, username: profile.username });
       }
     } catch (error) {
+      if (sessionIdentity() !== identity) return;
       const apiError = asApiError(error);
       if (apiError?.code === "conflict") {
         setClaimError(apiError.message || "That name is taken.");
@@ -1038,8 +1046,14 @@ export default function App() {
         setClaimError(apiError ? apiErrorMessage(apiError) : "Could not claim that name.");
       }
     } finally {
-      setClaimLoading(false);
+      if (sessionIdentity() === identity) setClaimLoading(false);
     }
+  };
+
+  const retryAccount = () => {
+    const identity = sessionIdentity();
+    if (!identity || !signedIn() || accountLoading() || identity === "demo") return;
+    loadAccount(identity);
   };
 
   const handleSignOut = async () => {
@@ -1318,16 +1332,24 @@ export default function App() {
               </Show>
 
               <Show when={accountError() && !account()}>
-                <p class="error-note" role="alert">{accountError()}</p>
+                <div>
+                  <p class="error-note" role="alert">{accountError()}</p>
+                  <button
+                    class="secondary-button compact-button"
+                    type="button"
+                    onClick={retryAccount}
+                    disabled={accountLoading()}
+                  >
+                    Try again
+                  </button>
+                </div>
               </Show>
 
               <Show when={account()?.needsUsername}>
                 <section class="claim-card" aria-labelledby="claim-title">
                   <h2 id="claim-title">Choose a unique name</h2>
                   <p class="intro">
-                    {account()?.kind === "linked"
-                      ? "Linked accounts need a living username. We suggested one from your GitHub handle, name, or email. You can edit it; once claimed it stays."
-                      : "Pick a street name of 3–32 letters, numbers, or hyphens."}
+                    Linked accounts need a living username. We suggested one from your GitHub handle, name, or email. You can edit it; once claimed it stays.
                   </p>
                   <form class="auth-form" onSubmit={(event) => void handleClaimUsername(event)}>
                     <label for="claim-username">Username</label>

@@ -30,6 +30,7 @@ import {
   publishRealtimeEvents,
 } from "../lib/realtime";
 import { MAX_ENTRY_JSON_BODY_BYTES } from "../lib/entryLimits";
+import { parseCappedJsonBody } from "../lib/jsonBody";
 import { createAttachmentId, createEntryId, isoTimestamp } from "../lib/ids";
 import {
   parseEntryCreateInput,
@@ -76,60 +77,6 @@ function toEntryJson(entry: Entry, items: Attachment[], clerkUserId?: string) {
     ...(clerkUserId ? { clerkUserId } : {}),
     attachments: items.map(toAttachmentSummary),
   };
-}
-
-function bodyTooLarge(): AppError {
-  return new AppError(
-    413,
-    "payload_too_large",
-    `Request body must be at most ${MAX_ENTRY_JSON_BODY_BYTES} bytes.`,
-  );
-}
-
-async function readJsonBody(request: Request): Promise<unknown> {
-  const rawContentLength = request.headers.get("content-length");
-  const contentLength = rawContentLength === null ? undefined : Number(rawContentLength);
-  if (contentLength !== undefined && Number.isFinite(contentLength) && contentLength > MAX_ENTRY_JSON_BODY_BYTES) {
-    throw bodyTooLarge();
-  }
-  if (!request.body) {
-    throw new AppError(400, "bad_request", "Request body must be valid JSON.");
-  }
-
-  const reader = request.body.getReader();
-  const chunks: Uint8Array[] = [];
-  let totalBytes = 0;
-  try {
-    while (true) {
-      const { done, value } = await reader.read();
-      if (done) break;
-      totalBytes += value.byteLength;
-      if (totalBytes > MAX_ENTRY_JSON_BODY_BYTES) {
-        await reader.cancel().catch(() => undefined);
-        throw bodyTooLarge();
-      }
-      chunks.push(value);
-    }
-  } finally {
-    reader.releaseLock();
-  }
-
-  const bytes = new Uint8Array(totalBytes);
-  let offset = 0;
-  for (const chunk of chunks) {
-    bytes.set(chunk, offset);
-    offset += chunk.byteLength;
-  }
-  return JSON.parse(new TextDecoder().decode(bytes));
-}
-
-async function parseJsonBody(request: Request): Promise<unknown> {
-  try {
-    return await readJsonBody(request);
-  } catch (error) {
-    if (error instanceof AppError) throw error;
-    throw new AppError(400, "bad_request", "Request body must be valid JSON.");
-  }
 }
 
 function imageResponse(body: ReadableStream<Uint8Array>): Response {
@@ -185,7 +132,7 @@ entryRoutes.get("/", async (c) => {
 });
 
 entryRoutes.post("/", async (c) => {
-  const input = parseEntryCreateInput(await parseJsonBody(c.req.raw));
+  const input = parseEntryCreateInput(await parseCappedJsonBody(c.req.raw, MAX_ENTRY_JSON_BODY_BYTES));
   const now = isoTimestamp();
   const principalId = c.get("principalId");
   const clerkUserId = c.get("clerkUserId");
@@ -301,7 +248,7 @@ entryRoutes.get("/:id", async (c) => {
 });
 
 entryRoutes.patch("/:id", async (c) => {
-  const input = parseEntryUpdateInput(await parseJsonBody(c.req.raw));
+  const input = parseEntryUpdateInput(await parseCappedJsonBody(c.req.raw, MAX_ENTRY_JSON_BODY_BYTES));
   const updatedAt = isoTimestamp();
   const principalId = c.get("principalId");
   const clerkUserId = c.get("clerkUserId");

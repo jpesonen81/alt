@@ -370,6 +370,10 @@ a:focus-visible,
   color: var(--danger);
 }
 
+.error-note + .compact-button {
+  margin-top: var(--size-3);
+}
+
 .signup-prompt {
   margin: var(--size-5) 0 0;
   color: var(--muted);
