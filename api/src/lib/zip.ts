@@ -69,6 +69,21 @@ function inputBytes(data: ZipInput["data"]): Uint8Array {
   return typeof data === "string" ? textEncoder.encode(data) : data;
 }
 
+export type ZipSizeInput = {
+  name: string;
+  byteLength: number;
+};
+
+/** UTF-8 local + central directory + EOCD size for a stored ZIP. */
+export function storedZipByteLength(files: ZipSizeInput[]): number {
+  let total = 22;
+  for (const file of files) {
+    const nameLength = textEncoder.encode(file.name).byteLength;
+    total += 30 + nameLength + file.byteLength + 46 + nameLength;
+  }
+  return total;
+}
+
 export function createStoredZip(inputs: ZipInput[], now = new Date()): Uint8Array {
   const { time, date } = dosDateTime(now);
   const localParts: Uint8Array[] = [];

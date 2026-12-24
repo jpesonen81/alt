@@ -468,12 +468,15 @@ describe("disposable accounts", () => {
   });
 
   it("rate-limits disposable login when the username and IP failure cap is already reached", async () => {
+    let increments = 0;
     const fetchMock = vi.fn(async (_input: RequestInfo | URL, init?: RequestInit) => {
       const payload = JSON.parse(String(init?.body)) as string[][];
       if (payload[0]?.[0] === "INCR") {
-        return new Response(JSON.stringify([{ result: 1 }, { result: 1 }]), { status: 200 });
+        increments += 1;
+        const count = increments === 1 ? 1 : 11;
+        return new Response(JSON.stringify([{ result: count }, { result: 1 }]), { status: 200 });
       }
-      return new Response(JSON.stringify([{ result: 10 }]), { status: 200 });
+      return new Response(JSON.stringify([{ result: 0 }]), { status: 200 });
     });
     vi.stubGlobal("fetch", fetchMock);
     const limited = {
@@ -526,7 +529,8 @@ describe("disposable accounts", () => {
       limited,
     );
     expect(ok.status).toBe(201);
-    expect(fetchMock).toHaveBeenCalledTimes(2);
+    expect(fetchMock).toHaveBeenCalledTimes(3);
+    expect(JSON.stringify(fetchMock.mock.calls).includes("DECR")).toBe(true);
 
     const wrong = await app.request(
       "http://localhost/api/sessions/disposable",
@@ -684,6 +688,30 @@ describe("disposable inactivity and mention-burn", () => {
     expect(response.status).toBe(200);
     expect((await response.json()) as { items: unknown[] }).toEqual({ items: [], nextCursor: null });
     expect(await db.select().from(principals).where(eq(principals.username, minted.username!))).toEqual([]);
+  });
+
+  it("burns an expired public author when random discovery mentions them", async () => {
+    const expired = await createGuest();
+    const expiredPost = await guestRequest("POST", "/api/entries", expired.token, {
+      title: "Expired discoverable",
+      body: "Should be burned",
+      visibility: "public",
+    });
+    expect(expiredPost.status).toBe(201);
+    const living = await createGuest();
+    const kept = await guestRequest("POST", "/api/entries", living.token, {
+      title: "Living discoverable",
+      body: "Keep this",
+      visibility: "public",
+    });
+    expect(kept.status).toBe(201);
+    const keptPost = (await kept.json()) as EntryResponse;
+    await expireUsername(expired.username);
+
+    const response = await guestRequest("GET", "/api/posts/random");
+    expect(response.status).toBe(200);
+    expect(await response.json()).toMatchObject({ id: keptPost.id, title: "Living discoverable" });
+    expect(await db.select().from(principals).where(eq(principals.username, expired.username!))).toEqual([]);
   });
 
   it("fills the public feed with living posts after skipping expired authors", async () => {

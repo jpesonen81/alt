@@ -1,4 +1,4 @@
-import { and, desc, eq, gt, isNull, lt, or, sql } from "drizzle-orm";
+import { and, desc, eq, gt, isNotNull, isNull, lt, lte, notInArray, or, sql } from "drizzle-orm";
 import { MAX_ENTRY_LIST_LIMIT } from "../lib/entryLimits";
 import { isoTimestamp } from "../lib/ids";
 import type { LibSQLDatabase } from "drizzle-orm/libsql";
@@ -180,6 +180,14 @@ export async function getPublicPost(
   return post;
 }
 
+function expiredDisposableOwnerCondition(now: string) {
+  return and(
+    notInArray(principals.kind, ["linked", "clerk"]),
+    isNotNull(principals.expiresAt),
+    lte(principals.expiresAt, now),
+  )!;
+}
+
 export async function getRandomPublicPost(
   db: EntryDatabase,
   now = isoTimestamp(),
@@ -189,6 +197,20 @@ export async function getRandomPublicPost(
     .from(entries)
     .innerJoin(principals, eq(entries.ownerPrincipalId, principals.id))
     .where(and(eq(entries.visibility, "public"), livingOwnerCondition(now)))
+    .orderBy(sql`random()`)
+    .limit(1);
+  return post;
+}
+
+export async function getRandomExpiredPublicPost(
+  db: EntryDatabase,
+  now = isoTimestamp(),
+): Promise<PublicPostRecord | undefined> {
+  const [post] = await db
+    .select(publicPostColumns)
+    .from(entries)
+    .innerJoin(principals, eq(entries.ownerPrincipalId, principals.id))
+    .where(and(eq(entries.visibility, "public"), expiredDisposableOwnerCondition(now)))
     .orderBy(sql`random()`)
     .limit(1);
   return post;

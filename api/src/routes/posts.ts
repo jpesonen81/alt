@@ -8,6 +8,7 @@ import {
 } from "../db/attachments";
 import {
   getPublicPost,
+  getRandomExpiredPublicPost,
   getRandomPublicPost,
   listPublicPosts,
   publicPostCursor,
@@ -172,6 +173,8 @@ postRoutes.get("/", async (c) => {
 postRoutes.get("/random", async (c) => {
   const { payload, burned } = await withDb(getEnv(c.env), async (db) => {
     const corpses: BurnedPrincipal[] = [];
+    const expired = await livingPublicPost(db, await getRandomExpiredPublicPost(db));
+    if (expired.burned) corpses.push(expired.burned);
     const found = await livingPublicPost(db, await getRandomPublicPost(db));
     if (found.burned) corpses.push(found.burned);
     if (!found.post) return { payload: null, burned: corpses };

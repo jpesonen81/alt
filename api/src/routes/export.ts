@@ -3,7 +3,12 @@ import { withDb } from "../db";
 import { groupAttachmentsByEntry, listAttachmentsForEntries } from "../db/attachments";
 import { listAllEntriesForUser } from "../db/entries";
 import { createBlobStore, type StoredBlob } from "../lib/blob";
-import { buildDiaryArchive, projectExportEntry } from "../lib/diaryArchive";
+import {
+  assertDiaryArchiveWithinLimit,
+  buildDiaryArchive,
+  MAX_EXPORT_ARCHIVE_BYTES,
+  projectExportEntry,
+} from "../lib/diaryArchive";
 import { getEnv, type EnvBindings } from "../lib/env";
 import { AppError } from "../lib/errors";
 import { isoTimestamp } from "../lib/ids";
@@ -14,6 +19,19 @@ export const exportRoutes = new Hono<{ Bindings: EnvBindings; Variables: AuthVar
 
 async function readBlobBytes(stored: StoredBlob): Promise<Uint8Array> {
   return new Uint8Array(await new Response(stored.body).arrayBuffer());
+}
+
+function zipResponseBody(archive: Uint8Array): ArrayBuffer {
+  if (
+    archive.byteOffset === 0 &&
+    archive.byteLength === archive.buffer.byteLength &&
+    archive.buffer instanceof ArrayBuffer
+  ) {
+    return archive.buffer;
+  }
+  const body = new ArrayBuffer(archive.byteLength);
+  new Uint8Array(body).set(archive);
+  return body;
 }
 
 exportRoutes.get("/", async (c) => {
@@ -33,9 +51,15 @@ exportRoutes.get("/", async (c) => {
     projectExportEntry(entry, grouped.get(entry.id) ?? []),
   );
 
+  assertDiaryArchiveWithinLimit(
+    projected,
+    new Map(owned.attachments.map((attachment) => [attachment.id, attachment.byteSize])),
+  );
+
   const images = new Map<string, Uint8Array>();
   if (owned.attachments.length > 0) {
     const blob = createBlobStore(env);
+    let loaded = 0;
     for (const attachment of owned.attachments) {
       let stored: StoredBlob | null;
       try {
@@ -50,18 +74,25 @@ exportRoutes.get("/", async (c) => {
         logApi("warn", "export_blob_missing", {});
         throw new AppError(404, "not_found", "Image not found.");
       }
-      images.set(attachment.id, await readBlobBytes(stored));
+      const bytes = await readBlobBytes(stored);
+      loaded += bytes.byteLength;
+      if (loaded > MAX_EXPORT_ARCHIVE_BYTES) {
+        throw new AppError(413, "payload_too_large", "Diary archive is too large to download.");
+      }
+      images.set(attachment.id, bytes);
     }
+    assertDiaryArchiveWithinLimit(
+      projected,
+      new Map([...images].map(([id, image]) => [id, image.byteLength])),
+    );
   }
 
   const archive = buildDiaryArchive(projected, images);
   const filename = `munjuttu-diary-${isoTimestamp().slice(0, 10)}.zip`;
-  const body = new ArrayBuffer(archive.byteLength);
-  new Uint8Array(body).set(archive);
   c.header("Content-Type", "application/zip");
   c.header("Content-Disposition", `attachment; filename="${filename}"`);
   c.header("Cache-Control", "private, no-store");
-  return c.body(body);
+  return c.body(zipResponseBody(archive));
 });
 
 exportRoutes.all("/", (c) => {

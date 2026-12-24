@@ -202,7 +202,7 @@ func wsHandler(cfg *config.Config, verifier *auth.Verifier, guests auth.GuestLoo
 		connCtx, cancel := context.WithCancel(r.Context())
 		defer cancel()
 
-		go keepalive(connCtx, h, conn, cancel)
+		go keepalive(connCtx, h, conn, cancel, token, verifier, guests)
 
 		for {
 			if _, _, err := conn.Read(connCtx); err != nil {
@@ -212,7 +212,18 @@ func wsHandler(cfg *config.Config, verifier *auth.Verifier, guests auth.GuestLoo
 	}
 }
 
-func keepalive(ctx context.Context, h *hub.Hub, conn *websocket.Conn, cancel context.CancelFunc) {
+// recheckSocketAuth re-validates a disposable token after upgrade. Clerk JWTs
+// are left to expire and reconnect; Turso lookup failures are returned so the
+// caller can keep the socket instead of dropping everyone during an outage.
+func recheckSocketAuth(ctx context.Context, token string, verifier *auth.Verifier, guests auth.GuestLookup) error {
+	if !auth.IsGuestToken(token) {
+		return nil
+	}
+	_, err := authenticateSocket(ctx, token, verifier, guests)
+	return err
+}
+
+func keepalive(ctx context.Context, h *hub.Hub, conn *websocket.Conn, cancel context.CancelFunc, token string, verifier *auth.Verifier, guests auth.GuestLookup) {
 	ticker := time.NewTicker(pingInterval)
 	defer ticker.Stop()
 
@@ -221,6 +232,16 @@ func keepalive(ctx context.Context, h *hub.Hub, conn *websocket.Conn, cancel con
 		case <-ctx.Done():
 			return
 		case <-ticker.C:
+			if err := recheckSocketAuth(ctx, token, verifier, guests); err != nil {
+				if errors.Is(err, errSessionStore) {
+					observe.LogWarnReason(ctx, "ws_session_recheck_failed", "session_lookup_failed")
+				} else {
+					observe.LogWarnReason(ctx, "ws_auth_rejected", "session_invalid")
+					cancel()
+					_ = conn.Close(websocket.StatusPolicyViolation, "unauthorized")
+					return
+				}
+			}
 			pingCtx, pingCancel := context.WithTimeout(ctx, pingTimeout)
 			err := h.Ping(pingCtx, conn)
 			pingCancel()

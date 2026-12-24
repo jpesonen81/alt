@@ -67,7 +67,7 @@ If `target_user_id` is empty, the event is broadcast to every connected client. 
 
 ## Keepalive
 
-After a signed-in socket connects, the gateway sends a WebSocket ping every 30 seconds and waits up to 10 seconds for the pong. Writes use a 5 second timeout. The browser answers ping control frames automatically. The frontend client in [`../frontend/src/lib/realtime.ts`](../frontend/src/lib/realtime.ts) reconnects after a close, presenting a Clerk JWT or a disposable session token.
+After a signed-in socket connects, the gateway sends a WebSocket ping every 30 seconds and waits up to 10 seconds for the pong. Before each ping it re-looks up a disposable `mnj_anon_` token in Turso; a revoked or expired session closes the socket. A Turso lookup failure is logged and the connection stays up. Clerk JWTs are not re-checked on ping. Writes use a 5 second timeout. The browser answers ping control frames automatically. The frontend client in [`../frontend/src/lib/realtime.ts`](../frontend/src/lib/realtime.ts) reconnects after a close, presenting a Clerk JWT or a disposable session token.
 
 ## Publish from a Cloudflare Worker
 

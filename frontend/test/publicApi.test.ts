@@ -27,8 +27,12 @@ describe("public feed and disposable registration clients", () => {
     await expect(short.registerDisposableSession("tiny_pw", "x")).resolves.toMatchObject({ username: "tiny_pw" });
     await expect(short.loginDisposableSession("tiny_pw", "x")).resolves.toMatchObject({ username: "tiny_pw" });
     const empty = createMockApiClient({ latencyMs: 0, seed: false, storageKey: "munjuttu.mock.empty-password" });
-    await expect(empty.registerDisposableSession("empty_pw", "")).resolves.toMatchObject({ username: "empty_pw" });
-    await expect(empty.loginDisposableSession("empty_pw", "")).resolves.toMatchObject({ username: "empty_pw" });
+    const emptyRegistered = await empty.registerDisposableSession("empty_pw", "");
+    expect(emptyRegistered).toMatchObject({ username: "empty_pw" });
+    expect(emptyRegistered).not.toHaveProperty("password");
+    await expect(empty.loginDisposableSession("empty_pw", "")).rejects.toMatchObject({
+      code: "unauthorized",
+    });
   });
 
   it("burns an expired mock disposable account before listing public posts", async () => {

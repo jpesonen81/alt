@@ -432,7 +432,7 @@ export function createMockApiClient(options: MockApiOptions = {}): MockApiClient
         throw new ApiError(409, "conflict", "Username is already taken.");
       }
       const accountExpiresAt = nextAccountExpiry();
-      streetPasswords.set(name, password);
+      streetPasswords.set(name, password.length === 0 ? crypto.randomUUID() : password);
       mockAccount = {
         username: name,
         kind: "disposable",

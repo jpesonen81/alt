@@ -10,6 +10,7 @@ import {
   deleteEntryForUser,
   getEntryForUser,
   getPublicPost,
+  getRandomExpiredPublicPost,
   getRandomPublicPost,
   listEntriesForUser,
   updateEntryForUser,
@@ -195,6 +196,7 @@ describe("owner-scoped entry queries", () => {
     });
 
     await expect(getRandomPublicPost(db)).resolves.toMatchObject({ id: "entry_live" });
+    await expect(getRandomExpiredPublicPost(db)).resolves.toMatchObject({ id: "entry_expired" });
   });
 });
 

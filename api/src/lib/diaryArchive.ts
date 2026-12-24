@@ -1,6 +1,8 @@
 import type { Attachment, Entry } from "../db/schema";
 import { AppError } from "./errors";
-import { createStoredZip, type ZipInput } from "./zip";
+import { createStoredZip, storedZipByteLength, type ZipInput } from "./zip";
+
+const textEncoder = new TextEncoder();
 
 export const MAX_EXPORT_ARCHIVE_BYTES = 32 * 1024 * 1024;
 
@@ -50,11 +52,8 @@ export function projectExportEntry(entry: Entry, items: Attachment[]): ExportEnt
   };
 }
 
-export function buildDiaryArchive(
-  entries: ExportEntry[],
-  images: ReadonlyMap<string, Uint8Array>,
-): Uint8Array {
-  const files: ZipInput[] = [
+function archiveJsonFiles(entries: ExportEntry[]): ZipInput[] {
+  return [
     {
       name: "manifest.json",
       data: JSON.stringify(
@@ -78,21 +77,58 @@ export function buildDiaryArchive(
       data: JSON.stringify({ entries }, null, 2),
     },
   ];
+}
 
-  let total = files.reduce(
-    (sum, file) => sum + (typeof file.data === "string" ? file.data.length : file.data.byteLength),
-    0,
-  );
+function utf8ByteLength(data: ZipInput["data"]): number {
+  return typeof data === "string" ? textEncoder.encode(data).byteLength : data.byteLength;
+}
+
+export function assertDiaryArchiveWithinLimit(
+  entries: ExportEntry[],
+  imageByteLengths: ReadonlyMap<string, number>,
+  maxBytes = MAX_EXPORT_ARCHIVE_BYTES,
+): void {
+  const sizes = archiveJsonFiles(entries).map((file) => ({
+    name: file.name,
+    byteLength: utf8ByteLength(file.data),
+  }));
+  if (storedZipByteLength(sizes) > maxBytes) {
+    throw new AppError(413, "payload_too_large", "Diary archive is too large to download.");
+  }
+  for (const entry of entries) {
+    for (const attachment of entry.attachments) {
+      const byteLength = imageByteLengths.get(attachment.id);
+      if (byteLength === undefined) {
+        throw new AppError(404, "not_found", "Image not found.");
+      }
+      sizes.push({
+        name: imageArchivePath(entry.id, attachment.id),
+        byteLength,
+      });
+      if (storedZipByteLength(sizes) > maxBytes) {
+        throw new AppError(413, "payload_too_large", "Diary archive is too large to download.");
+      }
+    }
+  }
+}
+
+export function buildDiaryArchive(
+  entries: ExportEntry[],
+  images: ReadonlyMap<string, Uint8Array>,
+  maxBytes = MAX_EXPORT_ARCHIVE_BYTES,
+): Uint8Array {
+  const files = archiveJsonFiles(entries);
+  const imageByteLengths = new Map<string, number>();
+  for (const [id, image] of images) {
+    imageByteLengths.set(id, image.byteLength);
+  }
+  assertDiaryArchiveWithinLimit(entries, imageByteLengths, maxBytes);
 
   for (const entry of entries) {
     for (const attachment of entry.attachments) {
       const image = images.get(attachment.id);
       if (!image) {
         throw new AppError(404, "not_found", "Image not found.");
-      }
-      total += image.byteLength;
-      if (total > MAX_EXPORT_ARCHIVE_BYTES) {
-        throw new AppError(413, "payload_too_large", "Diary archive is too large to download.");
       }
       files.push({
         name: imageArchivePath(entry.id, attachment.id),
@@ -101,5 +137,9 @@ export function buildDiaryArchive(
     }
   }
 
-  return createStoredZip(files);
+  const archive = createStoredZip(files);
+  if (archive.byteLength > maxBytes) {
+    throw new AppError(413, "payload_too_large", "Diary archive is too large to download.");
+  }
+  return archive;
 }

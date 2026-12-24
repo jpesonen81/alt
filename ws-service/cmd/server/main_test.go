@@ -150,3 +150,36 @@ func TestAuthenticateSocketClerkJWTDoesNotUseGuestLookup(t *testing.T) {
 		t.Fatalf("guest lookup ran with %q", guests.token)
 	}
 }
+
+func TestRecheckSocketAuthSkipsClerkTokens(t *testing.T) {
+	guests := &fakeGuestLookup{userID: "should-not-run"}
+	if err := recheckSocketAuth(context.Background(), "eyJhbGciOiJIUzI1NiJ9.e30.sig", auth.NewVerifier("sk_test_dummy"), guests); err != nil {
+		t.Fatalf("err = %v", err)
+	}
+	if guests.token != "" {
+		t.Fatalf("guest lookup ran with %q", guests.token)
+	}
+}
+
+func TestRecheckSocketAuthRejectsRevokedGuest(t *testing.T) {
+	guests := &fakeGuestLookup{err: db.ErrInvalidSession}
+	err := recheckSocketAuth(context.Background(), "mnj_anon_abc", auth.NewVerifier("sk_test_dummy"), guests)
+	if !errors.Is(err, errUnauthorized) {
+		t.Fatalf("err = %v, want unauthorized", err)
+	}
+}
+
+func TestRecheckSocketAuthKeepsStoreFailuresDistinct(t *testing.T) {
+	guests := &fakeGuestLookup{err: errors.New("turso down")}
+	err := recheckSocketAuth(context.Background(), "mnj_anon_abc", auth.NewVerifier("sk_test_dummy"), guests)
+	if !errors.Is(err, errSessionStore) {
+		t.Fatalf("err = %v, want session store", err)
+	}
+}
+
+func TestRecheckSocketAuthAcceptsLivingGuest(t *testing.T) {
+	guests := &fakeGuestLookup{userID: "prin_1"}
+	if err := recheckSocketAuth(context.Background(), "mnj_anon_abc", auth.NewVerifier("sk_test_dummy"), guests); err != nil {
+		t.Fatal(err)
+	}
+}

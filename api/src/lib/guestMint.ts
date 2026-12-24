@@ -53,23 +53,9 @@ export async function assertStreetLoginAllowed(
   });
 }
 
-export async function recordStreetLoginFailure(
-  envBindings: EnvBindings,
-  clientIp: string,
-  username: string,
-): Promise<void> {
-  const env = getEnv(envBindings);
-  if (!hasRedisConfig(env) && env.APP_ENV === "test") return;
-  await assertLimit(
-    envBindings,
-    `disposable-login-fail:${await hashToken(`${username}\0${clientIp || "unknown"}`)}`,
-    STREET_LOGIN_USERNAME_LIMIT,
-    {
-      unavailable: "Disposable login is temporarily unavailable.",
-      limited: "Too many sign-in attempts. Try again later.",
-      span: "redis.disposable_login",
-      log: "disposable_login_limit_failed",
-    },
+function streetLoginFailureKey(clientIp: string, username: string): Promise<string> {
+  return hashToken(`${username}\0${clientIp || "unknown"}`).then(
+    (digest) => `disposable-login-fail:${digest}`,
   );
 }
 
@@ -78,25 +64,28 @@ export async function assertStreetLoginFailureAllowed(
   clientIp: string,
   username: string,
 ): Promise<void> {
-  const env = getEnv(envBindings);
-  if (!hasRedisConfig(env) && env.APP_ENV === "test") return;
-  const copy = {
+  await assertLimit(envBindings, await streetLoginFailureKey(clientIp, username), STREET_LOGIN_USERNAME_LIMIT, {
     unavailable: "Disposable login is temporarily unavailable.",
     limited: "Too many sign-in attempts. Try again later.",
     span: "redis.disposable_login",
     log: "disposable_login_limit_failed",
-  };
-  if (!hasRedisConfig(env)) {
-    throw new AppError(503, "internal_error", copy.unavailable);
-  }
-  const key = `disposable-login-fail:${await hashToken(`${username}\0${clientIp || "unknown"}`)}`;
-  const count = await readLimit(env, key, copy.span, copy.log);
-  if (count === undefined) {
-    throw new AppError(503, "internal_error", copy.unavailable);
-  }
-  if (count >= STREET_LOGIN_USERNAME_LIMIT) {
-    throw new AppError(429, "rate_limited", copy.limited);
-  }
+  });
+}
+
+/** Drop the reservation from a successful login so successes do not consume the failure cap. */
+export async function releaseStreetLoginFailure(
+  envBindings: EnvBindings,
+  clientIp: string,
+  username: string,
+): Promise<void> {
+  const env = getEnv(envBindings);
+  if (!hasRedisConfig(env)) return;
+  await decrementLimit(
+    env,
+    await streetLoginFailureKey(clientIp, username),
+    "redis.disposable_login",
+    "disposable_login_limit_failed",
+  );
 }
 
 async function assertLimit(
@@ -138,23 +127,15 @@ async function incrementLimit(
   );
 }
 
-async function readLimit(
+async function decrementLimit(
   env: AppEnv,
   key: string,
   span: string,
   log: string,
 ): Promise<number | undefined> {
-  return redisPipeline(env, [["GET", key]], span, log, parseRedisCount);
-}
-
-function parseRedisCount(result: unknown): number | undefined {
-  if (result === null || result === undefined) return 0;
-  if (typeof result === "number" && Number.isFinite(result)) return result;
-  if (typeof result === "string") {
-    const parsed = Number.parseInt(result, 10);
-    return Number.isFinite(parsed) ? parsed : 0;
-  }
-  return 0;
+  return redisPipeline(env, [["DECR", key]], span, log, (count) =>
+    typeof count === "number" ? count : undefined,
+  );
 }
 
 async function redisPipeline(

@@ -14,7 +14,9 @@ vi.mock("../src/db", () => ({
 import { verifyToken } from "@clerk/backend";
 import app from "../src/index";
 import { withDb, type AppDatabase } from "../src/db";
+import { attachments } from "../src/db/schema";
 import { resetTestBlobStore } from "../src/lib/blob";
+import { MAX_EXPORT_ARCHIVE_BYTES } from "../src/lib/diaryArchive";
 
 const ENV = {
   APP_ENV: "test",
@@ -162,5 +164,28 @@ describe("GET /api/export", () => {
     const response = await jsonRequest("POST", "/api/export");
     expect(response.status).toBe(405);
     expect(((await response.json()) as ErrorResponse).error.code).toBe("method_not_allowed");
+  });
+
+  it("rejects an oversized diary before reading blobs", async () => {
+    const created = await jsonRequest("POST", "/api/entries", "user_1", {
+      title: "Huge",
+      body: "Too many images",
+    });
+    expect(created.status).toBe(201);
+    const entry = (await created.json()) as EntryResponse;
+    await db.insert(attachments).values({
+      id: "attachment_huge",
+      ownerPrincipalId: "user_1",
+      entryId: entry.id,
+      blobKey: "missing-on-purpose",
+      fileName: "huge.webp",
+      mediaType: "image/webp",
+      byteSize: MAX_EXPORT_ARCHIVE_BYTES + 1,
+      createdAt: "2026-01-01T00:00:00.000Z",
+    });
+
+    const response = await jsonRequest("GET", "/api/export");
+    expect(response.status).toBe(413);
+    expect(((await response.json()) as ErrorResponse).error.code).toBe("payload_too_large");
   });
 });

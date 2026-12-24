@@ -15,7 +15,7 @@ import {
   assertStreetLoginAllowed,
   assertStreetLoginFailureAllowed,
   assertStreetMintAllowed,
-  recordStreetLoginFailure,
+  releaseStreetLoginFailure,
   streetClientIp,
 } from "../lib/guestMint";
 import { hashToken, isGuestToken } from "../lib/guestToken";
@@ -149,9 +149,9 @@ async function loginDisposable(c: {
     const created = await withDb(env, (db) => loginDisposableSession(db, username, password));
     if (!created.ok) {
       await scheduleBurnCleanup(c, c.env, created.burned);
-      await recordStreetLoginFailure(env, ip, username);
       throw new AppError(401, "unauthorized", INVALID_STREET_LOGIN);
     }
+    await releaseStreetLoginFailure(env, ip, username);
     return c.json(
       {
         token: created.session.token,

@@ -29,16 +29,32 @@ export async function listAttachmentsForEntry(
     .orderBy(asc(attachments.createdAt), asc(attachments.id));
 }
 
+/** SQLite host-parameter budget is ~32k; stay well under that per statement. */
+export const ATTACHMENT_IN_QUERY_LIMIT = 500;
+
 export async function listAttachmentsForEntries(
   db: EntryDatabase,
   entryIds: string[],
 ): Promise<Attachment[]> {
   if (entryIds.length === 0) return [];
-  return db
-    .select()
-    .from(attachments)
-    .where(inArray(attachments.entryId, entryIds))
-    .orderBy(asc(attachments.createdAt), asc(attachments.id));
+  const items: Attachment[] = [];
+  for (let offset = 0; offset < entryIds.length; offset += ATTACHMENT_IN_QUERY_LIMIT) {
+    const chunk = entryIds.slice(offset, offset + ATTACHMENT_IN_QUERY_LIMIT);
+    items.push(
+      ...(await db
+        .select()
+        .from(attachments)
+        .where(inArray(attachments.entryId, chunk))
+        .orderBy(asc(attachments.createdAt), asc(attachments.id))),
+    );
+  }
+  if (entryIds.length <= ATTACHMENT_IN_QUERY_LIMIT) return items;
+  items.sort((left, right) => {
+    if (left.createdAt !== right.createdAt) return left.createdAt < right.createdAt ? -1 : 1;
+    if (left.id === right.id) return 0;
+    return left.id < right.id ? -1 : 1;
+  });
+  return items;
 }
 
 export async function countAttachmentsForEntry(
