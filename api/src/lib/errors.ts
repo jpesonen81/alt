@@ -2,11 +2,13 @@ import type { ContentfulStatusCode } from "hono/utils/http-status";
 
 export type ErrorCode =
   | "bad_request"
+  | "validation_error"
   | "unauthorized"
   | "forbidden"
   | "not_found"
   | "conflict"
   | "rate_limited"
+  | "payload_too_large"
   | "internal_error"
   | "method_not_allowed"
   | "not_implemented";

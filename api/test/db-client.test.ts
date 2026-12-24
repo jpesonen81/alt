@@ -62,16 +62,44 @@ describe("database client lifecycle", () => {
   it("checks Turso connectivity and closes the client", async () => {
     const client = mockClient();
 
-    await expect(checkTursoConnection(ENV)).resolves.toBe(true);
+    await expect(checkTursoConnection(ENV, "req_ready")).resolves.toBe(true);
     expect(client.execute).toHaveBeenCalledWith("SELECT 1");
     expect(client.close).toHaveBeenCalledOnce();
+    expect(createClient).toHaveBeenCalledWith(
+      expect.objectContaining({ fetch: expect.any(Function) }),
+    );
   });
 
   it("reports failed Turso connectivity without leaking the error", async () => {
     const client = mockClient();
-    client.execute.mockRejectedValueOnce(new Error("provider details"));
+    const error = Object.assign(new Error("provider details"), { code: "ECONNREFUSED" });
+    client.execute.mockRejectedValueOnce(error);
+    const consoleError = vi.spyOn(console, "error").mockImplementation(() => undefined);
 
-    await expect(checkTursoConnection(ENV)).resolves.toBe(false);
-    expect(client.close).toHaveBeenCalledOnce();
+    try {
+      await expect(checkTursoConnection(ENV, "req_ready")).resolves.toBe(false);
+      expect(client.close).toHaveBeenCalledOnce();
+      expect(consoleError).toHaveBeenCalledOnce();
+      const logged = JSON.parse(String(consoleError.mock.calls[0]?.[0])) as Record<string, unknown>;
+      expect(logged).toMatchObject({
+        msg: "turso_readiness_failed",
+        requestId: "req_ready",
+        errorName: "Error",
+        errorCode: "ECONNREFUSED",
+      });
+      expect(JSON.stringify(logged)).not.toContain("provider details");
+    } finally {
+      consoleError.mockRestore();
+    }
+  });
+
+  it("normalizes a Turso URL without a scheme", async () => {
+    mockClient();
+
+    await withDb({ ...ENV, TURSO_DATABASE_URL: "example.turso.io" }, async () => undefined);
+    expect(createClient).toHaveBeenCalledWith({
+      url: "libsql://example.turso.io",
+      authToken: "token",
+    });
   });
 });

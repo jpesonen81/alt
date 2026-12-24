@@ -1,7 +1,7 @@
 # Munjuttu Backend Plan (Cloudflare Worker)
 
-> Status: draft implementation plan
-> Date: 2026-12-23
+> Status: draft implementation plan; milestones 1–4 implemented, Redis controls deferred
+> Date: 2026-12-24
 >
 > This plan covers the first serverless API for Munjuttu. It follows [`REQUIREMENTS.md`](./REQUIREMENTS.md) and the root architecture in [`../README.md`](../README.md). Unresolved product decisions remain marked **TBD**.
 
@@ -64,6 +64,9 @@ Required for initial entry API:
 - Clerk server verification config/secret required by the chosen Clerk backend verification method (for example `CLERK_SECRET_KEY` and/or issuer/JWKS settings)
 - `TURSO_DATABASE_URL`
 - `TURSO_AUTH_TOKEN`
+
+Required for Redis controls (milestone 5):
+
 - `UPSTASH_REDIS_REST_URL`
 - `UPSTASH_REDIS_REST_TOKEN`
 
@@ -76,18 +79,17 @@ TBD but should be configurable:
 - Rate-limit thresholds
 - Idempotency TTL
 - Cache TTL
-- Max title/body lengths
 - Allowed media MIME types
 - Max image/video/audio size (and duration policy if enforced)
 
 ## Common API behavior
 
 - **Authentication:** All `/api/*` routes require `Authorization: Bearer <Clerk token>`. Verify server-side and derive `clerk_user_id` from the verified identity only. Missing/invalid auth => `401`.
-- **Authorization/ownership:** Every data access is scoped by both record id and `clerk_user_id`. Cross-user access => `403` (per requirements); missing record => `404`.
+- **Authorization/ownership:** Entry content and mutations are scoped by both record id and `clerk_user_id`. Cross-user access => `403`; missing record => `404`. A minimal owner-ID existence check is used only to distinguish those errors.
 - **No client-owned identity:** Ignore/reject any client-supplied owner/user id for protected resources.
 - **CORS:** Allow only configured origins; handle `OPTIONS` preflight.
 - **Response format:** JSON responses. Errors use a stable shape, e.g. `{ "error": { "code": "validation_error", "message": "...", "details": ... } }`.
-- **Validation:** Reject malformed or oversized payloads. Initial rule: non-empty `title` and `body`; `mood` optional. Exact limits TBD.
+- **Validation:** Reject malformed payloads. `title` and `body` are non-empty and limited to 100 and 2,000 characters respectively; optional `mood` is limited to 50 characters. JSON request bodies are capped at 16 KiB with `413 payload_too_large`. The list endpoint defaults to 20 items with a maximum of 100; cursor pagination is not implemented.
 - **Logging:** Structured logs with request id, route, status, latency, and safe user identifier handling. Do not log secrets, auth tokens, cookies, or entry bodies.
 - **Security:** Parameterized SQL only; no provider secrets in browser; no internal provider/stack details in responses.
 
@@ -125,50 +127,44 @@ CREATE INDEX IF NOT EXISTS idx_entries_user_created_at
 
 - Auth required.
 - Returns current user's entries in descending `created_at` order.
-- Query params: `limit` (small fixed/default cap) and optional `cursor` (future-friendly; fixed limit is acceptable for POC).
-- Redis cache key (best-effort): `cache:entries:{clerkUserId}:v1:{limit}:{cursor|first}` with short TTL (30-60s, TBD).
-- Cache miss: query Turso, then set cache.
-- Response: `{ "items": [ ... ], "nextCursor": null | string }`.
+- Query params: `limit` (default 20, maximum 100). `cursor` is rejected until pagination is implemented.
+- Response: `{ "items": [ ... ], "nextCursor": null }`.
+- Redis caching is deferred to milestone 5.
 
 #### `POST /api/entries`
 
-- Auth required + write rate limit.
-- Requires `Idempotency-Key` header.
-- Redis idempotency record: `idem:{clerkUserId}:{key}` containing request hash + stored response, TTL TBD (e.g. 24h).
-  - Same key + same payload => replay stored response.
-  - Same key + different payload => `409`.
-- Validate `title`, `body`, optional `mood`.
-- Generate `id`, `created_at`, `updated_at` (ISO-8601 UTC).
+- Auth required. Redis rate limiting and idempotency are deferred to milestone 5.
+- Validate `title`, `body`, optional `mood`; reject unknown fields, including client-supplied owner IDs.
+- Generate `id` with `crypto.randomUUID()` and `created_at`, `updated_at` (ISO-8601 UTC).
 - Insert into Turso.
-- Best-effort invalidate recent-list cache for the user.
-- Response: `201` with created entry.
+- Response: `201` with the created entry object.
 
 #### `GET /api/entries/:id`
 
 - Auth required.
 - Fetch by `id AND clerk_user_id`.
-- Response: `200` with entry, or `404`.
+- Response: `200` with the entry object; cross-user access => `403`, missing record => `404`.
 
 #### `PATCH /api/entries/:id`
 
-- Auth required + write rate limit.
+- Auth required. Redis rate limiting is deferred to milestone 5.
 - Partial update body accepts any of `title`, `body`, `mood`.
-- Validate only provided fields; reject empty patch and reject blank `title`/`body`.
+- Validate only provided fields; reject empty patch, unknown fields, and blank `title`/`body`.
 - Update row and set `updated_at`.
-- Best-effort invalidate recent-list cache for the user.
-- Response: `200` with updated entry.
+- Response: `200` with the updated entry object; cross-user access => `403`, missing record => `404`.
+- Redis cache invalidation is deferred to milestone 5.
 
 #### `DELETE /api/entries/:id`
 
-- Auth required + write rate limit.
+- Auth required. Redis rate limiting is deferred to milestone 5.
 - Delete by `id AND clerk_user_id`.
-- Best-effort invalidate recent-list cache for the user.
 - When attachments exist later: remove or schedule removal of owned Blob objects and metadata.
-- Response: `204`.
+- Response: `204`; cross-user access => `403`, missing record => `404`.
+- Redis cache invalidation is deferred to milestone 5.
 
 ## Redis role (ephemeral / best-effort)
 
-Redis is not authoritative for diary records.
+Redis controls are deferred to milestone 5 and are not used by the current Entries CRUD routes. Redis is not authoritative for diary records.
 
 - **Rate limiting:** per-user + route-group counters, e.g. `rl:{clerkUserId}:{group}`. Exceeded => `429` with clear retry signal.
 - **Idempotency:** create-entry request dedupe record with TTL.
@@ -182,7 +178,7 @@ Failure policy:
 
 ## Attachments/media plan (deferred implementation)
 
-Do not implement attachment routes/upload flow in the initial backend milestone. Implement entry CRUD, auth, Turso, and Redis controls first.
+Do not implement attachment routes/upload flow in the initial backend milestone. Implement entry CRUD and auth/Turso first; Redis controls are milestone 5.
 
 ### Planned later design (worker-proxied, private)
 
@@ -233,8 +229,8 @@ Planned constraints:
 1. **Scaffold `api/`** - Hono + `cf` CLI + TypeScript, env validation, CORS/error/request-id middleware, health routes.
 2. **Auth middleware** - Clerk server verification, derive `clerk_user_id`, reject missing/invalid auth.
 3. **Drizzle + Turso data layer (implemented)** - schema definition (`db/schema.ts`), edge-safe client connection (`db/index.ts`), and owner-scoped queries (`db/entries.ts`).
-4. **Entries CRUD** - `GET/POST/GET/:id/PATCH/:id/DELETE/:id` with validation and ownership checks.
-5. **Redis controls** - rate limiting, create idempotency, recent-list cache/invalidation.
+4. **Entries CRUD (implemented)** - `GET/POST/GET/:id/PATCH/:id/DELETE/:id` with validation and ownership checks.
+5. **Redis controls (deferred)** - rate limiting, create idempotency, recent-list cache/invalidation.
 6. **Tests** - unit tests (validation, keys, ownership, idempotency) and Worker route tests with mocked dependencies; credential-gated integration smoke tests.
 7. **Frontend API wiring** - replace demo-only local flow with Clerk-token-backed entry CRUD calls.
 8. **Deferred: attachments** - worker-proxied private upload/list/download/delete, Blob/Turso consistency, cleanup, and tests.

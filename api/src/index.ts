@@ -6,6 +6,7 @@ import { requestContext } from "./middleware/requestContext";
 import { AppError, errorBody } from "./lib/errors";
 import type { EnvBindings } from "./lib/env";
 import { healthRoutes } from "./routes/health";
+import { entryRoutes } from "./routes/entries";
 
 export const app = new Hono<{ Bindings: EnvBindings; Variables: AuthVariables }>();
 
@@ -17,15 +18,17 @@ app.get("/", (c) => {
     name: "munjuttu-api",
     status: "ok",
     docs: "See api/README.md",
-    endpoints: ["/health/live", "/health/ready", "/api/entries (auth required, planned)"],
+    endpoints: ["/health/live", "/health/ready", "/api/entries (auth required)"],
   });
 });
 
 app.route("/", healthRoutes);
 
-// Milestone 2: Clerk auth is enforced for all /api/* routes.
-// Entry CRUD handlers come next (milestone 3/4).
+// Clerk auth is enforced for all /api/* routes before any route handler.
 app.use("/api/*", requireClerkAuth());
+app.route("/api/entries", entryRoutes);
+
+// Other API routes remain planned.
 app.all("/api/*", (c) => {
   // Auth has already passed (clerkUserId is set by middleware).
   throw new AppError(
@@ -54,7 +57,9 @@ app.onError((err, c) => {
       : status === 401 ? "unauthorized"
       : status === 403 ? "forbidden"
       : status === 404 ? "not_found"
+      : status === 405 ? "method_not_allowed"
       : status === 409 ? "conflict"
+      : status === 413 ? "payload_too_large"
       : status === 429 ? "rate_limited"
       : "internal_error";
     return c.json(errorBody(new AppError(status, code, err.message || "Request failed")), status);
