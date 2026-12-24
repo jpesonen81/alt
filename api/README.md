@@ -8,17 +8,18 @@ Implemented milestones:
 
 - **Milestone 1 (scaffold):** app structure, request-id logging, CORS, JSON errors, health endpoints.
 - **Milestone 2 (auth):** Clerk server-side token verification for all `/api/*` routes. The Worker verifies `Authorization: Bearer <token>` with Clerk and derives `clerkUserId` from the verified token (`sub`). Missing/invalid token => `401`.
+- **Milestone 3 (data layer):** Drizzle schema, edge-safe `@libsql/client` connection, owner-scoped entry queries, and Turso connectivity readiness.
 
 Current endpoints:
 
 - `GET /health/live` - liveness check
-- `GET /health/ready` - config/readiness check (Turso config required for `ready: true` in this milestone)
+- `GET /health/ready` - config and dependency readiness; Turso must be configured and reachable for `ready: true`
 - `GET /` - small JSON index
 - `ALL /api/*` - **auth required**; currently returns `501 not_implemented` after successful auth (entry CRUD is next)
 
 Planned next (see [`../project/BACKEND_PLAN.md`](../project/BACKEND_PLAN.md)):
 
-- Turso entry CRUD (`/api/entries`)
+- Entry CRUD (`/api/entries`) using the Drizzle data layer
 - Upstash Redis rate limiting, idempotency, recent-list cache
 - Deferred later: worker-proxied private media uploads to Upstash Blob
 
@@ -44,7 +45,7 @@ cd api
 cp .dev.vars.example .dev.vars
 ```
 
-2. For local manual auth testing, set `CLERK_SECRET_KEY` in `api/.dev.vars` (local-only; do not commit it). You can leave Turso/Upstash blank for this milestone. `cloudflare.config.ts` declares `CLERK_SECRET_KEY: bindings.secret()`, which is what makes `cf dev` load it from `.dev.vars`.
+2. Set `CLERK_SECRET_KEY` in `api/.dev.vars` for manual auth testing (local-only; do not commit it). Set `TURSO_DATABASE_URL` and `TURSO_AUTH_TOKEN` for database operations and a ready health check; `cf dev` warns while they are missing. Upstash can remain blank until the Redis milestone. `cloudflare.config.ts` declares these as `bindings.secret()`, which makes `cf dev` load them from `.dev.vars`.
 3. Start the Worker dev server:
 
 ```bash
@@ -64,7 +65,7 @@ curl -i http://localhost:8787/api/entries
 Expected:
 
 - `/health/live` => `200` with `{ "status": "ok" ... }`
-- `/health/ready` => `503` when Turso is not configured (this is intentional right now), with JSON showing which checks are configured
+- `/health/ready` => `503` when Turso is not configured or is unreachable, with JSON showing which checks are configured
 - `/api/entries` without token => `401` unauthorized
 - `/api/entries` with a valid Clerk token => `501` JSON error (`not_implemented`) after auth passes (until entry routes are built)
 
@@ -109,9 +110,9 @@ Deployed secrets (one-time login, then set secrets):
 cd api
 cf auth login
 cf workers secrets update CLERK_SECRET_KEY
-# Later milestones will add:
-# cf workers secrets update TURSO_DATABASE_URL
-# cf workers secrets update TURSO_AUTH_TOKEN
+cf workers secrets update TURSO_DATABASE_URL
+cf workers secrets update TURSO_AUTH_TOKEN
+# Later Redis milestone:
 # cf workers secrets update UPSTASH_REDIS_REST_URL
 # cf workers secrets update UPSTASH_REDIS_REST_TOKEN
 ```
@@ -186,6 +187,6 @@ Manual browser token alternative: sign in on the frontend, then run `await windo
 ## Notes
 
 - No provider secrets are hardcoded.
-- Redis/Turso/Blob are not called yet in this scaffold; readiness only reports config state.
-- `src/db/schema.sql` contains the planned Turso schema (entries now, attachments planned/deferred for worker-proxied private uploads).
+- Redis and Blob are not called yet; Turso is used by the data layer and readiness check.
+- `src/db/schema.sql` contains the Turso schema; `src/db/schema.ts` mirrors it in Drizzle, and `src/db/entries.ts` provides owner-scoped queries. Attachments remain deferred for worker-proxied private uploads.
 - Responses/errors are JSON; internal stack traces are not returned to clients.
