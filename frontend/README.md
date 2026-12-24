@@ -1,8 +1,8 @@
 # Munjuttu frontend
 
-Static browser-only diary for Munjuttu, built with SolidJS, TypeScript, and Vite. It deploys as static assets (Cloudflare static hosting). This directory has no server code and no provider secrets. Clerk session verification and durable diary data belong to the Worker API in `../api/`.
+Static browser-only diary for Munjuttu, built with SolidJS, TypeScript, and Vite. It deploys as Cloudflare Workers Static Assets. This directory has no server code and no provider secrets. Clerk session verification and durable diary data belong to the Worker API in [`../api/`](../api/). Realtime refresh uses the gateway in [`../ws-service/`](../ws-service/).
 
-This file is the product and implementation spec for `frontend/`.
+This file is the product and implementation spec for `frontend/`. The repo overview is [`../README.md`](../README.md).
 
 ## Product
 
@@ -13,25 +13,25 @@ Munjuttu is a quiet, private diary: fast to write in, easy to revisit, and expli
 3. **Small, honest POC.** A few polished flows over many half-finished features.
 4. **Clear boundaries.** A public post is a sanitized projection of an entry, never the raw private record.
 
-**MVP (chosen 2026-12-23): diary plus opt-in sharing.** The UI implements entry CRUD, visibility, shareable `/p/:id` links, Flashback, and Discover. The Cloudflare testing deploy talks to the Worker for private entry CRUD, visibility, and public post reads (see [API](#api)). When `VITE_WS_BASE_URL` is set, a signed-in Clerk session also opens the WebSocket gateway and refreshes the diary, Discover, and a matching `/p/:id` view after remote changes.
+The UI implements diary plus opt-in sharing: entry CRUD, visibility, shareable `/p/:id` links, Flashback, and Discover. The Cloudflare testing deploy talks to the Worker for private entry CRUD, visibility, and public post reads. When `VITE_WS_BASE_URL` is set, a signed-in Clerk session also opens the WebSocket gateway and refreshes the diary, Discover, and a matching `/p/:id` view after remote changes.
 
 ## Current behavior
 
-- **Mock API by default** (blank `VITE_API_BASE_URL`): create, edit, list, share, and delete against `src/lib/mockApi.ts`, seeded with three sample entries (one public). Data stays in `localStorage` and the UI labels it as mock.
+- **Mock API by default** (blank `VITE_API_BASE_URL`): create, edit, list, share, and delete against `src/lib/mockApi.ts`, seeded with three sample entries (one public). Data stays in `localStorage` and the UI labels it as mock. Mock mode opens no WebSocket.
 - **Diary:** chronological list, title, body, optional mood, private-by-default visibility, edit, and delete with confirmation.
 - **Sharing:** `Public` entries get a shareable `/p/:id` page (no sign-in, `noindex, nofollow`) and can appear in Discover. Public responses use a `PublicPost` projection.
 - **Flashback** picks a random personal entry. **Discover** picks a random public post.
 - **Without `VITE_CLERK_PUBLISHABLE_KEY`:** a valid email and non-empty password opens the local diary. Nothing is authenticated or sent.
 - **With `VITE_CLERK_PUBLISHABLE_KEY`:** Clerk's hosted sign-in (`@clerk/clerk-js`) opens the same diary. With `VITE_API_BASE_URL` set, protected requests send `Authorization: Bearer <Clerk token>`. With `VITE_WS_BASE_URL` also set, the signed-in diary reconnects to the gateway and refetches after `ENTRY_CHANGED` or `PUBLIC_POST_CHANGED`.
-- **Cloudflare testing deploy:** `https://munjuttu-frontend.munjuttu.workers.dev` uses Clerk and the Worker at `https://munjuttu-api.munjuttu.workers.dev`. Clerk login works there. GitHub sign-in was confirmed, and a signed-in session can list private entries from the Worker. Public visibility, Discover, and `/p/:id` are live on that deploy. The gateway is hosted at `https://munjuttu-ws.onrender.com`. The 2026-12-24 testing deploy includes that `VITE_WS_BASE_URL`, so a signed-in Clerk session can open the gateway. Signed-out pages stay request/response.
+- **Cloudflare testing deploy:** `https://munjuttu-frontend.munjuttu.workers.dev` uses Clerk, the Worker at `https://munjuttu-api.munjuttu.workers.dev`, and the gateway at `https://munjuttu-ws.onrender.com`. Clerk login works there. A signed-in session can list private entries from the Worker. Public visibility, Discover, and `/p/:id` are live. Signed-out pages stay request/response.
 
 ## Screens
 
 Sign-in gate, entries home, create/edit form, Flashback, Discover, and `/p/:id` all live in `src/App.tsx` and `src/PublicPostView.tsx`. There is no separate entry-detail route; the list shows the body and hosts inline edit.
 
-- **Sign-in.** Clerk when the publishable key is set; otherwise the demo email/password form. Mock mode is labeled so browser-local entries are not mistaken for synced ones. The Clerk development instance offers email code plus GitHub, GitLab, and Google. GitHub sign-in works on the Cloudflare testing deploy. Google uses Clerk's shared development OAuth credentials and can be rejected by Google in automated or embedded browsers.
+- **Sign-in.** Clerk when the publishable key is set; otherwise the demo email/password form. Mock mode is labeled so browser-local entries are not mistaken for synced ones. The Clerk development instance offers email code plus GitHub, GitLab, and Google. Google uses Clerk's shared development OAuth credentials and can be rejected by Google in automated or embedded browsers.
 - **Entries home.** Newest `created_at` first. Each row shows title, date, body, mood, and a Private/Public badge. Actions: new entry, refresh, edit, delete (confirm), and for public entries share-link copy and view. Loading, empty, and error states use `role="status"` or `role="alert"`.
-- **Editor.** Title and body required. Mood optional, free text, max 40 characters. Title max 100, body max 2 000, matching the Worker. Visibility defaults to Private, with copy that Public entries are readable by link and can appear in Discover. Submit stays disabled while saving. Create sends an `Idempotency-Key`. After a successful save, the diary shows a confirmation and scrolls back to the saved entry.
+- **Editor.** Title and body required. Mood optional, free text. The editor caps title at 100 characters, body at 2,000, and mood at 40. The Worker accepts moods up to 50 characters. Visibility defaults to Private, with copy that Public entries are readable by link and can appear in Discover. Submit stays disabled while saving. Create sends an `Idempotency-Key`. After a successful save, the diary shows a confirmation and scrolls back to the saved entry.
 - **Flashback.** One of the signed-in user's entries, skipping the previous pick when more than one exists. Empty state asks the user to write a first entry.
 - **Discover.** One public post. Empty state when none exist. Shows title, body, mood, and publication date. No comments.
 - **`/p/:id`.** Public post without a Clerk session, `noindex, nofollow`, and a path back home. Missing or unpublished posts get a calm not-found message.
@@ -96,10 +96,14 @@ The Worker client maps the live API:
 - Create and patch send `title`, `body`, `mood`, and `visibility`.
 - Responses use camelCase fields including `visibility` and `publishedAt`. The client maps them to the UI `Entry` shape and drops `clerkUserId`.
 - Public posts come from unauthenticated `GET /api/posts/:id` and `GET /api/posts/random`. Those responses are a `PublicPost` allowlist.
-- Flashback picks from `GET /api/entries`.
+- The diary list calls `GET /api/entries` with no `limit`, so the Worker default of 20 applies. Flashback picks from `GET /api/entries?limit=100`.
 - `Idempotency-Key` is sent and ignored by the Worker.
-- List defaults to 20 items (max 100). The client does not send `cursor`.
+- The client does not send `cursor`.
 - A signed-in Clerk session on the testing deploy can list entries from the Worker.
+
+### Realtime
+
+`src/lib/realtime.ts` opens `GET /ws?token=<Clerk JWT>` on `VITE_WS_BASE_URL` when the API URL, gateway URL, and Clerk publishable key are all set and a Clerk user is signed in. The client reconnects with backoff up to 15 seconds. `ENTRY_CHANGED` reloads the diary. `PUBLIC_POST_CHANGED` refreshes Discover and a matching `/p/:id` view. The gateway sends WebSocket ping frames; the browser answers them. Signed-out `/p/:id` stays request/response.
 
 ### Mock
 
@@ -117,7 +121,7 @@ Copy `frontend/.env.example` to `frontend/.env.local`:
 | --- | --- |
 | `VITE_CLERK_PUBLISHABLE_KEY` | Clerk publishable key (`pk_test_...` / `pk_live_...`). Required for real sign-in. Safe in browser builds. |
 | `VITE_API_BASE_URL` | Worker origin, no trailing slash. Blank uses the mock. The Cloudflare testing build sets `https://munjuttu-api.munjuttu.workers.dev`. |
-| `VITE_WS_BASE_URL` | WebSocket gateway origin, no trailing slash. Used only with Clerk and `VITE_API_BASE_URL`. Blank keeps request/response only. |
+| `VITE_WS_BASE_URL` | WebSocket gateway origin, no trailing slash. Used only with Clerk and `VITE_API_BASE_URL`. Blank keeps request/response only. The testing build sets `https://munjuttu-ws.onrender.com`. |
 
 Vite embeds these at build time. `.env.local` is gitignored.
 
@@ -150,14 +154,13 @@ npm run build
 cf deploy dist        # assets-only deploy of the Vite output
 ```
 
-Set `VITE_CLERK_PUBLISHABLE_KEY` at build time. Replace `VITE_WS_BASE_URL` with the deployed gateway origin. The Worker `ALLOWED_ORIGINS` must include `https://munjuttu-frontend.munjuttu.workers.dev`.
+Set `VITE_CLERK_PUBLISHABLE_KEY` at build time. The Worker `ALLOWED_ORIGINS` and gateway `ALLOWED_ORIGINS` must include `https://munjuttu-frontend.munjuttu.workers.dev`.
 
 The current testing hosts are:
 
 - Frontend: `https://munjuttu-frontend.munjuttu.workers.dev`
 - API: `https://munjuttu-api.munjuttu.workers.dev`
-
-Cloudflare Pages is an alternative: build `npm ci && npm run build`, output `dist`, SPA fallback `/* /index.html 200`.
+- Gateway: `https://munjuttu-ws.onrender.com`
 
 ## Out of scope
 
@@ -178,6 +181,7 @@ Later product ideas, not in this UI: "on this day", mood filters, calendar, expo
 - `src/PublicPostView.tsx` — `/p/:id`.
 - `src/lib/api.ts` — Worker client and shared types.
 - `src/lib/mockApi.ts` — `localStorage` mock of the same interface.
+- `src/lib/realtime.ts` — signed-in WebSocket client.
 - `src/styles.css` — mobile-first layout on [Open Props](https://open-props.style/) (`open-props/style`, `open-props/normalize`, `open-props/durations` imported from `src/index.tsx`). IBM Plex Mono is self-hosted through `@fontsource/ibm-plex-mono`.
 - `src/index.tsx` — Solid mount and font/style imports.
 - `vite.config.ts`, `cloudflare.config.ts` — static build and Cloudflare static deploy.

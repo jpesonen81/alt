@@ -1,8 +1,10 @@
-# realtime-ws-gateway
+# Munjuttu WebSocket gateway
 
-Stateless Go WebSocket edge gateway for Munjuttu. It authenticates Clerk clients, keeps connections alive, and fans out Upstash Redis Pub/Sub events. Turso is opened at startup so the process can later read durable state; the current POC only verifies connectivity.
+Stateless Go WebSocket edge gateway for Munjuttu. It authenticates Clerk clients, keeps connections alive, and fans out Upstash Redis Pub/Sub events. Turso is opened at startup so the process can later read durable state; the current POC verifies connectivity.
 
-The Cloudflare Worker API remains the HTTP source of truth. This service is the containerized realtime companion: the Worker publishes Redis events after successful writes, and signed-in browsers receive those events here.
+The Cloudflare Worker API remains the HTTP source of truth. The Worker publishes Redis events after successful writes, and signed-in browsers receive those events here. The repo overview is [`../README.md`](../README.md). The Worker contract is [`../api/README.md`](../api/README.md).
+
+The testing gateway is the Render web service `munjuttu-ws` at `https://munjuttu-ws.onrender.com`.
 
 ## Endpoints
 
@@ -18,11 +20,13 @@ Missing or invalid tokens return `401` before the upgrade.
 | `PORT` | Listen port (default `8080`, injected by Render) |
 | `CLERK_SECRET_KEY` | Clerk backend secret used to verify session JWTs |
 | `UPSTASH_REDIS_URL` | TLS Redis URL (`rediss://default:<password>@<endpoint>:<port>`) |
-| `TURSO_DATABASE_URL` | LibSQL URL (`libsql://<db-name>-<org>.turso.io`) |
+| `TURSO_DATABASE_URL` | LibSQL URL. A value without a scheme is treated as `libsql://...` |
 | `TURSO_AUTH_TOKEN` | Turso database token |
 | `ALLOWED_ORIGINS` | Comma-separated frontend origins allowed to open `/ws` |
 
-Shared local secrets belong in the repo-root `.dev.vars` (see [`../.dev.vars.example`](../.dev.vars.example)). On startup, missing process environment variables are filled from the nearest `.dev.vars` file without overriding values already set in the environment. `UPSTASH_REDIS_URL` must be the TLS Redis URL (`rediss://...`), not the Worker REST URL. [`.env.example`](./.env.example) remains a non-secret template. Do not commit real credentials.
+Shared local secrets belong in the repo-root `.dev.vars` (see [`../.dev.vars.example`](../.dev.vars.example)). On startup, missing process environment variables are filled from the nearest `.dev.vars` file without overriding values already set in the environment. `UPSTASH_REDIS_URL` must be the TLS Redis URL (`rediss://...`). The Worker uses `UPSTASH_REDIS_REST_URL` and `UPSTASH_REDIS_REST_TOKEN` to publish. [`.env.example`](./.env.example) remains a non-secret template. Do not commit real credentials.
+
+Include `https://munjuttu-frontend.munjuttu.workers.dev` plus the local Vite origins in `ALLOWED_ORIGINS`.
 
 ## Local run
 
@@ -45,19 +49,33 @@ The gateway subscribes to Redis channel `realtime:events`. Publishers send JSON:
 }
 ```
 
-Public updates use an empty `target_user_id` and `PUBLIC_POST_CHANGED` with a sanitized `{ "id", "action" }` payload.
+`ENTRY_CHANGED` actions are `created`, `updated`, or `deleted`. Public updates use an empty `target_user_id`:
 
-If `target_user_id` is empty, the event is broadcast to every connected client. Otherwise it is delivered only to that Clerk user's sockets.
+```json
+{
+  "target_user_id": "",
+  "event_type": "PUBLIC_POST_CHANGED",
+  "data": { "id": "entry_123", "action": "published" }
+}
+```
+
+`PUBLIC_POST_CHANGED` actions are `published`, `updated`, or `unpublished`. Public payloads omit `clerkUserId`, private timestamps, and private entry bodies.
+
+If `target_user_id` is empty, the event is broadcast to every connected client. Otherwise it is delivered only to that Clerk user's sockets. A user may have several sockets, for example several browser tabs.
+
+## Keepalive
+
+After a signed-in socket connects, the gateway sends a WebSocket ping every 30 seconds and waits up to 10 seconds for the pong. Writes use a 5 second timeout. The browser answers ping control frames automatically. The frontend client in [`../frontend/src/lib/realtime.ts`](../frontend/src/lib/realtime.ts) reconnects after a close.
 
 ## Publish from a Cloudflare Worker
 
-Workers cannot keep a Redis TCP subscriber open, so they publish with the Upstash REST API. Use the REST URL and token from the Upstash console (`UPSTASH_REDIS_REST_URL` / `UPSTASH_REDIS_REST_TOKEN`), not the `rediss://` URL used by this gateway.
+Workers cannot keep a Redis TCP subscriber open, so they publish with the Upstash REST API. Use the REST URL and token (`UPSTASH_REDIS_REST_URL` / `UPSTASH_REDIS_REST_TOKEN`).
 
 ```bash
 curl -X POST "$UPSTASH_REDIS_REST_URL/publish/realtime:events" \
   -H "Authorization: Bearer $UPSTASH_REDIS_REST_TOKEN" \
   -H "Content-Type: application/json" \
-  --data-binary '{"target_user_id":"user_123","event_type":"NOTIFICATION","data":{"message":"hello"}}'
+  --data-binary '{"target_user_id":"user_123","event_type":"ENTRY_CHANGED","data":{"entryId":"entry_123","action":"created"}}'
 ```
 
 A Worker can issue the same request:
@@ -71,13 +89,13 @@ await fetch(`${env.UPSTASH_REDIS_REST_URL}/publish/realtime:events`, {
   },
   body: JSON.stringify({
     target_user_id: clerkUserId,
-    event_type: "DATA_SYNC",
-    data: { entryId },
+    event_type: "ENTRY_CHANGED",
+    data: { entryId, action: "created" },
   }),
 });
 ```
 
-A successful publish returns JSON such as `{ "result": 1 }`, where the number is the subscriber count.
+A successful publish returns JSON such as `{ "result": 1 }`, where the number is the subscriber count. The live Worker publishes these events from [`../api/src/lib/realtime.ts`](../api/src/lib/realtime.ts).
 
 ## Local build
 
@@ -91,15 +109,17 @@ CGO_ENABLED=0 go build -o server ./cmd/server
 
 ```bash
 cd ws-service
-docker build -t realtime-ws-gateway .
-docker run --rm -p 8080:8080 --env-file .env realtime-ws-gateway
+docker build -t munjuttu-ws .
+docker run --rm -p 8080:8080 --env-file ../.dev.vars munjuttu-ws
 curl -i http://127.0.0.1:8080/healthz
 ```
 
-The production image is a multi-stage `scratch` build with CA certificates copied in for Clerk, Upstash, and Turso TLS. The builder image is `golang:1.26-alpine` because the current Clerk, websocket, and Redis modules require a newer toolchain than Go 1.22.
+The production image is a multi-stage `scratch` build with CA certificates copied in for Clerk, Upstash, and Turso TLS. The builder image is `golang:1.26-alpine`. `go.mod` declares Go 1.26.0. The Docker build targets `linux/amd64`.
 
 ## Render deploy
 
-The testing gateway is the Render web service `munjuttu-ws` at `https://munjuttu-ws.onrender.com`. It currently runs a private `linux/amd64` image from Docker Hub because Render cannot yet clone the private GitHub repo. A Git-backed Docker service from [`Dockerfile`](./Dockerfile) is the intended long-term path once Render has GitHub access to `jpesonen81/alt`. Set `CLERK_SECRET_KEY`, `UPSTASH_REDIS_URL`, `TURSO_DATABASE_URL`, `TURSO_AUTH_TOKEN`, and `ALLOWED_ORIGINS` in the Render environment. Include `https://munjuttu-frontend.munjuttu.workers.dev` plus the local Vite origins. `TURSO_DATABASE_URL` must include the `libsql://` scheme for the currently pushed gateway code. Render injects `PORT`. Health checks should use `/healthz`.
+The testing service runs a private `linux/amd64` image from Docker Hub. A Git-backed Docker service from [`Dockerfile`](./Dockerfile) remains the intended path once Render can fetch the private GitHub repo. Until then, gateway updates require rebuild, push, and redeploy of that image.
 
-Free Render instances spin down after idle time, so the first WebSocket connection after a pause can wait for a cold start.
+Set `CLERK_SECRET_KEY`, `UPSTASH_REDIS_URL`, `TURSO_DATABASE_URL`, `TURSO_AUTH_TOKEN`, and `ALLOWED_ORIGINS` in the Render environment. Render injects `PORT`. Health checks use `/healthz`.
+
+The current service uses Render's free web instance. Free instances spin down after about 15 minutes without inbound HTTP or WebSocket traffic, so the first connection after a pause can wait for a cold start. Render's free-instance docs are summarized in [`../render/README.md`](../render/README.md).
