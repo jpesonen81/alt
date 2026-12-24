@@ -1,6 +1,6 @@
 # Munjuttu: plan so far
 
-Munjuttu is a small private diary/journal application. These notes describe the cloud services in use for the current proof of concept. [`project/REQUIREMENTS.md`](./project/REQUIREMENTS.md) is the detailed, still-evolving specification; unresolved choices remain open for feedback.
+Munjuttu is a small private diary/journal application. These notes describe the cloud services in use for the current proof of concept. Detailed UI behavior lives in [`frontend/README.md`](./frontend/README.md); the Worker contract lives in [`api/README.md`](./api/README.md). Unresolved choices remain open for feedback.
 
 ## Current architecture
 
@@ -41,7 +41,7 @@ This is a working plan, not an irreversible provider commitment. The API should 
 5. Redis may later accelerate recent-entry lists and enforce request limits; it is not the source of truth.
 6. Media bytes will be stored in Blob. Turso will store attachment ownership, entry association, object key, type, and size.
 
-Initial diary operations: create, list, view, update, and delete entries. Attachments should support images, videos, and audio. Upload size/duration limits, MIME allowlist, and cleanup rules still need decisions.
+Initial diary operations: create, list, view, update, and delete entries. Owners can publish a sanitized public post. Attachments should support images, videos, and audio. Upload size/duration limits, MIME allowlist, and cleanup rules still need decisions.
 
 ## Current status
 
@@ -50,15 +50,32 @@ The Cloudflare testing deploy is live:
 - Frontend: `https://munjuttu-frontend.munjuttu.workers.dev`
 - API: `https://munjuttu-api.munjuttu.workers.dev`
 
-Clerk login works on that frontend. GitHub sign-in was confirmed, and a signed-in session can list private entries from the Worker. The Worker implements authenticated entry CRUD with Clerk verification and owner-scoped Turso/Drizzle queries, including private-by-default visibility. Unauthenticated `GET /api/posts/:id` and `GET /api/posts/random` return sanitized public posts. Redis rate limiting, idempotency, and recent-list caching are deferred. The current list endpoint uses a default limit of 20 (maximum 100) and does not implement cursor pagination.
+Clerk login works on that frontend. GitHub sign-in was confirmed, and a signed-in session can list private entries from the Worker. The Worker implements authenticated entry CRUD with Clerk verification and owner-scoped Turso/Drizzle queries, including private-by-default visibility. Unauthenticated `GET /api/posts/:id` and `GET /api/posts/random` return sanitized public posts. Redis rate limiting, idempotency, and recent-list caching are deferred. The current list endpoint uses a default limit of 20 (maximum 100) and does not implement cursor pagination. Entry writes allow titles up to 100 characters, bodies up to 2,000 characters, and moods up to 50 characters; JSON request bodies are capped at 16 KiB.
 
 Local frontend development still uses a browser-local mock when `VITE_API_BASE_URL` is blank. Sharing, `/p/:id`, and Discover work in that mock and on the Cloudflare testing deploy.
 
 The Clerk development instance offers email code, GitHub, GitLab, and Google. Google OAuth uses Clerk's shared development credentials and can fail in automated or embedded browsers.
 
+## Local secrets
+
+Shared local secrets live in gitignored `.dev.vars` at the repo root. Copy [`.dev.vars.example`](./.dev.vars.example) and fill in values. The Worker still loads `api/.dev.vars` under `cf dev`, so that path is a symlink to `../.dev.vars`. [`ws-service/`](./ws-service/) will use the same root file when realtime work resumes.
+
 ## Realtime and future growth
 
 The first version only needs ordinary request/response HTTP. WebSockets or SSE for live updates are deferred. [`ws-service/`](./ws-service/) contains an unused Go gateway; leave it unwired and undeployed for now.
+
+## Out of scope for the first POC
+
+Collaborative diaries, teams, rich text, full-text search, offline sync, push notifications, end-to-end encryption, import/export, mobile apps, an admin dashboard, production-grade observability, internationalization, and marketing pages.
+
+## Open decisions
+
+- Render Static Site versus keeping Cloudflare static hosting for the frontend.
+- Rate-limit thresholds, idempotency TTL, and cache TTL.
+- Redis failure policy for rate limiting if the Redis backend is down.
+- Upload size, duration, MIME allowlist, and private-media URL behavior.
+- Whether to generate image thumbnails or compress media.
+- Discover eligibility and public author labels, tracked in [`frontend/README.md`](./frontend/README.md).
 
 ## Authentication and account boundaries
 
@@ -72,8 +89,7 @@ Clerk authenticates **application users only**. It does not replace the operator
 - [`render/README.md`](./render/README.md) - Render static sites and web/container services; retain as a frontend option and possible future container host.
 - [`frontend/README.md`](./frontend/README.md) - SolidJS + TypeScript diary UI, Clerk sign-in, mock versus Worker client, and Cloudflare static deploy.
 - [`frontend/AGENTS.md`](./frontend/AGENTS.md) - working rules for `frontend/` only.
-- [`api/README.md`](./api/README.md) - Worker API, Clerk verification, Turso, and `cf` deploy.
-- [`project/REQUIREMENTS.md`](./project/REQUIREMENTS.md) - detailed draft requirements and open decisions.
-- [`project/BACKEND_PLAN.md`](./project/BACKEND_PLAN.md) - backend implementation plan (Cloudflare Worker `api/`, Hono + TS, Clerk/Turso/Redis; worker-proxied media uploads deferred).
+- [`api/README.md`](./api/README.md) - Worker API, Clerk verification, Turso, remaining Redis/media work, and `cf` deploy.
+- [`ws-service/README.md`](./ws-service/README.md) - unused Go WebSocket gateway; leave unwired until realtime is in scope again.
 
 Fly.io was evaluated and rejected as too restricted for this project; its research directory has been removed. Koyeb is also not a current deployment choice; an existing GitHub-SSO account can be checked later if needed.

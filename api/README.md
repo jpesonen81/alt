@@ -2,7 +2,7 @@
 
 Cloudflare Worker API for Munjuttu using **Hono + TypeScript + `cf` CLI (Vite + Cloudflare Vite plugin)**.
 
-Configuration lives in [`cloudflare.config.ts`](./cloudflare.config.ts); local dev secrets live in gitignored `api/.dev.vars`.
+Configuration lives in [`cloudflare.config.ts`](./cloudflare.config.ts). Shared local secrets live in gitignored repo-root `.dev.vars`; `api/.dev.vars` is a symlink to that file because `cf dev` reads secrets from this directory.
 
 Implemented milestones:
 
@@ -28,10 +28,10 @@ Current endpoints:
 
 Single-entry responses return the entry object, including `visibility` and `publishedAt`. New entries default to `private`. Setting `visibility` to `public` sets `publishedAt`; setting it back to `private` clears `publishedAt` and removes the public post. Public post responses contain only `id`, `title`, `body`, `mood`, and `publishedAt`. List responses use `{ "items": [...], "nextCursor": null }`; cursor pagination is not implemented. Validation failures use the `validation_error` code. Entry writes allow titles up to 100 characters, bodies up to 2,000 characters, and moods up to 50 characters; JSON request bodies are capped at 16 KiB and oversized bodies return `413 payload_too_large`. Existing Turso databases created before visibility need [`src/db/migrate-visibility.sql`](./src/db/migrate-visibility.sql).
 
-Planned next (see [`../project/BACKEND_PLAN.md`](../project/BACKEND_PLAN.md)):
+Planned next:
 
-- Upstash Redis rate limiting, idempotency, recent-list cache
-- Deferred later: worker-proxied private media uploads to Upstash Blob
+- Upstash Redis rate limiting, idempotency, and recent-list cache. Redis stays non-authoritative. Cache failures should fall back to Turso. Idempotency storage failure on create should return an explicit error rather than risk a duplicate write. Rate-limit backend failure policy is still TBD; the current recommendation is fail-closed for writes.
+- Deferred later: worker-proxied private media uploads to Upstash Blob. The browser sends the file to the Worker; the Worker validates ownership, stores bytes in a private bucket, and keeps attachment metadata in Turso. No public unauthenticated media access.
 
 ## Prereqs
 
@@ -48,17 +48,18 @@ npm install
 
 ## Run locally (manual test)
 
-1. Create local vars file:
+1. From the repo root, create the shared local vars file and point the Worker at it:
 
 ```bash
-cd api
 cp .dev.vars.example .dev.vars
+ln -sfn ../.dev.vars api/.dev.vars
 ```
 
-2. Set `CLERK_SECRET_KEY` in `api/.dev.vars` for manual auth testing (local-only; do not commit it). Set `TURSO_DATABASE_URL` and `TURSO_AUTH_TOKEN` for database operations and a ready health check; `cf dev` warns while they are missing. Upstash can remain blank until the Redis milestone. `cloudflare.config.ts` declares these as `bindings.secret()`, which makes `cf dev` load them from `.dev.vars`.
+2. Set `CLERK_SECRET_KEY` in the repo-root `.dev.vars` for manual auth testing (local-only; do not commit it). Set `TURSO_DATABASE_URL` and `TURSO_AUTH_TOKEN` for database operations and a ready health check; `cf dev` warns while they are missing. Upstash can remain blank until the Redis milestone. `cloudflare.config.ts` declares these as `bindings.secret()`, which makes `cf dev` load them from `api/.dev.vars`.
 3. Start the Worker dev server:
 
 ```bash
+cd api
 npm run dev
 ```
 
@@ -113,7 +114,7 @@ Allowed origins come from `ALLOWED_ORIGINS` (comma-separated). The configured li
 
 ## Config / secrets
 
-Local: `api/.dev.vars` (gitignored). Example: `.dev.vars.example`. `cf dev` loads keys declared with `bindings.secret()` in `cloudflare.config.ts`.
+Local: repo-root `.dev.vars` (gitignored), reached by the `api/.dev.vars` symlink. Example: [`../.dev.vars.example`](../.dev.vars.example). `cf dev` loads keys declared with `bindings.secret()` in `cloudflare.config.ts`.
 
 Deployed secrets (one-time login, then set secrets):
 
@@ -132,7 +133,7 @@ Alternatively, pass `cf deploy --secrets-file <path>` with a gitignored `.env`-f
 
 ### Clerk (alpha)
 
-Server-side verification uses `CLERK_SECRET_KEY` (Clerk Backend API secret key) from `api/.dev.vars` locally / Worker secrets in deploy.
+Server-side verification uses `CLERK_SECRET_KEY` (Clerk Backend API secret key) from the repo-root `.dev.vars` locally / Worker secrets in deploy.
 
 - Keep it server-only; never commit it and never expose it to frontend.
 - This milestone verifies Clerk bearer tokens for private `/api/*` routes and derives `clerk_user_id` from the verified token (`sub`). Public post reads do not require a token.
@@ -174,7 +175,7 @@ It automatically gets a Clerk session token (no browser needed), starts `cf dev`
 2. `GET /api/entries` without token => `401 unauthorized`
 3. `GET /api/entries` with the token => `200` with an `items` array; any other response fails the smoke test
 
-**How the token is obtained:** using `CLERK_SECRET_KEY` from env or `api/.dev.vars`, the script calls Clerk Backend API (`users.getUserList` → `sessions.getSessionList` / `sessions.createSession` → `sessions.getToken`). It never prints the secret key, and only prints the token with `--print-token`.
+**How the token is obtained:** using `CLERK_SECRET_KEY` from env or the repo-root `.dev.vars`, the script calls Clerk Backend API (`users.getUserList` → `sessions.getSessionList` / `sessions.createSession` → `sessions.getToken`). It never prints the secret key, and only prints the token with `--print-token`.
 
 If the Clerk dev instance has no users yet, you can either sign in once on the frontend, or let the script create a throwaway test user:
 

@@ -3,7 +3,7 @@
  *
  * Contract sources: api/src/index.ts, api/src/routes/health.ts,
  * api/src/routes/entries.ts, api/src/routes/posts.ts,
- * api/src/middleware/cors.ts, api/src/lib/errors.ts, project/BACKEND_PLAN.md.
+ * api/src/middleware/cors.ts, api/src/lib/errors.ts, api/README.md.
  *
  * The frontend never sends a user/owner ID: the Worker derives clerk_user_id
  * from the verified Clerk session token.

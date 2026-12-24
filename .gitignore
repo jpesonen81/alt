@@ -7,5 +7,7 @@ dist/
 .vite/
 .cloudflare/
 .dev.vars
+.dev.vars.*
+!.dev.vars.example
 ws-service/.env
 ws-service/server

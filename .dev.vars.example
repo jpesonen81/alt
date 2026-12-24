@@ -1,8 +1,11 @@
-# Local Worker secrets/config. Copy to .dev.vars (gitignored) and fill values.
-# .dev.vars is loaded by `cf dev` for keys declared with bindings.secret() in cloudflare.config.ts.
+# Shared local secrets for Munjuttu services.
+# Copy to .dev.vars at the repo root (gitignored) and fill values.
+# `cf dev` reads Worker secrets from api/.dev.vars, so keep that path as a
+# symlink to ../.dev.vars. ws-service will use this same root file later.
 
 APP_ENV=development
 ALLOWED_ORIGINS=http://localhost:5173,http://127.0.0.1:5173
+PORT=8080
 
 # Clerk (Munjuttu app-user auth; server-side verification)
 # For alpha, a secret key is enough if we verify via Clerk backend SDK/API.
@@ -12,9 +15,12 @@ CLERK_SECRET_KEY=
 TURSO_DATABASE_URL=
 TURSO_AUTH_TOKEN=
 
-# Upstash Redis (rate limit/idempotency/cache) - required in the Redis milestone
+# Upstash Redis REST (Worker rate limit/idempotency/cache; later event publish)
 UPSTASH_REDIS_REST_URL=
 UPSTASH_REDIS_REST_TOKEN=
+
+# Upstash Redis TLS URL for ws-service (must be rediss://)
+UPSTASH_REDIS_URL=
 
 # Upstash Blob (deferred media uploads; worker-proxied, private)
 BLOB_READ_WRITE_TOKEN=

@@ -21,7 +21,7 @@
  * Token sources (in order):
  *   1. --token <token>
  *   2. CLERK_TEST_TOKEN or CLERK_SESSION_TOKEN env var
- *   3. Clerk Backend API using CLERK_SECRET_KEY from env or api/.dev.vars:
+ *   3. Clerk Backend API using CLERK_SECRET_KEY from env or the repo-root .dev.vars:
  *      - picks --user-id or the newest Clerk user in the dev instance
  *      - reuses an active session, or creates one for that user
  *      - calls sessions.getToken(sessionId) to obtain a fresh session JWT
@@ -111,10 +111,10 @@ async function getClerkSecretKey() {
   if (process.env.CLERK_SECRET_KEY) return process.env.CLERK_SECRET_KEY;
 
   try {
-    const vars = parseDevVars(await readFile(new URL("../.dev.vars", import.meta.url), "utf8"));
+    const vars = parseDevVars(await readFile(new URL("../../.dev.vars", import.meta.url), "utf8"));
     if (vars.CLERK_SECRET_KEY) return vars.CLERK_SECRET_KEY;
     if (vars.CLERK_SECERT_KEY) {
-      console.warn("Warning: api/.dev.vars has CLERK_SECERT_KEY (typo); cf dev expects CLERK_SECRET_KEY.");
+      console.warn("Warning: .dev.vars has CLERK_SECERT_KEY (typo); cf dev expects CLERK_SECRET_KEY.");
       return vars.CLERK_SECERT_KEY;
     }
   } catch {
@@ -262,7 +262,7 @@ async function main() {
         );
       }
     } else {
-      console.warn("\nWarning: CLERK_SECRET_KEY not found in env or api/.dev.vars; cannot auto-get a token.");
+      console.warn("\nWarning: CLERK_SECRET_KEY not found in env or .dev.vars; cannot auto-get a token.");
     }
   }
 
@@ -309,7 +309,7 @@ async function main() {
         "Expected authenticated /api/entries to return 200 with an items array. " +
           "A 500 means the entries handler or Turso failed; check the server logs. " +
           "If you got 401, the token is invalid/expired or from a different Clerk app; " +
-          "if you got a Clerk configuration error, check CLERK_SECRET_KEY in api/.dev.vars.",
+          "if you got a Clerk configuration error, check CLERK_SECRET_KEY in the repo-root .dev.vars.",
       );
     }
 

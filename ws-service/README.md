@@ -22,7 +22,7 @@ Missing or invalid tokens return `401` before the upgrade.
 | `TURSO_AUTH_TOKEN` | Turso database token |
 | `ALLOWED_ORIGINS` | Comma-separated frontend origins allowed to open `/ws` |
 
-Copy [`.env.example`](./.env.example) and fill in secrets locally. Do not commit real credentials.
+Shared local secrets belong in the repo-root `.dev.vars` (see [`../.dev.vars.example`](../.dev.vars.example)). This service still reads process environment variables; [`.env.example`](./.env.example) remains the current local template until realtime work loads the root file. Do not commit real credentials.
 
 ## Event schema
 
