@@ -37,6 +37,21 @@ export function recommendLinkedUsername(input: {
   );
 }
 
+export function generateDisposableUsername(): string {
+  const bytes = new Uint8Array(4);
+  crypto.getRandomValues(bytes);
+  const value = ((bytes[2]! << 8) + bytes[3]!) % 900000 + 100000;
+  return `user-${value}`;
+}
+
+export function generateDisposablePassword(): string {
+  const bytes = new Uint8Array(18);
+  crypto.getRandomValues(bytes);
+  let binary = "";
+  for (const byte of bytes) binary += String.fromCharCode(byte);
+  return btoa(binary).replace(/\+/g, "-").replace(/\//g, "_").replace(/=+$/g, "");
+}
+
 export function remainingStreetLabel(expiresAt: string | null | undefined, now = Date.now()): string | null {
   if (!expiresAt) return null;
   const remaining = Date.parse(expiresAt) - now;

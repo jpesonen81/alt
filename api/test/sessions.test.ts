@@ -196,6 +196,48 @@ describe("guest sessions", () => {
 });
 
 describe("disposable accounts", () => {
+  it("registers chosen credentials, starts a session, and rejects duplicate names", async () => {
+    const registeredResponse = await guestRequest(
+      "POST",
+      "/api/sessions/disposable/register",
+      undefined,
+      { username: "Chosen_Name", password: "correct-horse" },
+    );
+    expect(registeredResponse.status).toBe(201);
+    const registered = (await registeredResponse.json()) as GuestSessionResponse;
+    expect(registered).toMatchObject({ username: "chosen_name" });
+    expect(registered.token.startsWith(GUEST_TOKEN_PREFIX)).toBe(true);
+    expect(registered).not.toHaveProperty("password");
+    expect(registered).not.toHaveProperty("principalId");
+
+    const diary = await guestRequest("GET", "/api/entries", registered.token);
+    expect(diary.status).toBe(200);
+
+    const duplicate = await guestRequest(
+      "POST",
+      "/api/sessions/disposable/register",
+      undefined,
+      { username: "chosen_name", password: "another-password" },
+    );
+    expect(duplicate.status).toBe(409);
+    expect(((await duplicate.json()) as ErrorResponse).error.code).toBe("conflict");
+
+    const login = await guestRequest("POST", "/api/sessions/disposable", undefined, {
+      username: "chosen_name",
+      password: "correct-horse",
+    });
+    expect(login.status).toBe(201);
+
+    const invalid = await guestRequest(
+      "POST",
+      "/api/sessions/disposable/register",
+      undefined,
+      { username: "x", password: "short" },
+    );
+    expect(invalid.status).toBe(400);
+    expect(((await invalid.json()) as ErrorResponse).error.code).toBe("validation_error");
+  });
+
   it("lets bakaneko sign in with the shown password and rejects a wrong password generically", async () => {
     const minted = await createGuest();
     const ok = await guestRequest("POST", "/api/sessions/disposable", undefined, {
@@ -572,6 +614,24 @@ describe("disposable inactivity and mention-burn", () => {
 
     const again = await guestRequest("GET", `/api/posts/${post.id}`);
     expect(again.status).toBe(404);
+  });
+
+  it("skips every post by an expired author in a public collection", async () => {
+    const minted = await createGuest();
+    for (const title of ["First public", "Second public"]) {
+      const created = await guestRequest("POST", "/api/entries", minted.token, {
+        title,
+        body: "Expired together",
+        visibility: "public",
+      });
+      expect(created.status).toBe(201);
+    }
+    await expireUsername(minted.username);
+
+    const response = await guestRequest("GET", "/api/posts");
+    expect(response.status).toBe(200);
+    expect((await response.json()) as { items: unknown[] }).toEqual({ items: [], nextCursor: null });
+    expect(await db.select().from(principals).where(eq(principals.username, minted.username!))).toEqual([]);
   });
 
   it("deletes blob objects after a mention-burn", async () => {

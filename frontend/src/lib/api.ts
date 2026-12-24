@@ -89,6 +89,11 @@ export type EntryListResponse = {
   nextCursor: string | null;
 };
 
+export type PublicPostListResponse = {
+  items: PublicPost[];
+  nextCursor: string | null;
+};
+
 export type HealthResponse = {
   status: string;
   ready?: boolean;
@@ -168,6 +173,11 @@ export type DisposableRandomSession = GuestSession & {
   accountExpiresAt: string;
 };
 
+export type DisposableRegistration = GuestSession & {
+  username: string;
+  accountExpiresAt: string;
+};
+
 export type AccountProfile = {
   username: string | null;
   kind: "disposable" | "linked";
@@ -180,6 +190,7 @@ export type ApiClient = {
   healthReady: () => Promise<HealthResponse>;
   createDisposableRandomSession: () => Promise<DisposableRandomSession>;
   loginDisposableSession: (username: string, password: string) => Promise<GuestSession>;
+  registerDisposableSession: (username: string, password: string) => Promise<DisposableRegistration>;
   getAccount: () => Promise<AccountProfile>;
   claimUsername: (username: string) => Promise<AccountProfile>;
   revokeCurrentSession: (token?: string) => Promise<void>;
@@ -187,6 +198,7 @@ export type ApiClient = {
   getEntry: (id: string) => Promise<Entry>;
   getRandomPersonalPost: () => Promise<Entry | null>;
   getRandomPublicPost: () => Promise<PublicPost | null>;
+  listPublicPosts: (options?: ListEntriesOptions) => Promise<PublicPostListResponse>;
   getPublicPost: (id: string) => Promise<PublicPost>;
   createEntry: (input: CreateEntryInput, idempotencyKey?: string) => Promise<Entry>;
   updateEntry: (id: string, patch: PatchEntryInput) => Promise<Entry>;
@@ -402,6 +414,11 @@ export function createApiClient(config: ApiClientConfig): ApiClient {
         auth: false,
         json: { username, password },
       }),
+    registerDisposableSession: (username, password) =>
+      request<DisposableRegistration>("POST", "/api/sessions/disposable/register", {
+        auth: false,
+        json: { username, password },
+      }),
     getAccount: () => request<AccountProfile>("GET", "/api/me"),
     claimUsername: (username) =>
       request<AccountProfile>("PUT", "/api/me/username", { json: { username } }),
@@ -432,6 +449,19 @@ export function createApiClient(config: ApiClientConfig): ApiClient {
     getRandomPublicPost: async () => {
       const data = await request<WorkerPublicPost | null>("GET", "/api/posts/random", { auth: false });
       return data ? toPublicPost(data) : null;
+    },
+
+    listPublicPosts: async (options = {}) => {
+      const params = new URLSearchParams();
+      if (options.limit !== undefined) params.set("limit", String(options.limit));
+      if (options.cursor !== undefined) params.set("cursor", options.cursor);
+      const query = params.toString();
+      const data = await request<{ items: WorkerPublicPost[]; nextCursor: string | null }>(
+        "GET",
+        `/api/posts${query ? `?${query}` : ""}`,
+        { auth: false },
+      );
+      return { items: data.items.map(toPublicPost), nextCursor: data.nextCursor };
     },
 
     getPublicPost: async (id) =>

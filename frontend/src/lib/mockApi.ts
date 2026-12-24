@@ -22,7 +22,9 @@ import type {
   ListEntriesOptions,
   PatchEntryInput,
   PublicPost,
+  PublicPostListResponse,
   DisposableRandomSession,
+  DisposableRegistration,
   Visibility,
 } from "./api";
 import { MAX_IMAGE_BYTES, MAX_IMAGES_PER_ENTRY } from "./image";
@@ -419,6 +421,36 @@ export function createMockApiClient(options: MockApiOptions = {}): MockApiClient
       };
     },
 
+    registerDisposableSession: async (username, password): Promise<DisposableRegistration> => {
+      await wait();
+      const name = normalizeUsername(username);
+      if (
+        !isValidUsername(name) ||
+        password.length < 8 ||
+        password.length > 128
+      ) {
+        throw new ApiError(400, "validation_error", "Choose a valid username and password.");
+      }
+      if (streetPasswords.has(name)) {
+        throw new ApiError(409, "conflict", "Username is already taken.");
+      }
+      const accountExpiresAt = nextAccountExpiry();
+      streetPasswords.set(name, password);
+      mockAccount = {
+        username: name,
+        kind: "disposable",
+        accountExpiresAt,
+        needsUsername: false,
+      };
+      return {
+        token: `mnj_anon_${newId()}`,
+        sessionId: newId(),
+        expiresAt: new Date(Date.now() + 24 * 60 * 60 * 1000).toISOString(),
+        username: name,
+        accountExpiresAt,
+      };
+    },
+
     getAccount: async () => {
       await wait();
       if (isExpiredDisposableAccount()) {
@@ -501,6 +533,23 @@ export function createMockApiClient(options: MockApiOptions = {}): MockApiClient
       const picked = pickDifferent(publicPosts, lastPublicId);
       lastPublicId = picked?.id ?? null;
       return picked;
+    },
+
+    listPublicPosts: async (listOptions: ListEntriesOptions = {}): Promise<PublicPostListResponse> => {
+      await wait();
+      const publicPosts = sortEntries(entries)
+        .filter((entry) => entry.visibility === "public")
+        .sort((a, b) =>
+          (b.published_at ?? b.updated_at).localeCompare(a.published_at ?? a.updated_at) ||
+          b.id.localeCompare(a.id),
+        )
+        .map(toPublicPost);
+      const offset = listOptions.cursor ? Number.parseInt(listOptions.cursor, 10) : 0;
+      const start = Number.isFinite(offset) && offset > 0 ? offset : 0;
+      const limit = listOptions.limit && listOptions.limit > 0 ? listOptions.limit : 20;
+      const page = publicPosts.slice(start, start + limit);
+      const next = start + limit < publicPosts.length ? String(start + limit) : null;
+      return { items: page, nextCursor: next };
     },
 
     getPublicPost: async (id) => {

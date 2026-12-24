@@ -3,6 +3,7 @@ import { withDb } from "../db";
 import {
   createDisposableRandomSession,
   loginDisposableSession,
+  registerDisposableSession,
   revokeSessionByTokenHash,
   INVALID_STREET_LOGIN,
 } from "../db/principals";
@@ -13,7 +14,11 @@ import { getBearerToken } from "../lib/clerk";
 import { assertStreetLoginAllowed, assertStreetMintAllowed, recordStreetLoginFailure, streetClientIp } from "../lib/guestMint";
 import { hashToken, isGuestToken } from "../lib/guestToken";
 import { parseCappedJsonBody } from "../lib/jsonBody";
-import { MAX_STREET_LOGIN_JSON_BODY_BYTES, MAX_STREET_PASSWORD_LENGTH } from "../lib/password";
+import {
+  MAX_STREET_LOGIN_JSON_BODY_BYTES,
+  MAX_STREET_PASSWORD_LENGTH,
+  MIN_STREET_PASSWORD_LENGTH,
+} from "../lib/password";
 import { isMissingSchemaError } from "../lib/schemaErrors";
 import { isValidUsername, normalizeUsername } from "../lib/username";
 import type { AuthVariables } from "../middleware/auth";
@@ -53,6 +58,67 @@ async function mintDisposable(c: {
       201,
     );
   } catch (error) {
+    if (isMissingSchemaError(error)) {
+      throw new AppError(503, "internal_error", DISPOSABLE_UNAVAILABLE);
+    }
+    throw error;
+  }
+}
+
+sessionRoutes.post("/disposable/register", (c) => registerDisposable(c));
+
+async function registerDisposable(c: {
+  env: EnvBindings;
+  executionCtx?: { waitUntil?: (promise: Promise<unknown>) => void };
+  req: { header(name: string): string | undefined; raw: Request };
+  json: (body: unknown, status?: 201) => Response;
+}): Promise<Response> {
+  const env = getEnv(c.env);
+  const ip = requestIp(c);
+  await assertStreetMintAllowed(env, ip);
+  const body = await parseCappedJsonBody(c.req.raw, MAX_STREET_LOGIN_JSON_BODY_BYTES);
+  if (typeof body !== "object" || body === null || Array.isArray(body)) {
+    throw new AppError(400, "bad_request", "Request body must be a JSON object.");
+  }
+  const record = body as Record<string, unknown>;
+  if (Object.keys(record).some((key) => key !== "username" && key !== "password")) {
+    throw new AppError(400, "validation_error", "Unexpected registration field.");
+  }
+  const username = typeof record.username === "string" ? normalizeUsername(record.username) : "";
+  const password = typeof record.password === "string" ? record.password : "";
+  if (
+    !isValidUsername(username) ||
+    password.length < MIN_STREET_PASSWORD_LENGTH ||
+    password.length > MAX_STREET_PASSWORD_LENGTH
+  ) {
+    throw new AppError(
+      400,
+      "validation_error",
+      `Username must be 3-32 characters and password must be ${MIN_STREET_PASSWORD_LENGTH}-${MAX_STREET_PASSWORD_LENGTH} characters.`,
+    );
+  }
+
+  try {
+    const created = await withDb(env, (db) => registerDisposableSession(db, username, password));
+    if (!created.ok) {
+      if (created.reason === "invalid") {
+        throw new AppError(400, "validation_error", "Invalid username or password.");
+      }
+      throw new AppError(409, "conflict", "Username is already taken.");
+    }
+    await scheduleBurnCleanup(c, c.env, created.burned);
+    return c.json(
+      {
+        token: created.session.token,
+        sessionId: created.session.sessionId,
+        expiresAt: created.session.expiresAt,
+        accountExpiresAt: created.accountExpiresAt,
+        username,
+      },
+      201,
+    );
+  } catch (error) {
+    if (error instanceof AppError) throw error;
     if (isMissingSchemaError(error)) {
       throw new AppError(503, "internal_error", DISPOSABLE_UNAVAILABLE);
     }
@@ -133,6 +199,11 @@ sessionRoutes.delete("/current", async (c) => {
 sessionRoutes.all("/disposable/random", (c) => {
   c.header("Allow", "POST");
   throw new AppError(405, "method_not_allowed", `Method ${c.req.method} is not supported for random disposable sessions.`);
+});
+
+sessionRoutes.all("/disposable/register", (c) => {
+  c.header("Allow", "POST");
+  throw new AppError(405, "method_not_allowed", `Method ${c.req.method} is not supported for disposable registration.`);
 });
 
 sessionRoutes.all("/disposable", (c) => {

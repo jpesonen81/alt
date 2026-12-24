@@ -29,7 +29,9 @@ app.get("/", (c) => {
       "/api/entries (auth required)",
       "/api/sessions/disposable/random",
       "/api/sessions/disposable",
+      "/api/sessions/disposable/register",
       "/api/me",
+      "/api/posts",
       "/api/posts/:id",
       "/api/posts/random",
       "/api/posts/:id/attachments/:attachmentId",
@@ -42,7 +44,9 @@ app.route("/", healthRoutes);
 function isPublicPostRead(method: string, pathname: string): boolean {
   return (
     method === "GET" &&
-    (pathname === "/api/posts/random" ||
+    (pathname === "/api/posts" ||
+      pathname === "/api/posts/" ||
+      pathname === "/api/posts/random" ||
       /^\/api\/posts\/[^/]+$/.test(pathname) ||
       /^\/api\/posts\/[^/]+\/attachments\/[^/]+$/.test(pathname))
   );
@@ -51,7 +55,9 @@ function isPublicPostRead(method: string, pathname: string): boolean {
 function isUnauthenticatedSessionCreate(method: string, pathname: string): boolean {
   return (
     method === "POST" &&
-    (pathname === "/api/sessions/disposable" || pathname === "/api/sessions/disposable/random")
+    (pathname === "/api/sessions/disposable" ||
+      pathname === "/api/sessions/disposable/random" ||
+      pathname === "/api/sessions/disposable/register")
   );
 }
 

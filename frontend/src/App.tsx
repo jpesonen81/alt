@@ -34,8 +34,16 @@ import {
   type ComposerSaveSnapshot,
 } from "./lib/composerSave";
 import { connectRealtime, type RealtimeEvent, type RealtimeStatus } from "./lib/realtime";
-import { isValidUsername, normalizeUsername, recommendLinkedUsername, remainingStreetLabel } from "./lib/username";
+import {
+  generateDisposablePassword,
+  generateDisposableUsername,
+  isValidUsername,
+  normalizeUsername,
+  recommendLinkedUsername,
+  remainingStreetLabel,
+} from "./lib/username";
 import EntryImages from "./EntryImages";
+import PublicFeed from "./PublicFeed";
 import PublicPostView from "./PublicPostView";
 
 type ClerkUser = {
@@ -58,11 +66,12 @@ declare global {
 
 type Route =
   | { kind: "home" }
+  | { kind: "diary" }
   | { kind: "sign-in" }
   | { kind: "sign-up" }
   | { kind: "post"; id: string };
 type Feed = "own" | "public";
-type LoginTab = "disposable" | "persistent";
+type LoginTab = "disposable" | "linked";
 type EntryForm = { title: string; body: string; mood: string; visibility: Visibility };
 
 const publishableKey = import.meta.env.VITE_CLERK_PUBLISHABLE_KEY?.trim();
@@ -124,7 +133,7 @@ function ImageFilePicker(props: { onFiles: (files: File[]) => void; disabled?: b
 
 function LoginSwitch(props: { value: LoginTab; onChange: (value: LoginTab) => void }) {
   return (
-    <div class="segmented-switch login-switch" role="tablist" aria-label="Sign-in method">
+    <div class="segmented-switch login-switch" role="tablist" aria-label="Account type">
       <button
         id="login-tab-disposable"
         type="button"
@@ -136,14 +145,14 @@ function LoginSwitch(props: { value: LoginTab; onChange: (value: LoginTab) => vo
         Disposable
       </button>
       <button
-        id="login-tab-persistent"
+        id="login-tab-linked"
         type="button"
         role="tab"
-        aria-controls="login-panel-persistent"
-        aria-selected={props.value === "persistent" ? "true" : "false"}
-        onClick={() => props.onChange("persistent")}
+        aria-controls="login-panel-linked"
+        aria-selected={props.value === "linked" ? "true" : "false"}
+        onClick={() => props.onChange("linked")}
       >
-        Persistent
+        Linked
       </button>
     </div>
   );
@@ -223,6 +232,9 @@ function parseRoute(pathname: string): Route {
       return { kind: "home" };
     }
   }
+  if (pathname === "/diary" || pathname.startsWith("/diary/")) {
+    return { kind: "diary" };
+  }
   if (pathname === "/sign-up" || pathname.startsWith("/sign-up/")) {
     return { kind: "sign-up" };
   }
@@ -299,6 +311,7 @@ function realtimeStatusLabel(status: RealtimeStatus): string {
 
 export default function App() {
   const [route, setRoute] = createSignal<Route>(parseRoute(window.location.pathname));
+  const [accountMenuOpen, setAccountMenuOpen] = createSignal(false);
   const [email, setEmail] = createSignal("");
   const [password, setPassword] = createSignal("");
   const [demoSignedIn, setDemoSignedIn] = createSignal(false);
@@ -366,6 +379,10 @@ export default function App() {
   const currentPostId = createMemo(() => {
     const current = route();
     return current.kind === "post" ? current.id : null;
+  });
+  const authDialogOpen = createMemo(() => {
+    const kind = route().kind;
+    return !signedIn() && (kind === "diary" || kind === "sign-in" || kind === "sign-up");
   });
 
   // Entry list loads for the current identity and clears when that identity changes.
@@ -458,6 +475,7 @@ export default function App() {
 
   let welcomeTitle: HTMLHeadingElement | undefined;
   let signInMount: HTMLDivElement | undefined;
+  let authDialog: HTMLDialogElement | undefined;
   let composerDialog: HTMLDialogElement | undefined;
   let clerkMounted: "sign-in" | "sign-up" | null = null;
   let unsubscribe: (() => void) | undefined;
@@ -483,7 +501,15 @@ export default function App() {
 
   const navigate = (path: string) => applyLocation(path);
 
-  const onPopState = () => setRoute(parseRoute(window.location.pathname));
+  const closeAuthDialog = () => {
+    setAccountMenuOpen(false);
+    if (authDialogOpen()) applyLocation("/", { replace: true, scroll: false });
+  };
+
+  const onPopState = () => {
+    setAccountMenuOpen(false);
+    setRoute(parseRoute(window.location.pathname));
+  };
 
   onSettled(() => {
     window.addEventListener("popstate", onPopState);
@@ -610,13 +636,13 @@ export default function App() {
   createEffect(
     () => route().kind,
     (kind) => {
-      if (kind === "sign-up") setLoginTab("persistent");
+      if (kind === "sign-up") setLoginTab("disposable");
     },
   );
 
   createEffect(
-    () => [clerk(), clerkUser(), clerkLoading(), route(), loginTab()] as const,
-    ([instance, user, loading, currentRoute, tab]) => {
+    () => [clerk(), clerkUser(), clerkLoading(), route(), loginTab(), authDialogOpen()] as const,
+    ([instance, user, loading, currentRoute, tab, open]) => {
       const node = signInMount;
       if (loading || !instance || !node) return;
 
@@ -630,7 +656,7 @@ export default function App() {
         clerkMounted = null;
       };
 
-      if (user || tab !== "persistent") {
+      if (!open || user || tab !== "linked") {
         unmountClerk();
         return;
       }
@@ -688,11 +714,27 @@ export default function App() {
   );
 
   createEffect(
+    () => authDialogOpen(),
+    (open) => {
+      queueMicrotask(() => {
+        const node = authDialog;
+        if (!node) return;
+        if (open && !node.open) node.showModal();
+        if (!open && node.open) node.close();
+      });
+    },
+  );
+
+  createEffect(
     () => [signedIn(), route()] as const,
     ([isSignedIn, currentRoute]) => {
       if (!isSignedIn) return;
+      if (currentRoute.kind === "home") {
+        applyLocation("/diary", { replace: true, scroll: false });
+        return;
+      }
       if (currentRoute.kind !== "sign-in" && currentRoute.kind !== "sign-up") return;
-      applyLocation("/", { replace: true, scroll: false });
+      applyLocation("/diary", { replace: true, scroll: false });
     },
   );
 
@@ -1031,25 +1073,40 @@ export default function App() {
     }
   };
 
+  const handleRandomizeDraft = () => {
+    setStreetUsername(generateDisposableUsername());
+    setStreetPassword(generateDisposablePassword());
+    setGuestError(null);
+  };
+
   const handleStreetLogin = async (event: SubmitEvent) => {
     event.preventDefault();
     if (guestLoading()) return;
     const form = event.currentTarget as HTMLFormElement;
     if (!form.reportValidity()) return;
+    const signingUp = route().kind === "sign-up";
     setGuestError(null);
     setGuestLoading(true);
     try {
       const username = normalizeUsername(streetUsername());
-      const session = await api().loginDisposableSession(username, streetPassword());
+      const session = signingUp
+        ? await api().registerDisposableSession(username, streetPassword())
+        : await api().loginDisposableSession(username, streetPassword());
       persistStreetSession({
         ...session,
         username: session.username ?? username,
       });
       setStreetPassword("");
+      if (signingUp) {
+        setRevealedCreds(null);
+        applyLocation("/diary", { replace: true, scroll: false });
+      }
     } catch (error) {
       const apiError = asApiError(error);
       if (apiError?.code === "unauthorized") {
         setGuestError("Invalid nickname or password.");
+      } else if (apiError?.code === "conflict" || apiError?.code === "validation_error") {
+        setGuestError(apiError.message);
       } else {
         setGuestError(apiError ? apiErrorMessage(apiError) : "Could not sign in with that nickname.");
       }
@@ -1130,13 +1187,15 @@ export default function App() {
     if (instance?.signOut && clerkUser()) {
       await instance.signOut();
       setClerkUser(null);
+      applyLocation("/", { replace: true, scroll: false });
       return;
     }
 
     setDemoSignedIn(false);
     setEmail("");
     setPassword("");
-    queueMicrotask(() => document.getElementById("nickname")?.focus());
+    applyLocation("/", { replace: true, scroll: false });
+    queueMicrotask(() => document.getElementById("account-menu-button")?.focus());
   };
 
   return (
@@ -1215,23 +1274,68 @@ export default function App() {
             when={signedIn() && !accountGate()}
             fallback={
               <Show when={!signedIn()}>
-              <section class="auth-card" aria-labelledby="login-title">
+                <header class="site-header">
+                  <button class="wordmark link-button" type="button" onClick={() => navigate("/")}>
+                    munjuttu
+                  </button>
+                  <div class="account-menu">
+                    <button
+                      id="account-menu-button"
+                      class="secondary-button compact-button"
+                      type="button"
+                      aria-expanded={accountMenuOpen() ? "true" : "false"}
+                      aria-controls="account-menu-items"
+                      onClick={() => setAccountMenuOpen((open) => !open)}
+                    >
+                      Account
+                    </button>
+                    <Show when={accountMenuOpen()}>
+                      <div id="account-menu-items" class="account-menu-items" role="menu">
+                        <button type="button" role="menuitem" onClick={() => { setAccountMenuOpen(false); navigate("/"); }}>
+                          Public posts
+                        </button>
+                        <button type="button" role="menuitem" onClick={() => { setAccountMenuOpen(false); navigate("/sign-in"); }}>
+                          Log in
+                        </button>
+                        <button type="button" role="menuitem" onClick={() => { setAccountMenuOpen(false); navigate("/sign-up"); }}>
+                          Create account
+                        </button>
+                      </div>
+                    </Show>
+                  </div>
+                </header>
+                <PublicFeed api={api()} onOpen={(id) => navigate(`/p/${encodeURIComponent(id)}`)} />
+                <dialog
+                  ref={authDialog}
+                  class="auth-dialog"
+                  aria-labelledby="login-title"
+                  onCancel={(event) => {
+                    event.preventDefault();
+                    closeAuthDialog();
+                  }}
+                  onClose={() => {
+                    if (authDialogOpen()) closeAuthDialog();
+                  }}
+                >
+                  <div class="auth-dialog-panel">
+                    <div class="auth-dialog-head">
+                      <button class="link-button" type="button" aria-label="Close dialog" onClick={closeAuthDialog}>
+                        X
+                      </button>
+                    </div>
+                    <section class="auth-card" aria-labelledby="login-title">
                 <div class="eyebrow">
                   <span class="eyebrow-dot" />
                   A little space for you
                 </div>
                 <h1 id="login-title">
-                  {loginTab() === "disposable"
-                    ? "A disposable week."
-                    : route().kind === "sign-up"
-                      ? "Create your account."
-                      : "Welcome back."}
+                  {route().kind === "sign-up" ? "Create your account." : "Welcome back."}
                 </h1>
                 <p class="intro">
-                  {loginTab() === "disposable"
-                    ? "A unique nickname. Seven days unused, and it's gone. If you generate one, write the password down — it's shown once."
-                    : route().kind === "sign-up"
-                      ? "Start a private diary, then share only what you choose."
+                  {route().kind === "sign-up"
+                    ? "Choose a disposable username and password, or continue with a linked cloud account."
+                    : loginTab() === "disposable"
+                      ? "Use your disposable username and password, or choose a linked cloud account."
                       : "Pick up where your thoughts left off."}
                 </p>
 
@@ -1245,14 +1349,14 @@ export default function App() {
                   hidden={loginTab() !== "disposable"}
                 >
                   <form class="auth-form disposable-auth-form" onSubmit={(event) => void handleStreetLogin(event)}>
-                    <label for="nickname">Nickname</label>
+                    <label for="nickname">Username</label>
                     <input
                       id="nickname"
-                      name="nickname"
+                      name="username"
                       type="text"
                       autocomplete="username"
                       spellcheck={false}
-                      placeholder="bakaneko"
+                      placeholder="your-username"
                       required
                       minlength={3}
                       maxlength={32}
@@ -1264,35 +1368,47 @@ export default function App() {
                       id="disposable-password"
                       name="password"
                       type="password"
-                      autocomplete="current-password"
+                      autocomplete={route().kind === "sign-up" ? "new-password" : "current-password"}
                       placeholder="Enter your password"
                       required
+                      minlength={route().kind === "sign-up" ? 8 : undefined}
+                      maxlength={128}
                       value={streetPassword()}
                       onInput={(e) => setStreetPassword(e.currentTarget.value)}
                     />
                     <button class="primary-button" type="submit" disabled={guestLoading()}>
-                      {guestLoading() ? "Signing in…" : "Sign in"}
+                      {guestLoading()
+                        ? route().kind === "sign-up" ? "Creating…" : "Signing in…"
+                        : route().kind === "sign-up" ? "Create disposable account" : "Log in"}
                     </button>
                   </form>
                   <button
                     class="secondary-button"
                     type="button"
                     disabled={guestLoading()}
-                    onClick={() => void handleRandomCreds()}
+                    onClick={() => {
+                      if (route().kind === "sign-up") handleRandomizeDraft();
+                      else void handleRandomCreds();
+                    }}
                   >
-                    {guestLoading() ? "Generating…" : "Generate at random"}
+                    {route().kind === "sign-up"
+                      ? "Randomize username and password"
+                      : guestLoading() ? "Generating…" : "Generate at random"}
                   </button>
+                  <Show when={route().kind === "sign-up"}>
+                    <p class="quiet-note">Randomize creates a draft only. Edit either field before creating the account.</p>
+                  </Show>
                   <Show when={guestError()}>
                     <p class="error-note" role="alert">{guestError()}</p>
                   </Show>
                 </div>
 
                 <div
-                  id="login-panel-persistent"
+                  id="login-panel-linked"
                   class="login-panel"
                   role="tabpanel"
-                  aria-labelledby="login-tab-persistent"
-                  hidden={loginTab() !== "persistent"}
+                  aria-labelledby="login-tab-linked"
+                  hidden={loginTab() !== "linked"}
                 >
                   <Show when={clerkEnabled}>
                     <Show
@@ -1361,7 +1477,14 @@ export default function App() {
                     </p>
                   </Show>
                 </div>
-              </section>
+                    </section>
+                    <div class="auth-dialog-actions">
+                      <button class="secondary-button compact-button" type="button" onClick={closeAuthDialog}>
+                        Cancel
+                      </button>
+                    </div>
+                  </div>
+                </dialog>
               </Show>
           }
           >

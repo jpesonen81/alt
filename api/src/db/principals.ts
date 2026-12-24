@@ -62,6 +62,15 @@ export type DisposableLoginResult =
   | { ok: true; session: WorkerSessionRecord; accountExpiresAt: string }
   | { ok: false; burned?: BurnedPrincipal };
 
+export type DisposableRegistrationResult =
+  | {
+      ok: true;
+      session: WorkerSessionRecord;
+      accountExpiresAt: string;
+      burned: BurnedPrincipal[];
+    }
+  | { ok: false; reason: "invalid" | "taken"; burned?: BurnedPrincipal };
+
 export type AccountProfile = {
   username: string | null;
   kind: "disposable" | "linked";
@@ -115,7 +124,7 @@ function nextAccountExpiry(from = Date.now()): string {
 }
 
 async function insertSession(
-  db: EntryDatabase,
+  db: PrincipalWriter,
   principalId: string,
   ttlMs: number,
 ): Promise<WorkerSessionRecord> {
@@ -270,6 +279,74 @@ export async function createDisposableRandomSession(db: EntryDatabase): Promise<
     accountExpiresAt,
     burned: allocated.burned,
   };
+}
+
+export async function registerDisposableSession(
+  db: EntryDatabase,
+  rawUsername: string,
+  password: string,
+): Promise<DisposableRegistrationResult> {
+  const username = normalizeUsername(rawUsername);
+  if (
+    !isValidUsername(username) ||
+    password.length < MIN_STREET_PASSWORD_LENGTH ||
+    password.length > MAX_STREET_PASSWORD_LENGTH
+  ) {
+    return { ok: false, reason: "invalid" };
+  }
+
+  const now = isoTimestamp();
+  const principalId = createPrincipalId();
+  const hashed = await hashPassword(password);
+  const accountExpiresAt = nextAccountExpiry();
+  const burned: BurnedPrincipal[] = [];
+
+  try {
+    const result = await db.transaction(async (tx) => {
+      const existing = await findPrincipalByUsername(tx, username);
+      if (existing) {
+        if (!isExpiredDisposable(existing)) {
+          return { ok: false as const, reason: "taken" as const };
+        }
+        const burnedPrincipal = await burnPrincipalRows(tx, existing.id);
+        if (burnedPrincipal) burned.push(burnedPrincipal);
+      }
+
+      await tx.insert(principals).values({
+        id: principalId,
+        kind: PRINCIPAL_KIND_DISPOSABLE,
+        username,
+        createdAt: now,
+        expiresAt: accountExpiresAt,
+      });
+      await tx.insert(identities).values({
+        id: createIdentityId(),
+        principalId,
+        provider: PASSWORD_IDENTITY_PROVIDER,
+        subject: username,
+        createdAt: now,
+      });
+      await tx.insert(passwordCredentials).values({
+        principalId,
+        salt: hashed.salt,
+        hash: hashed.hash,
+        iterations: hashed.iterations,
+        createdAt: now,
+      });
+      const session = await insertSession(tx, principalId, STREET_SESSION_TTL_MS);
+      return { ok: true as const, session, accountExpiresAt };
+    });
+
+    if (!result.ok) {
+      return { ok: false, reason: result.reason, burned: burned[0] };
+    }
+    return { ...result, burned };
+  } catch (error) {
+    if (error instanceof Error && error.message.includes("UNIQUE constraint failed")) {
+      return { ok: false, reason: "taken", burned: burned[0] };
+    }
+    throw error;
+  }
 }
 
 export async function loginDisposableSession(

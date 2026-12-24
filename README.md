@@ -19,7 +19,7 @@ The root README is the architecture overview. Each service directory keeps its o
 
 | Path | README | Role |
 | --- | --- | --- |
-| [`frontend/`](./frontend/) | [`frontend/README.md`](./frontend/README.md) | SolidJS 2 diary UI, Clerk sign-in, mock or Worker client, Cloudflare static deploy |
+| [`frontend/`](./frontend/) | [`frontend/README.md`](./frontend/README.md) | SolidJS 2 public-feed and diary UI, menu-driven auth dialogs, mock or Worker client, Cloudflare static deploy |
 | [`api/`](./api/) | [`api/README.md`](./api/README.md) | Cloudflare Worker HTTP API, Clerk verification, Turso, Redis publish |
 | [`ws-service/`](./ws-service/) | [`ws-service/README.md`](./ws-service/README.md) | Go WebSocket gateway, Redis Pub/Sub fan-out, Render deploy |
 | [`clerk/`](./clerk/) | [`clerk/README.md`](./clerk/README.md) | Clerk authentication notes and free-tier snapshot |
@@ -52,7 +52,7 @@ Browser
 
 | Concern | Service | Role |
 | --- | --- | --- |
-| Application identity and sessions | Clerk, plus Worker disposable sessions | Persistent GitHub/GitLab, or Disposable nickname+password / Generate at random; the Worker derives the owner principal |
+| Application identity and sessions | Clerk, plus Worker disposable sessions | Linked GitHub/GitLab, or Disposable chosen credentials / Generate at random; the Worker derives the owner principal |
 | Application API | Cloudflare Workers | Stateless HTTP endpoints for diary operations |
 | Frontend | SolidJS 2 + TypeScript | Static Cloudflare Workers Static Assets deploy |
 | Durable structured data | Turso + Drizzle ORM | Source of truth for entries and attachment metadata |
@@ -65,7 +65,7 @@ The Worker API stays the HTTP source of truth. Redis carries events; Turso holds
 
 ## Core application flow
 
-1. A user signs in through Clerk, or with a Disposable nickname and password (Generate at random mints both).
+1. A user signs in through Clerk, or with Disposable chosen credentials (sign-up can randomize an editable draft; Generate at random mints both for login).
 2. The frontend calls the Worker API with the Clerk session or a Worker disposable session token.
 3. The Worker verifies the session and derives the owner principal.
 4. The Worker reads and writes diary records in Turso through Drizzle ORM, scoped to that user ID.
@@ -82,11 +82,11 @@ The testing deploy is live:
 - API: `https://munjuttu-api.munjuttu.workers.dev`
 - Gateway: `https://munjuttu-ws.onrender.com`
 
-Clerk login works on that frontend. A signed-in session can list private entries from the Worker. The Worker implements authenticated entry CRUD with private-by-default visibility. Unauthenticated `GET /api/posts/:id` and `GET /api/posts/random` return sanitized public posts. Successful writes publish Redis events. The Cloudflare testing frontend includes `VITE_WS_BASE_URL`, so a signed-in session can open the gateway.
+Clerk login works on that frontend. A signed-in session can list private entries from the Worker. The Worker implements authenticated entry CRUD with private-by-default visibility. Unauthenticated `GET /api/posts`, `GET /api/posts/:id`, and `GET /api/posts/random` return sanitized public posts. Chosen-credential disposable registration is available at `POST /api/sessions/disposable/register`. Successful writes publish Redis events. The Cloudflare testing frontend includes `VITE_WS_BASE_URL`, so a signed-in session can open the gateway.
 
-The entry list defaults to 20 items (maximum 100). Cursor pagination is unimplemented. Entry writes allow titles up to 100 characters, bodies up to 2,000 characters, and moods up to 50 characters. JSON request bodies are capped at 16 KiB. Image uploads accept WebP only, at most 2 MiB each and 6 images per entry. Redis rate limiting, create idempotency, and recent-list caching remain deferred.
+The entry list defaults to 20 items (maximum 100). Entry cursor pagination is unimplemented; the public post collection supports opaque cursors. Entry writes allow titles up to 100 characters, bodies up to 2,000 characters, and moods up to 50 characters. JSON request bodies are capped at 16 KiB. Image uploads accept WebP only, at most 2 MiB each and 6 images per entry. Redis rate limiting, create idempotency, and recent-list caching remain deferred.
 
-Local frontend development still uses a browser-local mock when `VITE_API_BASE_URL` is blank. Sharing, `/p/:id`, and Discover work in that mock and on the testing deploy.
+Local frontend development still uses a browser-local mock when `VITE_API_BASE_URL` is blank. The public feed, chosen-credential registration/login, sharing, `/p/:id`, and Discover work in that mock and on the testing deploy.
 
 For Worker-backed diary material, `api/` has a TypeScript seeder. `npm run seed -- --target local --confirm` creates five Clerk development users (`munjuttu.seed.N+clerk_test@example.com`, code `424242`) and backdated private and public entries, including a few WebP images. Set `SEED_USER_PASSWORD` in gitignored `.dev.vars`. Re-running seed updates the same `seed_…` rows. `npm run seed:reset -- --target local --confirm` deletes only that initial seed data. Seed and reset write the shared development Turso/Blob stack, so they need `--confirm`. After the seed, `npm run seed:live -- --target local` posts through the Worker every 2 to 20 seconds so signed-in clients refresh like real traffic, and prints matching Sentry API logs by request ID. `--target testing` needs `--confirm` for live posts. Log tailing needs `SENTRY_LOGS_TOKEN` with `org:read`. Details are in [`api/README.md`](./api/README.md).
 

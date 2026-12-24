@@ -364,6 +364,57 @@ describe("entries routes", () => {
 });
 
 describe("public post routes", () => {
+  it("lists only public posts with sanitized cursor pages", async () => {
+    await createEntryForUser(db, "user_1", {
+      ...entryInput("entry_1", "2026-01-01T00:00:00.000Z"),
+      visibility: "public",
+      publishedAt: "2026-01-01T00:00:00.000Z",
+    });
+    await createEntryForUser(db, "user_1", {
+      ...entryInput("entry_2", "2026-01-03T00:00:00.000Z"),
+      visibility: "public",
+      publishedAt: "2026-01-03T00:00:00.000Z",
+    });
+    await createEntryForUser(db, "user_2", {
+      ...entryInput("entry_3", "2026-01-02T00:00:00.000Z"),
+      visibility: "public",
+      publishedAt: "2026-01-02T00:00:00.000Z",
+    });
+    await createEntryForUser(db, "user_1", {
+      ...entryInput("entry_private", "2026-01-04T00:00:00.000Z"),
+      visibility: "private",
+    });
+
+    const firstResponse = await app.request("http://localhost/api/posts?limit=2", {}, ENV);
+    expect(firstResponse.status).toBe(200);
+    const first = (await firstResponse.json()) as {
+      items: PublicPostResponse[];
+      nextCursor: string | null;
+    };
+    expect(first.items.map((post) => post.id)).toEqual(["entry_2", "entry_3"]);
+    expect(first.nextCursor).toEqual(expect.any(String));
+    expect(JSON.stringify(first)).not.toContain("ownerPrincipalId");
+    expect(JSON.stringify(first)).not.toContain("clerkUserId");
+    expect(first.items.some((post) => post.id === "entry_private")).toBe(false);
+
+    const secondResponse = await app.request(
+      `http://localhost/api/posts?limit=2&cursor=${encodeURIComponent(first.nextCursor!)}`,
+      {},
+      ENV,
+    );
+    expect(secondResponse.status).toBe(200);
+    const second = (await secondResponse.json()) as {
+      items: PublicPostResponse[];
+      nextCursor: string | null;
+    };
+    expect(second.items.map((post) => post.id)).toEqual(["entry_1"]);
+    expect(second.nextCursor).toBeNull();
+
+    const invalid = await app.request("http://localhost/api/posts?cursor=not-a-cursor", {}, ENV);
+    expect(invalid.status).toBe(400);
+    expect(((await invalid.json()) as ErrorResponse).error.code).toBe("validation_error");
+  });
+
   it("returns a random public post without authentication", async () => {
     const empty = await app.request("http://localhost/api/posts/random", {}, ENV);
     expect(empty.status).toBe(200);
