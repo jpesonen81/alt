@@ -6,6 +6,8 @@ import (
 	"time"
 
 	"github.com/coder/websocket"
+
+	"github.com/jpesonen81/alt/ws-service/internal/observe"
 )
 
 const writeTimeout = 5 * time.Second
@@ -141,7 +143,10 @@ func (h *Hub) write(conn *websocket.Conn, payload []byte) {
 
 	ctx, cancel := context.WithTimeout(context.Background(), writeTimeout)
 	defer cancel()
-	_ = conn.Write(ctx, websocket.MessageText, payload)
+	if err := conn.Write(ctx, websocket.MessageText, payload); err != nil {
+		observe.CaptureWarning(err)
+		observe.LogWarn(ctx, "hub_write_failed")
+	}
 }
 
 func (h *Hub) mutexFor(conn *websocket.Conn) *sync.Mutex {

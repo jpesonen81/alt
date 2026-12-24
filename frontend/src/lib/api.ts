@@ -9,6 +9,8 @@
  * from the verified Clerk session token.
  */
 
+import { logFrontendWarning } from "./sentry";
+
 export type Visibility = "private" | "public";
 
 export type EntryAttachment = {
@@ -282,6 +284,7 @@ export function createApiClient(config: ApiClientConfig): ApiClient {
         body: options.json === undefined ? undefined : JSON.stringify(options.json),
       });
     } catch {
+      logFrontendWarning("api_network_error", { method, path });
       throw new ApiError(0, "network_error", "Could not reach the API. Check your connection.");
     }
 
@@ -312,6 +315,13 @@ export function createApiClient(config: ApiClientConfig): ApiClient {
         // Non-JSON error body: keep the safe status-derived message.
       }
 
+      if (response.status >= 500) {
+        logFrontendWarning("api_server_error", {
+          status: response.status,
+          code,
+          requestId: responseRequestId,
+        });
+      }
       throw new ApiError(response.status, code, message, details, responseRequestId);
     }
 

@@ -17,6 +17,8 @@ type Config struct {
 	TursoURL       string
 	TursoToken     string
 	AllowedOrigins []string
+	SentryDSN      string
+	AppEnv         string
 }
 
 // Load reads and validates required environment variables.
@@ -31,6 +33,8 @@ func Load() (*Config, error) {
 		RedisURL:       strings.TrimSpace(os.Getenv("UPSTASH_REDIS_URL")),
 		TursoURL:       strings.TrimSpace(os.Getenv("TURSO_DATABASE_URL")),
 		TursoToken:     strings.TrimSpace(os.Getenv("TURSO_AUTH_TOKEN")),
+		SentryDSN:      strings.TrimSpace(os.Getenv("SENTRY_DSN")),
+		AppEnv:         getenv("APP_ENV", "development"),
 	}
 
 	origins, err := parseOrigins(os.Getenv("ALLOWED_ORIGINS"))

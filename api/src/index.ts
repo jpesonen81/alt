@@ -1,3 +1,4 @@
+import * as Sentry from "@sentry/cloudflare";
 import { Hono } from "hono";
 import { HTTPException } from "hono/http-exception";
 import { corsMiddleware } from "./middleware/cors";
@@ -89,6 +90,11 @@ app.onError((err, c) => {
     return c.json(errorBody(new AppError(status, code, err.message || "Request failed")), status);
   }
 
+  Sentry.captureException(err);
+  Sentry.logger.error("unhandled_error", {
+    requestId: c.get("requestId"),
+    errorName: err instanceof Error ? err.name : "Error",
+  });
   console.error(
     JSON.stringify({
       level: "error",

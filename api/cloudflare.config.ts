@@ -9,9 +9,10 @@ export default defineConfig({
 	worker: {
 		name: "munjuttu-api",
 		compatibilityDate: "2026-03-01",
+		compatibilityFlags: ["nodejs_compat"],
 		entrypoint: "src/index.ts",
 		env: {
-			APP_ENV: bindings.text("development"),
+			APP_ENV: bindings.text("testing"),
 			ALLOWED_ORIGINS: bindings.text("http://localhost:5173,http://127.0.0.1:5173,https://munjuttu-frontend.munjuttu.workers.dev"),
 			// Local values come from api/.dev.vars (symlink to ../.dev.vars) under `cf dev`; deployed values are set as Worker secrets.
 			CLERK_SECRET_KEY: bindings.secret(),
@@ -20,6 +21,7 @@ export default defineConfig({
 			UPSTASH_REDIS_REST_URL: bindings.secret(),
 			UPSTASH_REDIS_REST_TOKEN: bindings.secret(),
 			UPSTASH_BLOB_TOKEN: bindings.secret(),
+			SENTRY_DSN: bindings.secret(),
 		},
 	},
 });

@@ -8,7 +8,7 @@ The deployed API is `https://munjuttu-api.munjuttu.workers.dev`.
 
 ## What the Worker does
 
-- Request-id logging, CORS, JSON errors, and health endpoints.
+- Request-id logging, CORS, JSON errors, health endpoints, and Sentry errors, traces, and logs.
 - Clerk server-side token verification for private `/api/*` routes. The Worker verifies `Authorization: Bearer <token>` and derives `clerkUserId` from the verified token (`sub`). A missing or invalid token returns `401`.
 - Drizzle schema, edge-safe `@libsql/client` connection, owner-scoped entry queries, and Turso connectivity readiness.
 - Authenticated list, create, get, partial update, and delete with validation and ownership checks.
@@ -19,7 +19,7 @@ The deployed API is `https://munjuttu-api.munjuttu.workers.dev`.
 ## Endpoints
 
 - `GET /health/live` - liveness check
-- `GET /health/ready` - config and dependency readiness; Turso must be configured and reachable for `ready: true`. Redis and Blob are reported as configured or degraded from their secrets; readiness does not ping Redis or Blob, and missing Blob config does not fail Turso readiness.
+- `GET /health/ready` - config and dependency readiness; Turso must be configured and reachable for `ready: true`. Redis and Blob are pinged when configured and reported as `ok` or `degraded`. Missing or unreachable Redis or Blob does not fail Turso readiness.
 - `GET /` - small JSON index
 - `GET /api/entries` - list the current user's entries (default limit 20, maximum 100)
 - `POST /api/entries` - create an entry
@@ -93,7 +93,7 @@ curl -i http://localhost:8787/api/entries
 Expected:
 
 - `/health/live` => `200` with `{ "status": "ok" ... }`
-- `/health/ready` => `503` when Turso is not configured or is unreachable, with JSON showing which checks are configured
+- `/health/ready` => `503` when Turso is not configured or is unreachable, with JSON showing which checks are configured. Redis and Blob pings report `ok` or `degraded` and do not change `ready`
 - `/api/entries` without token => `401` unauthorized
 - `/api/entries` with a valid Clerk token => `200` with an `items` array when Turso is configured
 
@@ -128,7 +128,7 @@ curl -i -X OPTIONS http://localhost:8787/api/entries \
   -H "Access-Control-Request-Method: GET"
 ```
 
-Allowed origins come from `ALLOWED_ORIGINS` (comma-separated). The configured list includes the Vite local origins and `https://munjuttu-frontend.munjuttu.workers.dev`. Allowed request headers are `Authorization`, `Content-Type`, `Idempotency-Key`, and `X-Request-Id`.
+Allowed origins come from `ALLOWED_ORIGINS` (comma-separated). The configured list includes the Vite local origins and `https://munjuttu-frontend.munjuttu.workers.dev`. Allowed request headers are `Authorization`, `Content-Type`, `Idempotency-Key`, `X-Request-Id`, `sentry-trace`, and `baggage`.
 
 ## Config / secrets
 
@@ -169,7 +169,9 @@ cf deploy --dry-run   # validate build + bindings without changing traffic
 cf deploy             # build and deploy to munjuttu-api.munjuttu.workers.dev
 ```
 
-Set `CLERK_SECRET_KEY`, `TURSO_DATABASE_URL`, `TURSO_AUTH_TOKEN`, `UPSTASH_REDIS_REST_URL`, `UPSTASH_REDIS_REST_TOKEN`, and `UPSTASH_BLOB_TOKEN` as Worker secrets before authenticated requests, realtime publish, and image uploads. `APP_ENV` and `ALLOWED_ORIGINS` are plain vars in `cloudflare.config.ts`.
+Set `CLERK_SECRET_KEY`, `TURSO_DATABASE_URL`, `TURSO_AUTH_TOKEN`, `UPSTASH_REDIS_REST_URL`, `UPSTASH_REDIS_REST_TOKEN`, `UPSTASH_BLOB_TOKEN`, and `SENTRY_DSN` as Worker secrets before authenticated requests, realtime publish, image uploads, and Sentry reporting. `APP_ENV` and `ALLOWED_ORIGINS` are plain vars in `cloudflare.config.ts`. The Worker tags Sentry events with `service=api`.
+
+`SENTRY_AUTH_TOKEN` is a build-time secret for source map upload. Keep it in the environment or the repo-root `.dev.vars`. Do not store it as a Worker secret. When it is set, `cf deploy` uploads hidden Worker source maps to Sentry and deletes the `.map` files from the build output.
 
 ## Manual smoke script
 

@@ -13,7 +13,7 @@ The root [`AGENTS.md`](../AGENTS.md) holds repo-wide status: API milestones, pro
 - Preserve the demo sign-in path when `VITE_CLERK_PUBLISHABLE_KEY` is unset: a valid email and non-empty password opens the diary and sends nothing.
 - Keep the mock client (`src/lib/mockApi.ts`) as the default. Blank `VITE_API_BASE_URL` must keep working.
 - Treat `src/lib/api.ts` as the Worker client. It maps the live API's camelCase entry JSON, sends `visibility`, uploads converted WebP images, and reads public posts from `/api/posts/:id` and `/api/posts/random` without a Clerk token. Public images load from `/api/posts/:id/attachments/:attachmentId`. Local mock mode stays the default when `VITE_API_BASE_URL` is blank. Do not change `../api/` from a frontend-only task.
-- Frontend env may contain the Clerk publishable key, `VITE_API_BASE_URL`, and `VITE_WS_BASE_URL`. Never add Clerk secrets, Turso, Upstash, Blob, or Cloudflare tokens to this directory.
+- Frontend env may contain the Clerk publishable key, `VITE_API_BASE_URL`, `VITE_WS_BASE_URL`, the public `VITE_SENTRY_DSN`, and `VITE_SENTRY_ENVIRONMENT`. Never add Clerk secrets, Turso, Upstash, Blob, Cloudflare tokens, or `SENTRY_AUTH_TOKEN` to this directory.
 - Never send or store `clerk_user_id` or any other owner id. Public responses stay a `PublicPost` allowlist.
 - Keep `/p/:id` usable without a session, with `noindex, nofollow`.
 - This directory stays a static Vite app. Deploy with the `cf` CLI. Do not add a Worker entrypoint, server routes, or secrets to `cloudflare.config.ts`.

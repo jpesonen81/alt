@@ -1,7 +1,9 @@
+import * as Sentry from "@sentry/cloudflare";
 import { Bucket, BlobError } from "@upstash/blob";
 import { MAX_ATTACHMENT_BYTES, WEBP_MEDIA_TYPE } from "./attachmentLimits";
 import type { AppEnv } from "./env";
 import { AppError } from "./errors";
+import { traceDependency } from "./trace";
 
 export type StoredBlob = {
   body: ReadableStream<Uint8Array>;
@@ -57,19 +59,45 @@ function memoryBlobStore(): BlobStore {
   };
 }
 
+const BLOB_READINESS_TIMEOUT_MS = 5_000;
+
+export async function checkBlobConnection(env: AppEnv): Promise<boolean> {
+  if (!env.UPSTASH_BLOB_TOKEN) return false;
+  if (env.APP_ENV === "test") return true;
+
+  try {
+    const bucket = new Bucket({ token: env.UPSTASH_BLOB_TOKEN });
+    await Promise.race([
+      traceDependency("blob.list", "file", () => bucket.list({ limit: 1 })),
+      new Promise((_, reject) => {
+        setTimeout(() => reject(new Error("blob_readiness_timeout")), BLOB_READINESS_TIMEOUT_MS);
+      }),
+    ]);
+    return true;
+  } catch (error) {
+    Sentry.logger.warn("blob_readiness_failed", {
+      errorName: error instanceof Error ? error.name : "Error",
+    });
+    Sentry.captureException(error, { level: "warning" });
+    return false;
+  }
+}
+
 function upstashBlobStore(token: string): BlobStore {
   const bucket = new Bucket({ token });
   return {
     async put(path, body, contentType) {
-      await bucket.put(path, body, {
-        contentType,
-        contentTypes: [WEBP_MEDIA_TYPE],
-        maxSize: MAX_ATTACHMENT_BYTES,
-      });
+      await traceDependency("blob.put", "file", () =>
+        bucket.put(path, body, {
+          contentType,
+          contentTypes: [WEBP_MEDIA_TYPE],
+          maxSize: MAX_ATTACHMENT_BYTES,
+        }),
+      );
     },
     async get(path) {
       try {
-        const downloaded = await bucket.get(path);
+        const downloaded = await traceDependency("blob.get", "file", () => bucket.get(path));
         return {
           body: downloaded.body,
           contentType: downloaded.contentType || WEBP_MEDIA_TYPE,
@@ -81,7 +109,9 @@ function upstashBlobStore(token: string): BlobStore {
     },
     async del(paths) {
       if (paths.length === 0) return;
-      await bucket.del(paths.length === 1 ? paths[0]! : paths);
+      await traceDependency("blob.delete", "file", () =>
+        bucket.del(paths.length === 1 ? paths[0]! : paths),
+      );
     },
   };
 }

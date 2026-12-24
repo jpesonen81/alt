@@ -48,6 +48,7 @@ Browser
 | Ephemeral/supporting data | Upstash Redis | Realtime Pub/Sub now; rate limits, idempotency, and list cache later |
 | Realtime fan-out | Go `ws-service` on Render | Clerk-authenticated WebSockets that deliver Redis events to signed-in browsers |
 | Media files | Upstash Blob | Private WebP images, Worker-proxied; video and audio later |
+| Observability | Sentry | Errors, traces, and logs from the frontend, Worker, and gateway; source maps uploaded at build time |
 
 The Worker API stays the HTTP source of truth. Redis carries events; Turso holds the durable records.
 
@@ -97,4 +98,4 @@ Clerk authenticates application users only. Operator credentials for Cloudflare,
 
 ## Out of scope for the first POC
 
-Collaborative diaries, teams, rich text, full-text search, offline sync, push notifications, end-to-end encryption, import/export, mobile apps, an admin dashboard, production-grade observability, internationalization, and marketing pages.
+Collaborative diaries, teams, rich text, full-text search, offline sync, push notifications, end-to-end encryption, import/export, mobile apps, an admin dashboard, internationalization, and marketing pages.

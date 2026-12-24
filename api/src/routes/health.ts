@@ -1,7 +1,8 @@
 import { Hono } from "hono";
 import type { EnvBindings } from "../lib/env";
-import { hasBlobConfig } from "../lib/blob";
+import { checkBlobConnection, hasBlobConfig } from "../lib/blob";
 import { getEnv, hasRedisConfig, hasTursoConfig } from "../lib/env";
+import { checkRedisConnection } from "../lib/realtime";
 import type { AppVariables } from "../middleware/requestContext";
 import { checkTursoConnection } from "../db";
 
@@ -18,7 +19,13 @@ healthRoutes.get("/health/live", (c) => {
 healthRoutes.get("/health/ready", async (c) => {
   const env = getEnv(c.env);
   const tursoConfigured = hasTursoConfig(env);
+  const redisConfigured = hasRedisConfig(env);
+  const blobConfigured = hasBlobConfig(env);
   const tursoOk = tursoConfigured && (await checkTursoConnection(env, c.get("requestId")));
+  const redisOk = redisConfigured
+    ? env.APP_ENV === "test" || (await checkRedisConnection(env))
+    : false;
+  const blobOk = blobConfigured ? await checkBlobConnection(env) : false;
   const checks = {
     config: {
       ok: Boolean(env.APP_ENV && env.ALLOWED_ORIGINS),
@@ -28,10 +35,10 @@ healthRoutes.get("/health/ready", async (c) => {
       ok: tursoOk,
     },
     redis: {
-      configured: hasRedisConfig(env),
+      configured: redisConfigured,
       // Redis is non-authoritative; missing/degraded should not block core Turso-backed ops.
-      ok: true,
-      degraded: !hasRedisConfig(env),
+      ok: redisConfigured ? redisOk : true,
+      degraded: !redisConfigured || !redisOk,
     },
     clerk: {
       configured: Boolean(env.CLERK_SECRET_KEY),
@@ -39,10 +46,10 @@ healthRoutes.get("/health/ready", async (c) => {
       ok: true,
     },
     blob: {
-      configured: hasBlobConfig(env),
+      configured: blobConfigured,
       // Blob is non-authoritative for core Turso readiness.
-      ok: true,
-      degraded: !hasBlobConfig(env),
+      ok: blobConfigured ? blobOk : true,
+      degraded: !blobConfigured || !blobOk,
     },
   };
 

@@ -13,7 +13,7 @@ Munjuttu is a quiet, private diary: fast to write in, easy to revisit, and expli
 3. **Small, honest POC.** A few polished flows over many half-finished features.
 4. **Clear boundaries.** A public post is a sanitized projection of an entry, never the raw private record.
 
-The UI implements diary plus opt-in sharing: entry CRUD, visibility, image attachments, shareable `/p/:id` links, Flashback, and Discover. The Cloudflare testing deploy talks to the Worker for private entry CRUD, visibility, image uploads, and public post reads. When `VITE_WS_BASE_URL` is set, a signed-in Clerk session also opens the WebSocket gateway and refreshes the diary, Discover, and a matching `/p/:id` view after remote changes.
+The UI implements diary plus opt-in sharing: entry CRUD, visibility, image attachments, shareable `/p/:id` links, Flashback, and Discover. The Cloudflare testing deploy talks to the Worker for private entry CRUD, visibility, image uploads, and public post reads. When `VITE_WS_BASE_URL` is set, a signed-in Clerk session also opens the WebSocket gateway and refreshes the diary, Discover, and a matching `/p/:id` view after remote changes. When `VITE_SENTRY_DSN` is set, the browser reports errors, traces, and logs to Sentry with diary content and tokens scrubbed.
 
 ## Current behavior
 
@@ -139,10 +139,12 @@ Copy `frontend/.env.example` to `frontend/.env.local`:
 | `VITE_CLERK_PUBLISHABLE_KEY` | Clerk publishable key (`pk_test_...` / `pk_live_...`). Required for real sign-in. Safe in browser builds. |
 | `VITE_API_BASE_URL` | Worker origin, no trailing slash. Blank uses the mock. The Cloudflare testing build sets `https://munjuttu-api.munjuttu.workers.dev`. |
 | `VITE_WS_BASE_URL` | WebSocket gateway origin, no trailing slash. Used only with Clerk and `VITE_API_BASE_URL`. Blank keeps request/response only. The testing build sets `https://munjuttu-ws.onrender.com`. |
+| `VITE_SENTRY_DSN` | Public Sentry DSN. Blank disables Sentry so mock and demo mode stay unchanged. |
+| `VITE_SENTRY_ENVIRONMENT` | Sentry environment tag. Blank uses `development` in Vite dev and `testing` in production builds. |
 
 Vite embeds these at build time. `.env.local` is gitignored.
 
-Frontend env and source hold the Clerk publishable key and public service URLs only. Clerk secret keys, Turso tokens, Upstash tokens, and Blob tokens stay on the Worker and gateway.
+Frontend env and source hold the Clerk publishable key, public service URLs, and the public Sentry DSN only. Clerk secret keys, Turso tokens, Upstash tokens, Blob tokens, and `SENTRY_AUTH_TOKEN` stay off the browser bundle.
 
 ## Local development
 
@@ -167,9 +169,13 @@ cd frontend
 npm ci
 VITE_API_BASE_URL=https://munjuttu-api.munjuttu.workers.dev \
 VITE_WS_BASE_URL=https://munjuttu-ws.onrender.com \
+VITE_SENTRY_DSN=<public DSN> \
+VITE_SENTRY_ENVIRONMENT=testing \
 npm run build
 cf deploy dist        # assets-only deploy of the Vite output
 ```
+
+When `SENTRY_AUTH_TOKEN` is set in the environment or the repo-root `.dev.vars`, the production build uploads hidden source maps to Sentry and deletes the `.map` files from `dist/`. The token stays off the browser bundle.
 
 Set `VITE_CLERK_PUBLISHABLE_KEY` at build time. The Worker `ALLOWED_ORIGINS` and gateway `ALLOWED_ORIGINS` must include `https://munjuttu-frontend.munjuttu.workers.dev`.
 
@@ -181,7 +187,7 @@ The current testing hosts are:
 
 ## Out of scope
 
-Server code or secrets in `frontend/`, public sharing without an explicit Public choice, comments, follows, notifications, rich text, end-to-end encryption, offline sync, full-text search, video or audio uploads, internationalization, and production observability.
+Server code or secrets in `frontend/`, public sharing without an explicit Public choice, comments, follows, notifications, rich text, end-to-end encryption, offline sync, full-text search, video or audio uploads, and internationalization.
 
 Later product ideas, not in this UI: "on this day", mood filters, calendar, export/import, video and audio attachments, prompts, and streaks.
 

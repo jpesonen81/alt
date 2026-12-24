@@ -24,3 +24,10 @@ UPSTASH_REDIS_URL=
 
 # Upstash Blob (private WebP images; worker-proxied)
 UPSTASH_BLOB_TOKEN=
+
+# Sentry DSN for the Worker and gateway. Keep this server-side.
+SENTRY_DSN=
+
+# Sentry auth token for source map upload during frontend and API builds.
+# Keep this server-side. Do not put it in frontend env or the browser bundle.
+SENTRY_AUTH_TOKEN=

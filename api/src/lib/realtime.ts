@@ -1,4 +1,6 @@
+import * as Sentry from "@sentry/cloudflare";
 import { getEnv, hasRedisConfig, type AppEnv, type EnvBindings } from "./env";
+import { traceDependency } from "./trace";
 
 export const REALTIME_CHANNEL = "realtime:events";
 
@@ -52,15 +54,22 @@ async function publishOne(env: AppEnv, event: RealtimeEvent): Promise<void> {
   if (!baseUrl || !token) return;
 
   try {
-    const response = await fetch(`${baseUrl}/publish/${REALTIME_CHANNEL}`, {
-      method: "POST",
-      headers: {
-        Authorization: `Bearer ${token}`,
-        "Content-Type": "application/json",
-      },
-      body: JSON.stringify(event),
-    });
+    const response = await traceDependency("redis.publish", "http.client", () =>
+      fetch(`${baseUrl}/publish/${REALTIME_CHANNEL}`, {
+        method: "POST",
+        headers: {
+          Authorization: `Bearer ${token}`,
+          "Content-Type": "application/json",
+        },
+        body: JSON.stringify(event),
+      }),
+    );
     if (!response.ok) {
+      Sentry.logger.warn("realtime_publish_failed", {
+        status: response.status,
+        eventType: event.event_type,
+      });
+      Sentry.captureMessage("realtime_publish_failed", "warning");
       console.error(
         JSON.stringify({
           level: "error",
@@ -71,6 +80,11 @@ async function publishOne(env: AppEnv, event: RealtimeEvent): Promise<void> {
       );
     }
   } catch (error) {
+    Sentry.logger.warn("realtime_publish_failed", {
+      eventType: event.event_type,
+      errorName: error instanceof Error ? error.name : "Error",
+    });
+    Sentry.captureException(error, { level: "warning" });
     console.error(
       JSON.stringify({
         level: "error",
@@ -79,5 +93,26 @@ async function publishOne(env: AppEnv, event: RealtimeEvent): Promise<void> {
         error: error instanceof Error ? error.message : "unknown",
       }),
     );
+  }
+}
+
+const REDIS_READINESS_TIMEOUT_MS = 5_000;
+
+export async function checkRedisConnection(env: AppEnv): Promise<boolean> {
+  const baseUrl = env.UPSTASH_REDIS_REST_URL?.replace(/\/$/, "");
+  const token = env.UPSTASH_REDIS_REST_TOKEN;
+  if (!baseUrl || !token) return false;
+
+  try {
+    const response = await traceDependency("redis.ping", "http.client", () =>
+      fetch(`${baseUrl}/ping`, {
+        method: "GET",
+        headers: { Authorization: `Bearer ${token}` },
+        signal: AbortSignal.timeout(REDIS_READINESS_TIMEOUT_MS),
+      }),
+    );
+    return response.ok;
+  } catch {
+    return false;
   }
 }

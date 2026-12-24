@@ -1,6 +1,7 @@
 import { createClient } from "@libsql/client/web";
 import { drizzle } from "drizzle-orm/libsql/web";
 import type { AppEnv } from "../lib/env";
+import { traceDependency } from "../lib/trace";
 import { databaseSchema } from "./schema";
 
 const TURSO_READINESS_TIMEOUT_MS = 5_000;
@@ -32,12 +33,14 @@ export async function withDb<T>(
   operation: (db: AppDatabase) => Promise<T>,
   fetchImpl?: typeof fetch,
 ): Promise<T> {
-  const db = createDb(env, fetchImpl);
-  try {
-    return await operation(db);
-  } finally {
-    db.$client.close();
-  }
+  return traceDependency("turso.query", "db", async () => {
+    const db = createDb(env, fetchImpl);
+    try {
+      return await operation(db);
+    } finally {
+      db.$client.close();
+    }
+  });
 }
 
 const readinessFetch: typeof fetch = (input, init) =>
