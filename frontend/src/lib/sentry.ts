@@ -52,6 +52,7 @@ export function initSentry(): void {
     },
     initialScope: {
       tags: { service: "frontend" },
+      attributes: { service: "frontend" },
     },
     beforeSend(event) {
       return scrubUnknown(event) as typeof event;
@@ -67,5 +68,5 @@ export function initSentry(): void {
 
 export function logFrontendWarning(message: string, attributes?: Record<string, string | number | boolean>): void {
   if (!import.meta.env.VITE_SENTRY_DSN?.trim()) return;
-  Sentry.logger.warn(message, attributes);
+  Sentry.logger.warn(message, { service: "frontend", ...attributes });
 }

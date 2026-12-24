@@ -6,6 +6,7 @@ import { requireClerkAuth, type AuthVariables } from "./middleware/auth";
 import { requestContext } from "./middleware/requestContext";
 import { AppError, errorBody } from "./lib/errors";
 import type { EnvBindings } from "./lib/env";
+import { logApi } from "./lib/log";
 import { healthRoutes } from "./routes/health";
 import { entryRoutes } from "./routes/entries";
 import { postRoutes } from "./routes/posts";
@@ -91,7 +92,7 @@ app.onError((err, c) => {
   }
 
   Sentry.captureException(err);
-  Sentry.logger.error("unhandled_error", {
+  logApi("error", "unhandled_error", {
     requestId: c.get("requestId"),
     errorName: err instanceof Error ? err.name : "Error",
   });

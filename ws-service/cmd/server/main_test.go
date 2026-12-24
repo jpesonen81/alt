@@ -36,3 +36,15 @@ func TestWSMissingTokenUnauthorized(t *testing.T) {
 		t.Fatalf("status = %d, want 401", rec.Code)
 	}
 }
+
+func TestWSInvalidTokenUnauthorized(t *testing.T) {
+	cfg := &config.Config{AllowedOrigins: []string{"http://localhost:5173"}}
+	handler := wsHandler(cfg, auth.NewVerifier("sk_test_dummy"), hub.New())
+
+	req := httptest.NewRequest(http.MethodGet, "/ws?token=not-a-jwt", nil)
+	rec := httptest.NewRecorder()
+	handler.ServeHTTP(rec, req)
+	if rec.Code != http.StatusUnauthorized {
+		t.Fatalf("status = %d, want 401", rec.Code)
+	}
+}

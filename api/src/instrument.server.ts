@@ -19,6 +19,7 @@ export default defineCloudflareOptions((env: EnvBindings) => {
     },
     initialScope: {
       tags: { service: "api" },
+      attributes: { service: "api" },
     },
     beforeSend(event) {
       return scrubUnknown(event) as typeof event;

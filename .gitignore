@@ -6,8 +6,12 @@ dist/
 *.tsbuildinfo
 .vite/
 .cloudflare/
+.wrangler/
 .dev.vars
 .dev.vars.*
 !.dev.vars.example
 .env.sentry-build-plugin
 ws-service/server
+coverage/
+*.log
+.DS_Store

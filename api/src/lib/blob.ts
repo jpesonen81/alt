@@ -3,6 +3,7 @@ import { Bucket, BlobError } from "@upstash/blob";
 import { MAX_ATTACHMENT_BYTES, WEBP_MEDIA_TYPE } from "./attachmentLimits";
 import type { AppEnv } from "./env";
 import { AppError } from "./errors";
+import { logApi } from "./log";
 import { traceDependency } from "./trace";
 
 export type StoredBlob = {
@@ -61,7 +62,7 @@ function memoryBlobStore(): BlobStore {
 
 const BLOB_READINESS_TIMEOUT_MS = 5_000;
 
-export async function checkBlobConnection(env: AppEnv): Promise<boolean> {
+export async function checkBlobConnection(env: AppEnv, requestId?: string): Promise<boolean> {
   if (!env.UPSTASH_BLOB_TOKEN) return false;
   if (env.APP_ENV === "test") return true;
 
@@ -75,7 +76,8 @@ export async function checkBlobConnection(env: AppEnv): Promise<boolean> {
     ]);
     return true;
   } catch (error) {
-    Sentry.logger.warn("blob_readiness_failed", {
+    logApi("warn", "blob_readiness_failed", {
+      ...(requestId ? { requestId } : {}),
       errorName: error instanceof Error ? error.name : "Error",
     });
     Sentry.captureException(error, { level: "warning" });

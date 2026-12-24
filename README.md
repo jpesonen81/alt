@@ -1,5 +1,16 @@
 # Munjuttu
 
+## Prepare to create some accounts
+
+- https://github.com/signup — GitHub account itself
+- https://dashboard.clerk.com/sign-up — GitHub login: yes
+- https://dash.cloudflare.com/sign-up — GitHub login: yes
+- https://app.turso.tech/signup — GitHub login: yes
+- https://console.upstash.com — GitHub login: yes (one account for Redis and Blob)
+- https://dashboard.render.com/register — GitHub login: yes
+- https://app.docker.com/signup/ — GitHub login: yes
+- https://sentry.io/signup/ — GitHub login: yes
+
 Munjuttu is a private diary/journal application. This repository holds the proof of concept: authenticated diary entries, opt-in public sharing, and signed-in realtime refresh.
 
 The root README is the architecture overview. Each service directory keeps its own README.
@@ -48,7 +59,7 @@ Browser
 | Ephemeral/supporting data | Upstash Redis | Realtime Pub/Sub now; rate limits, idempotency, and list cache later |
 | Realtime fan-out | Go `ws-service` on Render | Clerk-authenticated WebSockets that deliver Redis events to signed-in browsers |
 | Media files | Upstash Blob | Private WebP images, Worker-proxied; video and audio later |
-| Observability | Sentry | Errors, traces, and logs from the frontend, Worker, and gateway; source maps uploaded at build time |
+| Observability | Sentry | Main logs, errors, and traces from the frontend, Worker, and gateway; source maps uploaded at build time |
 
 The Worker API stays the HTTP source of truth. Redis carries events; Turso holds the durable records.
 
@@ -73,7 +84,7 @@ The testing deploy is live:
 
 Clerk login works on that frontend. A signed-in session can list private entries from the Worker. The Worker implements authenticated entry CRUD with private-by-default visibility. Unauthenticated `GET /api/posts/:id` and `GET /api/posts/random` return sanitized public posts. Successful writes publish Redis events. The Cloudflare testing frontend includes `VITE_WS_BASE_URL`, so a signed-in session can open the gateway.
 
-The entry list defaults to 20 items (maximum 100). Cursor pagination is unimplemented. Entry writes allow titles up to 100 characters, bodies up to 2,000 characters, and moods up to 50 characters. JSON request bodies are capped at 16 KiB. Image uploads accept WebP only, at most 2 MiB each and 6 images per entry. Redis rate limiting, create idempotency, and recent-list caching remain deferred. Live image enablement still needs `UPSTASH_BLOB_TOKEN` on the Worker and an API plus frontend deploy.
+The entry list defaults to 20 items (maximum 100). Cursor pagination is unimplemented. Entry writes allow titles up to 100 characters, bodies up to 2,000 characters, and moods up to 50 characters. JSON request bodies are capped at 16 KiB. Image uploads accept WebP only, at most 2 MiB each and 6 images per entry. Redis rate limiting, create idempotency, and recent-list caching remain deferred.
 
 Local frontend development still uses a browser-local mock when `VITE_API_BASE_URL` is blank. Sharing, `/p/:id`, and Discover work in that mock and on the testing deploy.
 

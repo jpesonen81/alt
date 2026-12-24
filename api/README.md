@@ -8,7 +8,7 @@ The deployed API is `https://munjuttu-api.munjuttu.workers.dev`.
 
 ## What the Worker does
 
-- Request-id logging, CORS, JSON errors, health endpoints, and Sentry errors, traces, and logs.
+- Request-id logging, CORS, JSON errors, health endpoints, and Sentry errors, traces, and logs. A client `X-Request-Id` is kept only when it is a short identifier (`[A-Za-z0-9][A-Za-z0-9._-]{0,63}`); otherwise the Worker generates a UUID. The validated ID is returned on the response and used in logs. Request logs go to Sentry with `requestId`, method, path, status, and duration, and skip `/health/live` and `/health/ready`. Dependency readiness and realtime publish failures also go to Sentry. Console JSON remains for local `cf dev` and Cloudflare Workers Logs.
 - Clerk server-side token verification for private `/api/*` routes. The Worker verifies `Authorization: Bearer <token>` and derives `clerkUserId` from the verified token (`sub`). A missing or invalid token returns `401`.
 - Drizzle schema, edge-safe `@libsql/client` connection, owner-scoped entry queries, and Turso connectivity readiness.
 - Authenticated list, create, get, partial update, and delete with validation and ownership checks.
@@ -99,7 +99,7 @@ Expected:
 
 ### Manual Clerk auth test
 
-Use the same Clerk development app as the frontend. Put the publishable key from [`../frontend/.env.example`](../frontend/.env.example) or the Clerk dashboard into the frontend env.
+Use the same Clerk development app as the frontend. Copy [`../frontend/.env.example`](../frontend/.env.example) to `frontend/.env.local` and set the publishable key from the Clerk dashboard.
 
 1. Run the frontend and sign in with Clerk.
 2. In the browser console on the signed-in frontend, get a token:
@@ -169,7 +169,7 @@ cf deploy --dry-run   # validate build + bindings without changing traffic
 cf deploy             # build and deploy to munjuttu-api.munjuttu.workers.dev
 ```
 
-Set `CLERK_SECRET_KEY`, `TURSO_DATABASE_URL`, `TURSO_AUTH_TOKEN`, `UPSTASH_REDIS_REST_URL`, `UPSTASH_REDIS_REST_TOKEN`, `UPSTASH_BLOB_TOKEN`, and `SENTRY_DSN` as Worker secrets before authenticated requests, realtime publish, image uploads, and Sentry reporting. `APP_ENV` and `ALLOWED_ORIGINS` are plain vars in `cloudflare.config.ts`. The Worker tags Sentry events with `service=api`.
+Set `CLERK_SECRET_KEY`, `TURSO_DATABASE_URL`, `TURSO_AUTH_TOKEN`, `UPSTASH_REDIS_REST_URL`, `UPSTASH_REDIS_REST_TOKEN`, `UPSTASH_BLOB_TOKEN`, and `SENTRY_DSN` as Worker secrets before authenticated requests, realtime publish, image uploads, and Sentry reporting. `APP_ENV` and `ALLOWED_ORIGINS` are plain vars in `cloudflare.config.ts`. The Worker tags Sentry events and logs with `service=api`. `cloudflare.config.ts` enables Workers Logs with query-string redaction so Cloudflare keeps a host-side copy. Those Cloudflare logs are not exported to Sentry.
 
 `SENTRY_AUTH_TOKEN` is a build-time secret for source map upload. Keep it in the environment or the repo-root `.dev.vars`. Do not store it as a Worker secret. When it is set, `cf deploy` uploads hidden Worker source maps to Sentry and deletes the `.map` files from the build output.
 

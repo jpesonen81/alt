@@ -1,3 +1,5 @@
+import { logFrontendWarning } from "./sentry";
+
 export type RealtimeEvent = {
   target_user_id?: string;
   event_type: string;
@@ -11,6 +13,10 @@ export type RealtimeEvent = {
 export type RealtimeConnection = {
   close: () => void;
 };
+
+const INITIAL_RETRY_MS = 1000;
+const MAX_RETRY_MS = 15000;
+const STABLE_CONNECTION_MS = 5000;
 
 function websocketUrl(baseUrl: string, token: string): string {
   const url = new URL(baseUrl);
@@ -28,13 +34,22 @@ export function connectRealtime(options: {
 }): RealtimeConnection {
   let closed = false;
   let socket: WebSocket | null = null;
-  let retryMs = 1000;
+  let retryMs = INITIAL_RETRY_MS;
   let retryTimer: number | undefined;
+  let stableTimer: number | undefined;
+  let socketErrorLogged = false;
 
   const clearRetry = () => {
     if (retryTimer !== undefined) {
       window.clearTimeout(retryTimer);
       retryTimer = undefined;
+    }
+  };
+
+  const clearStable = () => {
+    if (stableTimer !== undefined) {
+      window.clearTimeout(stableTimer);
+      stableTimer = undefined;
     }
   };
 
@@ -44,7 +59,7 @@ export function connectRealtime(options: {
     retryTimer = window.setTimeout(() => {
       void open();
     }, retryMs);
-    retryMs = Math.min(retryMs * 2, 15000);
+    retryMs = Math.min(retryMs * 2, MAX_RETRY_MS);
   };
 
   const open = async () => {
@@ -53,6 +68,7 @@ export function connectRealtime(options: {
     try {
       token = await options.getToken();
     } catch {
+      logFrontendWarning("realtime_token_failed");
       scheduleReconnect();
       return;
     }
@@ -63,7 +79,13 @@ export function connectRealtime(options: {
 
     socket = new WebSocket(websocketUrl(options.baseUrl, token));
     socket.addEventListener("open", () => {
-      retryMs = 1000;
+      // A handshake that dies immediately is still a failed connection.
+      // Reset backoff and the warning flag only after the socket stays up.
+      clearStable();
+      stableTimer = window.setTimeout(() => {
+        retryMs = INITIAL_RETRY_MS;
+        socketErrorLogged = false;
+      }, STABLE_CONNECTION_MS);
     });
     socket.addEventListener("message", (event) => {
       if (typeof event.data !== "string") return;
@@ -78,9 +100,14 @@ export function connectRealtime(options: {
     });
     socket.addEventListener("close", () => {
       socket = null;
+      clearStable();
       scheduleReconnect();
     });
     socket.addEventListener("error", () => {
+      if (!socketErrorLogged) {
+        logFrontendWarning("realtime_socket_error");
+        socketErrorLogged = true;
+      }
       socket?.close();
     });
   };
@@ -91,6 +118,7 @@ export function connectRealtime(options: {
     close: () => {
       closed = true;
       clearRetry();
+      clearStable();
       socket?.close();
       socket = null;
     },

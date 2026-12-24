@@ -37,7 +37,7 @@ cd ws-service
 go run ./cmd/server
 ```
 
-The process fills missing env from the repo-root `.dev.vars`. `PORT` defaults to `8080`. When `SENTRY_DSN` is set, the gateway reports errors, traces, and logs tagged `service=ws`. `/healthz` stays the Render liveness check and is not wrapped in Sentry tracing.
+The process fills missing env from the repo-root `.dev.vars`. `PORT` defaults to `8080`. When `SENTRY_DSN` is set, the gateway reports errors, traces, and logs tagged `service=ws`. Logs cover startup, auth rejection, connect and disconnect, ping or write failure, and invalid Pub/Sub JSON. They do not include tokens or Clerk user IDs. `/healthz` stays the Render liveness check and is not wrapped in Sentry tracing. Render still keeps the process stdout.
 
 ## Event schema
 
@@ -120,7 +120,7 @@ The production image is a multi-stage `scratch` build with CA certificates copie
 
 ## Render deploy
 
-The testing service runs a private `linux/amd64` image from Docker Hub. A Git-backed Docker service from [`Dockerfile`](./Dockerfile) remains the intended path once Render can fetch the private GitHub repo. Until then, gateway updates require rebuild, push, and redeploy of that image.
+The testing service runs a private `linux/amd64` image from Docker Hub. GitHub Actions builds that image, pushes a digest, and deploys it to Render. Render auto-deploy stays off.
 
 Set `CLERK_SECRET_KEY`, `UPSTASH_REDIS_URL`, `TURSO_DATABASE_URL`, `TURSO_AUTH_TOKEN`, and `ALLOWED_ORIGINS` in the Render environment. Render injects `PORT`. Health checks use `/healthz`.
 
