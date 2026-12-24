@@ -111,4 +111,4 @@ Clerk authenticates application users only. Operator credentials for Cloudflare,
 
 ## Out of scope for the first POC
 
-Collaborative diaries, teams, rich text, full-text search, offline sync, push notifications, end-to-end encryption, import/export, mobile apps, an admin dashboard, internationalization, and marketing pages.
+Collaborative diaries, teams, rich text, full-text search, offline sync, push notifications, end-to-end encryption, import, mobile apps, an admin dashboard, internationalization, and marketing pages.

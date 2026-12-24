@@ -374,13 +374,14 @@ export function createApiClient(config: ApiClientConfig): ApiClient {
   async function authorizedFetch(
     method: "GET" | "POST" | "DELETE",
     path: string,
-    options: { body?: Blob; contentType?: string; auth?: boolean } = {},
+    options: { body?: Blob; contentType?: string; accept?: string; timeoutMs?: number; auth?: boolean } = {},
   ): Promise<Response> {
     const requestId = newRequestId();
     const headers: Record<string, string> = {
       "X-Request-Id": requestId,
     };
     if (options.contentType) headers["Content-Type"] = options.contentType;
+    if (options.accept) headers.Accept = options.accept;
     if (options.auth !== false) {
       const token = await config.getToken();
       if (!token) {
@@ -395,6 +396,7 @@ export function createApiClient(config: ApiClientConfig): ApiClient {
         method,
         headers,
         body: options.body,
+        signal: options.timeoutMs === undefined ? undefined : AbortSignal.timeout(options.timeoutMs),
       });
     } catch {
       throw new ApiError(0, "network_error", "Could not reach the API. Check your connection.");
@@ -427,7 +429,21 @@ export function createApiClient(config: ApiClientConfig): ApiClient {
       request<void>("DELETE", "/api/sessions/current", token ? { token } : {}),
 
     exportDiary: async () => {
-      const response = await authorizedFetch("GET", "/api/export");
+      const response = await authorizedFetch("GET", "/api/export", {
+        accept: "application/zip",
+        timeoutMs: 30_000,
+      });
+      const contentType = response.headers.get("content-type")
+        ?.split(";", 1)[0]
+        ?.trim()
+        .toLowerCase();
+      if (contentType !== "application/zip" && contentType !== "application/x-zip-compressed") {
+        throw new ApiError(
+          response.status,
+          "internal_error",
+          "The API returned an invalid diary archive.",
+        );
+      }
       return response.blob();
     },
 

@@ -46,6 +46,14 @@ export function listEntriesForUser(
     .limit(limit);
 }
 
+export function listAllEntriesForUser(db: EntryDatabase, ownerPrincipalId: string) {
+  return db
+    .select()
+    .from(entries)
+    .where(eq(entries.ownerPrincipalId, ownerPrincipalId))
+    .orderBy(desc(entries.createdAt));
+}
+
 export async function getEntryForUser(
   db: EntryDatabase,
   id: string,

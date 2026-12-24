@@ -1,10 +1,15 @@
-import { describe, expect, it, vi } from "vitest";
+import { afterEach, describe, expect, it, vi } from "vitest";
 import { createApiClient } from "../src/lib/api";
 import type { Entry } from "../src/lib/api";
 import { createDiaryArchive, createZip } from "../src/lib/export";
 import { createMockApiClient } from "../src/lib/mockApi";
 
 const decoder = new TextDecoder();
+
+afterEach(() => {
+  vi.unstubAllGlobals();
+  vi.restoreAllMocks();
+});
 
 function read32(bytes: Uint8Array, offset: number): number {
   return new DataView(bytes.buffer, bytes.byteOffset + offset, 4).getUint32(0, true);
@@ -111,7 +116,8 @@ describe("diary export", () => {
     expect(files.get(`images/${entry.id}/${attachment.id}.webp`)).toEqual(image);
   });
 
-  it("requests the authenticated archive endpoint", async () => {
+  it("requests the authenticated archive endpoint with a ZIP accept header and timeout", async () => {
+    const timeoutSpy = vi.spyOn(AbortSignal, "timeout");
     const fetchMock = vi.fn(async () => new Response(new Blob(["zip"], { type: "application/zip" })));
     vi.stubGlobal("fetch", fetchMock);
     const getToken = vi.fn(async () => "session-token");
@@ -119,13 +125,34 @@ describe("diary export", () => {
     const archive = await client.exportDiary();
     expect(archive).toBeInstanceOf(Blob);
     expect(getToken).toHaveBeenCalledOnce();
+    expect(timeoutSpy).toHaveBeenCalledWith(30_000);
     expect(fetchMock).toHaveBeenCalledWith(
       "https://api.example/api/export",
       expect.objectContaining({
         method: "GET",
-        headers: expect.objectContaining({ Authorization: "Bearer session-token" }),
+        headers: expect.objectContaining({
+          Accept: "application/zip",
+          Authorization: "Bearer session-token",
+        }),
+        signal: expect.any(AbortSignal),
       }),
     );
-    vi.unstubAllGlobals();
+  });
+
+  it("rejects a successful non-ZIP response instead of downloading it", async () => {
+    const fetchMock = vi.fn(async () => new Response("<html>not an archive</html>", {
+      status: 200,
+      headers: { "Content-Type": "text/html; charset=utf-8" },
+    }));
+    vi.stubGlobal("fetch", fetchMock);
+    const client = createApiClient({
+      baseUrl: "https://api.example",
+      getToken: async () => "session-token",
+    });
+
+    await expect(client.exportDiary()).rejects.toMatchObject({
+      status: 200,
+      code: "internal_error",
+    });
   });
 });

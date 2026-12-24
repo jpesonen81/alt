@@ -33,7 +33,7 @@ Every signed-in user can download **all of their stuff**: entries, images, and w
 - Export is a read of *your* rows. It is not a backup we keep. After a street owner dies, we cannot restore from our side.
 - Linked users get the same button. Deleting a linked account should offer the archive first.
 
-A street week without a working export is a trap. Mention-burn shipped on `feat/data-defs` before download; export remains mandatory and is still missing.
+A street week without a working export is a trap. Mention-burn shipped on `feat/data-defs` before download. Authenticated `GET /api/export` now returns the sanitized ZIP (`manifest.json`, `entries.json`, original WebP under `images/`).
 
 ## Public username (optional)
 

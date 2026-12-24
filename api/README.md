@@ -26,6 +26,7 @@ The deployed API is `https://munjuttu-api.munjuttu.workers.dev`.
 - `POST /api/sessions/disposable` - nickname+password login. Success is `{ token, sessionId, expiresAt, accountExpiresAt }` and slides `expires_at` to now+7d. Failures return the same `401` `invalid username or password`. Expired + any password is that same `401` and burns the owner. Living + wrong password does not burn. JSON bodies are capped at 1 KiB (`413` if larger). Passwords have no length limit inside that body cap. Limited to 20 attempts per IP per hour, plus 10 failed attempts per username and IP per hour. The username+IP failure counter is read before password verify; a correct password after the cap still returns `429`. Fail-closed when Redis is down.
 - `DELETE /api/sessions/current` - revoke the current disposable session (`204` for linked Clerk sessions)
 - `GET /api/me` - `{ username, kind: "disposable"|"linked", accountExpiresAt, needsUsername }`. `needsUsername` is true only for linked accounts with no username. Unnamed disposable sessions (including stored `kind=street` rows) stay usable with their current token. Never includes an owner id.
+- `GET /api/export` - authenticated ZIP of the caller's diary. The archive is `application/zip` with `manifest.json`, `entries.json`, and original WebP files under `images/`. JSON is a sanitized allowlist (no owner ids, Clerk ids, passwords, session tokens, Blob keys, or Worker URLs). Missing image bytes return `404`. An archive over 32 MiB returns `413`. Empty diaries still download a zip. Export is a read and does not slide disposable `expires_at`.
 - `PUT /api/me/username` - linked users claim a unique living username once. `409` if taken or already claimed. Disposable accounts cannot claim a name this way (nicknames come from Generate at random). Linked users are not auto-assigned; the UI recommends a name from GitHub handle, real name, or email.
 - `GET /api/entries` - list the current user's entries (default limit 20, maximum 100)
 - `POST /api/entries` - create an entry
@@ -54,7 +55,7 @@ The Worker publishes with `UPSTASH_REDIS_REST_URL` and `UPSTASH_REDIS_REST_TOKEN
 
 ## Deferred
 
-- Upstash Redis idempotency and recent-list cache. Redis stays non-authoritative. Cache failures should fall back to Turso. Idempotency storage failure on create should return an explicit error rather than risk a duplicate write. Disposable mint and login are rate-limited in Redis and fail-closed when Redis is down. Broader write rate limits stay deferred. The frontend already sends `Idempotency-Key`; the Worker ignores it. Export of a disposable diary is still missing; mention-burn already deletes an idle week.
+- Upstash Redis idempotency and recent-list cache. Redis stays non-authoritative. Cache failures should fall back to Turso. Idempotency storage failure on create should return an explicit error rather than risk a duplicate write. Disposable mint and login are rate-limited in Redis and fail-closed when Redis is down. Broader write rate limits stay deferred. The frontend already sends `Idempotency-Key`; the Worker ignores it. Mention-burn already deletes an idle week.
 - Video, audio, and other non-image files. Direct public Blob URLs and browser-to-Blob uploads stay out of this pass.
 
 ## Prerequisites

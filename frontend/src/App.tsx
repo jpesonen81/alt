@@ -82,9 +82,9 @@ const useRealtime = Boolean(apiBaseUrl && wsBaseUrl && publishableKey);
 const clerkEnabled = Boolean(publishableKey);
 const clerkAppearance = {
   variables: {
-    colorPrimary: "#237032",
-    colorText: "#242a24",
-    colorBackground: "#fffefa",
+    colorPrimary: "var(--pink-8)",
+    colorText: "var(--stone-12)",
+    colorBackground: "var(--purple-0)",
     fontFamily: '"IBM Plex Mono", ui-monospace, monospace',
     fontSize: "1rem",
   },
