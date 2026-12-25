@@ -2,7 +2,6 @@ import { describe, expect, it } from "vitest";
 import {
   MAX_CHAT_TEXT_LENGTH,
   chatConversationKey,
-  chatMessageMatchesTarget,
   isChatTarget,
   normalizeChatTarget,
   parseChatControlFrame,
@@ -18,20 +17,6 @@ describe("chat protocol", () => {
     expect(isChatTarget("not a target")).toBe(false);
     expect(isChatTarget("anonymous")).toBe(false);
     expect(isChatTarget("#")).toBe(false);
-  });
-
-  it("matches direct messages from either side of the conversation", () => {
-    const incoming = {
-      type: "message" as const,
-      target: "bob",
-      sender: "alice",
-      text: "hello",
-    };
-    expect(chatMessageMatchesTarget(incoming, "alice")).toBe(true);
-    expect(chatMessageMatchesTarget(incoming, "bob")).toBe(true);
-    expect(chatMessageMatchesTarget(incoming, "charlie")).toBe(false);
-    expect(chatMessageMatchesTarget({ ...incoming, target: "#chan" }, "#chan")).toBe(true);
-    expect(chatMessageMatchesTarget({ ...incoming, target: "#chan" }, "alice")).toBe(false);
   });
 
   it("parses caller-specific subscription and membership frames", () => {
@@ -89,6 +74,11 @@ describe("chat protocol", () => {
     const echo = parseChatMessage({ type: "message", target: "bob", sender: "alice", text: "hi" });
     expect(chatConversationKey(incoming!, "bob")).toBe("alice");
     expect(chatConversationKey(echo!, "alice")).toBe("bob");
+    const namelessEcho = parseChatMessage({ type: "message", target: "bob", sender: "anonymous", text: "hi" });
+    expect(chatConversationKey(namelessEcho!, "alice")).toBe("bob");
+    expect(chatConversationKey(namelessEcho!, null)).toBe("bob");
+    const namelessIncoming = parseChatMessage({ type: "message", target: "alice", sender: "anonymous", text: "hi" });
+    expect(chatConversationKey(namelessIncoming!, "alice")).toBe("anonymous");
     const withPayload = parseChatMessage({
       type: "message",
       target: "bob",

@@ -108,26 +108,19 @@ function parsePayloadField(record: Record<string, unknown>): { payload?: JsonVal
   return { payload };
 }
 
-/** Return whether a message belongs to the selected channel or direct-message peer. */
-export function chatMessageMatchesTarget(message: ChatMessage, target: string): boolean {
-  const normalizedTarget = normalizeChatTarget(target);
-  if (isChatChannel(message.target)) return message.target === normalizedTarget;
-  // Direct messages retain the original destination in `target`. The
-  // recipient sees the sender as the conversation peer, while the sender's
-  // echo has the recipient as its target.
-  return message.target === normalizedTarget || message.sender === normalizedTarget;
-}
-
 /**
  * Return the transcript-map key for a message.
  * Channels use their name; when the local identity is known, direct messages
  * use the other participant so sent and received messages share a conversation.
+ * A nameless own-echo (sender `anonymous`) files under the recipient, unless
+ * this is an incoming DM to the local user.
  */
 export function chatConversationKey(message: ChatMessage, localUsername: string | null): string {
   if (isChatChannel(message.target)) return message.target;
   const local = localUsername ? normalizeChatTarget(localUsername) : null;
   if (local && message.sender === local) return message.target;
   if (local && message.target === local) return message.sender;
+  if (message.sender === "anonymous") return message.target;
   return message.sender;
 }
 

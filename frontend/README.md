@@ -177,7 +177,7 @@ Server frames use `ChatServerFrame` (`ChatMessage | ChatControlFrame`):
 | `message` | `type`, `target`, `sender`, `text` | `payload` (any JSON value) |
 | `error` | `type`, `error` | `target` for channel-specific errors; `payload` (any JSON value) |
 
-Channels match `#` followed by 1–64 letters, digits, `_`, or `-` (with the first character alphanumeric). Usernames are normalized to lowercase; `anonymous` is reserved for nameless senders and cannot be claimed or used as a DM target. The gateway limits frames to 16 KiB and text to 2,000 Unicode characters. Direct messages retain the original destination in `target`; the browser keys channel transcripts by `target` and direct-message transcripts by the other participant so both sides of a conversation can render them.
+Channels match `#` followed by 1–64 letters, digits, `_`, or `-` (with the first character alphanumeric). Usernames are normalized to lowercase; `anonymous` is reserved for nameless senders and cannot be claimed or used as a DM target. The gateway limits frames to 16 KiB and text to 2,000 Unicode characters. Direct messages retain the original destination in `target`; the browser keys channel transcripts by `target` and direct-message transcripts by the other participant so both sides of a conversation can render them. A nameless own-echo (`sender` `anonymous`) files under the recipient, not under `anonymous`.
 
 `payload` is optional arbitrary JSON on every chat frame in both directions. It may be an object, array, string, number, boolean, or `null`; the gateway preserves it without interpretation and the browser validates its JSON shape and preserves it in parsed frames; message payloads are also retained in transcripts. Join/leave acknowledgements and channel-specific errors echo the originating command's payload; initial subscription snapshots currently omit it. Payload shares the 16 KiB frame limit, only message frames require text, and the current UI ignores it for rendering, identity, authorization, routing, and control flow. Payload is untrusted, opaque client-controlled JSON; do not rely on it for owner IDs, Clerk IDs, passwords, tokens, or other secrets. Gateway-generated fields contain no owner ID, Clerk ID, or password. There is no channel directory or message history. The gateway's [Chat POC schema](../ws-service/README.md#chat-poc) is authoritative for validation and routing behavior.
 
@@ -276,7 +276,7 @@ Later product ideas, not in this UI: "on this day", mood filters, calendar, impo
 - `src/App.tsx` — account menu, auth dialogs, diary, editor, Flashback, Discover, Chat routing, and session handoff.
 - `src/Chat.tsx` — full-height chat transcript, corner navigation/target menu, bottom composer, and live socket lifecycle.
 - `src/CredentialsDialog.tsx` — shared one-time credential modal for Chat and Diary.
-- `src/lib/chat.ts` — chat target validation, message parsing, and direct-message matching.
+- `src/lib/chat.ts` — chat target validation, message parsing, and conversation keys.
 - `src/PublicFeed.tsx` — signed-out public collection, refresh, and cursor pagination.
 - `src/PublicPostView.tsx` — `/p/:id`.
 - `src/lib/api.ts` — Worker client and shared types.

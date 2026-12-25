@@ -288,7 +288,10 @@ export default function Chat(props: ChatProps) {
     const currentConnection = connection();
     if (currentConnection && status() === "connected") {
       const command: ChatFrame = { type: "leave", target: channel };
-      currentConnection.send(command);
+      if (!currentConnection.send(command)) {
+        setError("Chat is reconnecting. Try again.");
+        return;
+      }
     }
     const remaining = confirmedChannels().filter((current) => current !== channel);
     setDesiredChannels((current) => removeChannel(current, channel));
