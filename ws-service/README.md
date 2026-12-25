@@ -26,7 +26,7 @@ Client frames:
 { "type": "message", "target": "bob", "text": "hello Bob" }
 ```
 
-`join` and `leave` require a channel. A channel target is `#` followed by 1–64 letters, digits, `_`, or `-`, starting with an alphanumeric character. A username target is normalized to lowercase and uses the existing 3–32 character username rules. Sending to a channel automatically joins the sender before fanning the message out to every socket subscribed to that channel. Direct messages are delivered to every socket registered for the destination username and echoed to the sender; the wire message retains the original destination in `target`, and the browser matches either `target` or `sender` for the conversation peer.
+`join` and `leave` require a channel. A channel target is `#` followed by 1–64 letters, digits, `_`, or `-`, starting with an alphanumeric character. A username target is normalized to lowercase and uses the existing 3–32 character username rules; `anonymous` is reserved for nameless senders and is not a claimable or routable username. Sending to a channel automatically joins the sender before fanning the message out to every socket subscribed to that channel. One socket may join at most 16 channels. Direct messages are delivered to every socket registered for the destination username and echoed only on the sending connection. Invalid frames and channel-limit errors are also written only to that connection. Hub fan-out writes recipients in parallel so a slow peer does not stall other senders or later recipients. The wire message retains the original destination in `target`, and the browser matches either `target` or `sender` for the conversation peer.
 
 Server message shape:
 
@@ -34,7 +34,7 @@ Server message shape:
 { "type": "message", "target": "#chan", "sender": "alice", "text": "hello channel" }
 ```
 
-The sender is the validated display username, or `anonymous` when no safe username is available. Internal principal IDs and Clerk IDs are routing details and are never included in chat messages. Invalid frames receive `{ "type": "error", "error": "invalid_message" }`. Frames are limited to 16 KiB, message text to 2,000 Unicode characters, and malformed or expired sessions follow the same authentication and keepalive rules as diary sockets.
+The sender is the validated display username, or `anonymous` when no safe username is available. Internal principal IDs and Clerk IDs are routing details and are never included in chat messages. Invalid frames receive `{ "type": "error", "error": "invalid_message" }`. A socket that already holds 16 channel memberships receives `{ "type": "error", "error": "channel_limit" }`. Frames are limited to 16 KiB, message text to 2,000 Unicode characters, and malformed or expired sessions follow the same authentication and keepalive rules as diary sockets.
 
 ## Environment
 

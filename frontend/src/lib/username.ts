@@ -1,11 +1,12 @@
 const USERNAME_PATTERN = /^[a-z][a-z0-9_-]{2,31}$/;
+const RESERVED_USERNAMES = new Set(["anonymous"]);
 
 export function normalizeUsername(value: string): string {
   return value.trim().toLowerCase();
 }
 
 export function isValidUsername(value: string): boolean {
-  return USERNAME_PATTERN.test(value);
+  return USERNAME_PATTERN.test(value) && !RESERVED_USERNAMES.has(value);
 }
 
 export function sanitizeUsernameSource(value: string | null | undefined): string | null {

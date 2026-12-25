@@ -30,6 +30,7 @@ func TestParseFrameRejectsInvalidInput(t *testing.T) {
 	}{
 		{name: "json", data: `{`},
 		{name: "target", data: `{"type":"message","target":"not a target","text":"hi"}`},
+		{name: "reserved username", data: `{"type":"message","target":"anonymous","text":"hi"}`},
 		{name: "channel join", data: `{"type":"join","target":"alice"}`},
 		{name: "empty text", data: `{"type":"message","target":"#chan","text":" "}`},
 		{name: "long text", data: `{"type":"message","target":"#chan","text":"` + strings.Repeat("x", MaxTextRunes+1) + `"}`},
@@ -50,10 +51,16 @@ func TestNewMessageUsesSafeSender(t *testing.T) {
 	if got := NewMessage(frame, "Alice").Sender; got != "alice" {
 		t.Fatalf("sender = %q, want alice", got)
 	}
-	if got := NewMessage(frame, "principal:internal").Sender; got != "anonymous" {
-		t.Fatalf("sender = %q, want anonymous", got)
+	if IsUsername(AnonymousSender) {
+		t.Fatal("anonymous must not be a routable username")
 	}
-	if got := NewMessage(frame, "").Sender; got != "anonymous" {
-		t.Fatalf("sender = %q, want anonymous", got)
+	if got := NewMessage(frame, "principal:internal").Sender; got != AnonymousSender {
+		t.Fatalf("sender = %q, want %q", got, AnonymousSender)
+	}
+	if got := NewMessage(frame, "").Sender; got != AnonymousSender {
+		t.Fatalf("sender = %q, want %q", got, AnonymousSender)
+	}
+	if got := NewMessage(frame, AnonymousSender).Sender; got != AnonymousSender {
+		t.Fatalf("sender = %q, want %q", got, AnonymousSender)
 	}
 }

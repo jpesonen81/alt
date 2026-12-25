@@ -1,12 +1,21 @@
 package hub
 
-import "github.com/coder/websocket"
+import (
+	"github.com/coder/websocket"
+
+	"github.com/jpesonen81/alt/ws-service/internal/chat"
+)
+
+// MaxChannelsPerConn caps distinct channel memberships for one socket so a
+// single client cannot grow the in-memory registry without bound.
+const MaxChannelsPerConn = 16
 
 // chatRegistry contains only process-local routing state. It is never exposed
 // as a channel directory or user directory.
 type chatRegistry struct {
 	connUsers     map[*websocket.Conn]string
 	connChatUsers map[*websocket.Conn]string
+	connChannels  map[*websocket.Conn]map[string]struct{}
 	chatClients   map[string]map[*websocket.Conn]struct{}
 	channels      map[string]map[string]map[*websocket.Conn]struct{}
 }
@@ -15,6 +24,7 @@ func newChatRegistry() *chatRegistry {
 	return &chatRegistry{
 		connUsers:     make(map[*websocket.Conn]string),
 		connChatUsers: make(map[*websocket.Conn]string),
+		connChannels:  make(map[*websocket.Conn]map[string]struct{}),
 		chatClients:   make(map[string]map[*websocket.Conn]struct{}),
 		channels:      make(map[string]map[string]map[*websocket.Conn]struct{}),
 	}
@@ -28,7 +38,7 @@ func (r *chatRegistry) registerUser(userID string, conn *websocket.Conn) {
 }
 
 func (r *chatRegistry) registerChat(username string, conn *websocket.Conn) {
-	if r == nil || username == "" {
+	if r == nil || !chat.IsUsername(username) {
 		return
 	}
 	if previous, ok := r.connChatUsers[conn]; ok && previous != username {
@@ -57,9 +67,20 @@ func (r *chatRegistry) unregister(conn *websocket.Conn) {
 	}
 }
 
-func (r *chatRegistry) joinChannel(userID, channel string, conn *websocket.Conn) {
+func (r *chatRegistry) joinChannel(userID, channel string, conn *websocket.Conn) bool {
 	if r == nil || r.connUsers[conn] != userID {
-		return
+		return false
+	}
+	members := r.connChannels[conn]
+	if members == nil {
+		members = make(map[string]struct{})
+		r.connChannels[conn] = members
+	}
+	if _, joined := members[channel]; !joined {
+		if len(members) >= MaxChannelsPerConn {
+			return false
+		}
+		members[channel] = struct{}{}
 	}
 	users := r.channels[channel]
 	if users == nil {
@@ -72,11 +93,17 @@ func (r *chatRegistry) joinChannel(userID, channel string, conn *websocket.Conn)
 		users[userID] = conns
 	}
 	conns[conn] = struct{}{}
+	return true
 }
 
 func (r *chatRegistry) leaveChannel(userID, channel string, conn *websocket.Conn) {
 	if r == nil {
 		return
+	}
+	members := r.connChannels[conn]
+	delete(members, channel)
+	if len(members) == 0 {
+		delete(r.connChannels, conn)
 	}
 	users := r.channels[channel]
 	conns := users[userID]
@@ -90,7 +117,8 @@ func (r *chatRegistry) leaveChannel(userID, channel string, conn *websocket.Conn
 }
 
 func (r *chatRegistry) removeChannelUser(userID string, conn *websocket.Conn) {
-	for channel, users := range r.channels {
+	for channel := range r.connChannels[conn] {
+		users := r.channels[channel]
 		conns := users[userID]
 		delete(conns, conn)
 		if len(conns) == 0 {
@@ -100,6 +128,7 @@ func (r *chatRegistry) removeChannelUser(userID string, conn *websocket.Conn) {
 			delete(r.channels, channel)
 		}
 	}
+	delete(r.connChannels, conn)
 }
 
 func (r *chatRegistry) removeChatConn(username string, conn *websocket.Conn) {
@@ -128,6 +157,7 @@ func (r *chatRegistry) reset() {
 	}
 	r.connUsers = make(map[*websocket.Conn]string)
 	r.connChatUsers = make(map[*websocket.Conn]string)
+	r.connChannels = make(map[*websocket.Conn]map[string]struct{})
 	r.chatClients = make(map[string]map[*websocket.Conn]struct{})
 	r.channels = make(map[string]map[string]map[*websocket.Conn]struct{})
 }
@@ -151,10 +181,11 @@ func (h *Hub) RegisterChat(username string, conn *websocket.Conn) {
 }
 
 // JoinChannel subscribes a registered user connection to a public channel.
-func (h *Hub) JoinChannel(userID, channel string, conn *websocket.Conn) {
+// It returns false when the socket is unknown or already at MaxChannelsPerConn.
+func (h *Hub) JoinChannel(userID, channel string, conn *websocket.Conn) bool {
 	h.mu.Lock()
 	defer h.mu.Unlock()
-	h.chat.joinChannel(userID, channel, conn)
+	return h.chat.joinChannel(userID, channel, conn)
 }
 
 // LeaveChannel removes one channel subscription without closing the socket.

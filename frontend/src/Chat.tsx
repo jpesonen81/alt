@@ -176,7 +176,7 @@ export default function Chat(props: ChatProps) {
       </Show>
 
       <Show when={!props.enabled}>
-        <p class="prototype-note">Chat needs the live API and gateway. Mock mode does not open sockets.</p>
+        <p class="prototype-note">Chat needs a Clerk or disposable session on the live gateway. Mock mode and demo sign-in do not open sockets.</p>
       </Show>
 
       <Show when={props.enabled}>

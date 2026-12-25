@@ -2,6 +2,7 @@ package hub
 
 import (
 	"context"
+	"fmt"
 	"net/http"
 	"net/http/httptest"
 	"net/url"
@@ -76,6 +77,63 @@ func TestChatChannelAndUsernameRouting(t *testing.T) {
 
 	_ = aliceOne.Close(websocket.StatusNormalClosure, "done")
 	_ = bob.Close(websocket.StatusNormalClosure, "done")
+}
+
+func TestChatChannelMembershipCap(t *testing.T) {
+	h := New()
+	results := make(chan [3]bool, 1)
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		conn, err := websocket.Accept(w, r, &websocket.AcceptOptions{InsecureSkipVerify: true})
+		if err != nil {
+			return
+		}
+		h.Register("user_a", conn)
+		defer h.Unregister("user_a", conn)
+		defer conn.Close(websocket.StatusNormalClosure, "")
+		joined := true
+		for i := 0; i < MaxChannelsPerConn; i++ {
+			if !h.JoinChannel("user_a", fmt.Sprintf("#c%d", i), conn) {
+				joined = false
+			}
+		}
+		results <- [3]bool{
+			joined,
+			h.JoinChannel("user_a", "#overflow", conn),
+			h.JoinChannel("user_a", "#c0", conn),
+		}
+		for {
+			if _, _, err := conn.Read(context.Background()); err != nil {
+				return
+			}
+		}
+	}))
+	defer srv.Close()
+
+	ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
+	defer cancel()
+	conn := dialChat(t, ctx, srv.URL, "user_a", "alice", "")
+	defer conn.Close(websocket.StatusNormalClosure, "done")
+
+	select {
+	case got := <-results:
+		if !got[0] {
+			t.Fatal("join failed before the per-connection cap")
+		}
+		if got[1] {
+			t.Fatal("expected join to fail at the per-connection cap")
+		}
+		if !got[2] {
+			t.Fatal("rejoining an existing channel should still succeed at the cap")
+		}
+	case <-ctx.Done():
+		t.Fatal("timed out waiting for membership results")
+	}
+	if h.ChannelConnectionCount("#overflow") != 0 {
+		t.Fatal("overflow channel should stay empty")
+	}
+	if h.ChannelConnectionCount("#c0") != 1 {
+		t.Fatalf("existing channel connections = %d, want 1", h.ChannelConnectionCount("#c0"))
+	}
 }
 
 func dialChat(t *testing.T, ctx context.Context, httpURL, userID, username, channel string) *websocket.Conn {

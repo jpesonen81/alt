@@ -134,9 +134,19 @@ func (h *Hub) snapshotLocked(conns map[*websocket.Conn]struct{}) []*websocket.Co
 	return out
 }
 
+// SendToConn writes payload only to conn so chat errors and DM echoes stay on
+// the sending tab instead of every socket for that principal.
+func (h *Hub) SendToConn(conn *websocket.Conn, payload []byte) {
+	h.write(conn, payload)
+}
+
 func (h *Hub) writeAll(conns []*websocket.Conn, payload []byte) {
+	if len(conns) == 0 {
+		return
+	}
+	buf := append([]byte(nil), payload...)
 	for _, conn := range conns {
-		h.write(conn, payload)
+		go h.write(conn, buf)
 	}
 }
 

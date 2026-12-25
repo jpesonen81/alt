@@ -9,9 +9,10 @@ import (
 )
 
 const (
-	MaxFrameBytes  = 16 * 1024
-	MaxTextRunes   = 2000
-	maxSenderRunes = 64
+	MaxFrameBytes   = 16 * 1024
+	MaxTextRunes    = 2000
+	maxSenderRunes  = 64
+	AnonymousSender = "anonymous"
 )
 
 var (
@@ -61,7 +62,7 @@ func IsChannel(target string) bool {
 
 // IsUsername reports whether target is a living-account-style username.
 func IsUsername(target string) bool {
-	return usernamePattern.MatchString(target)
+	return usernamePattern.MatchString(target) && target != AnonymousSender
 }
 
 // ValidTarget reports whether target can be used for chat routing.
@@ -101,8 +102,8 @@ func ParseFrame(data []byte) (Frame, error) {
 // NewMessage creates a browser-safe message using only the chat display name.
 func NewMessage(frame Frame, sender string) Message {
 	sender = NormalizeUsername(sender)
-	if (!IsUsername(sender) && sender != "anonymous") || utf8.RuneCountInString(sender) > maxSenderRunes {
-		sender = "anonymous"
+	if (!IsUsername(sender) && sender != AnonymousSender) || utf8.RuneCountInString(sender) > maxSenderRunes {
+		sender = AnonymousSender
 	}
 	return Message{Type: "message", Target: frame.Target, Sender: sender, Text: frame.Text}
 }

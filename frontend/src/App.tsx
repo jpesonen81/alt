@@ -1252,7 +1252,7 @@ export default function App() {
         <main class="page-shell">
           <Chat
             baseUrl={wsBaseUrl}
-            enabled={useRealApi && Boolean(wsBaseUrl)}
+            enabled={useRealApi && Boolean(wsBaseUrl) && sessionIdentity() !== "demo"}
             sessionKey={sessionIdentity()}
             getToken={getSessionToken}
             revealedCredentials={revealedCreds()}

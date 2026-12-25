@@ -15,6 +15,7 @@ describe("usernames", () => {
     expect(isValidUsername("misty-mink-14")).toBe(true);
     expect(isValidUsername("ab")).toBe(false);
     expect(isValidUsername("BakaNeko")).toBe(false);
+    expect(isValidUsername("anonymous")).toBe(false);
   });
 
   it("derives linked recommendations from handle, name, then email", () => {

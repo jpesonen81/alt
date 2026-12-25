@@ -71,6 +71,28 @@ func TestWSChatChannelAndDirectMessages(t *testing.T) {
 	assertChatMessage(t, ctx, alice, "bob", "alice", "hello bob")
 }
 
+func TestWSChatErrorsStayOnSendingSocket(t *testing.T) {
+	guests := &chatGuestLookup{guests: map[string]chatGuest{
+		"mnj_anon_alice": {userID: "prin_a", username: "alice"},
+	}}
+	h := hub.New()
+	cfg := &config.Config{AllowedOrigins: []string{"http://localhost"}}
+	srv := httptest.NewServer(wsHandler(cfg, auth.NewVerifier("sk_test_dummy"), guests, h))
+	defer srv.Close()
+
+	ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
+	defer cancel()
+	aliceOne := dialChatSocket(t, ctx, srv.URL, "mnj_anon_alice")
+	defer aliceOne.Close(websocket.StatusNormalClosure, "done")
+	aliceTwo := dialChatSocket(t, ctx, srv.URL, "mnj_anon_alice")
+	defer aliceTwo.Close(websocket.StatusNormalClosure, "done")
+	waitForUserSockets(t, h, "prin_a", 2)
+
+	writeChatFrame(t, ctx, aliceOne, `{`)
+	assertChatError(t, ctx, aliceOne, "invalid_message")
+	assertNoChatFrame(t, aliceTwo)
+}
+
 func dialChatSocket(t *testing.T, ctx context.Context, httpURL, token string) *websocket.Conn {
 	t.Helper()
 	wsURL := "ws" + strings.TrimPrefix(httpURL, "http") + "/ws?token=" + token
@@ -101,6 +123,42 @@ func assertChatMessage(t *testing.T, ctx context.Context, conn *websocket.Conn, 
 	if message.Target != target || message.Sender != sender || message.Text != text {
 		t.Fatalf("message = %#v, want target=%q sender=%q text=%q", message, target, sender, text)
 	}
+}
+
+func assertChatError(t *testing.T, ctx context.Context, conn *websocket.Conn, code string) {
+	t.Helper()
+	_, data, err := conn.Read(ctx)
+	if err != nil {
+		t.Fatalf("read error: %v", err)
+	}
+	var frame chat.ErrorFrame
+	if err := json.Unmarshal(data, &frame); err != nil {
+		t.Fatalf("decode error: %v", err)
+	}
+	if frame.Type != "error" || frame.Error != code {
+		t.Fatalf("error = %#v, want %q", frame, code)
+	}
+}
+
+func assertNoChatFrame(t *testing.T, conn *websocket.Conn) {
+	t.Helper()
+	ctx, cancel := context.WithTimeout(context.Background(), 250*time.Millisecond)
+	defer cancel()
+	if _, data, err := conn.Read(ctx); err == nil {
+		t.Fatalf("unexpected frame %q", data)
+	}
+}
+
+func waitForUserSockets(t *testing.T, h *hub.Hub, userID string, want int) {
+	t.Helper()
+	deadline := time.Now().Add(2 * time.Second)
+	for time.Now().Before(deadline) {
+		if h.UserConnectionCount(userID) == want {
+			return
+		}
+		time.Sleep(10 * time.Millisecond)
+	}
+	t.Fatalf("user %s sockets = %d, want %d", userID, h.UserConnectionCount(userID), want)
 }
 
 func waitForSocketUsers(t *testing.T, h *hub.Hub, userIDs ...string) {

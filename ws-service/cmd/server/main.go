@@ -182,6 +182,11 @@ func chatDisplayName(ctx context.Context, guests auth.GuestLookup, token, userID
 	return username
 }
 
+func sendChatError(h *hub.Hub, conn *websocket.Conn, code string) {
+	payload, _ := json.Marshal(chat.NewError(code))
+	h.SendToConn(conn, payload)
+}
+
 func wsHandler(cfg *config.Config, verifier *auth.Verifier, guests auth.GuestLookup, h *hub.Hub) http.HandlerFunc {
 	return func(w http.ResponseWriter, r *http.Request) {
 		token := r.URL.Query().Get("token")
@@ -237,14 +242,15 @@ func wsHandler(cfg *config.Config, verifier *auth.Verifier, guests auth.GuestLoo
 			}
 			frame, err := chat.ParseFrame(data)
 			if err != nil {
-				payload, _ := json.Marshal(chat.NewError("invalid_message"))
-				h.SendToUser(userID, payload)
+				sendChatError(h, conn, "invalid_message")
 				continue
 			}
 
 			switch frame.Type {
 			case "join":
-				h.JoinChannel(userID, frame.Target, conn)
+				if !h.JoinChannel(userID, frame.Target, conn) {
+					sendChatError(h, conn, "channel_limit")
+				}
 			case "leave":
 				h.LeaveChannel(userID, frame.Target, conn)
 			case "message":
@@ -252,14 +258,17 @@ func wsHandler(cfg *config.Config, verifier *auth.Verifier, guests auth.GuestLoo
 				if chat.IsChannel(frame.Target) {
 					// Sending also joins the sender, so a first message needs no
 					// separate room-creation or authorization step.
-					h.JoinChannel(userID, frame.Target, conn)
+					if !h.JoinChannel(userID, frame.Target, conn) {
+						sendChatError(h, conn, "channel_limit")
+						continue
+					}
 					h.SendToChannel(frame.Target, payload)
 					continue
 				}
 				if frame.Target != sender {
 					h.SendToUsername(frame.Target, payload)
 				}
-				h.SendToUser(userID, payload)
+				h.SendToConn(conn, payload)
 			}
 		}
 	}
