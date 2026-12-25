@@ -6,6 +6,20 @@ The Cloudflare Worker API remains the HTTP source of truth. The Worker publishes
 
 The testing gateway is the Render web service `munjuttu-ws` at `https://munjuttu-ws.onrender.com`.
 
+## Smoke test
+
+```bash
+cd ws-service
+go test ./...
+go run ./cmd/server
+```
+
+In another terminal, `curl -fsS http://127.0.0.1:8080/healthz` should return `ok`. Connect two authenticated clients, join the same known `#channel`, and send a message; both joined sockets should receive it. Missing or invalid tokens return `401`.
+
+<details>
+<summary>Detailed gateway protocol and operations</summary>
+
+
 ## Endpoints
 
 - `GET /healthz` — Render health check, returns `200 OK`
@@ -167,3 +181,4 @@ The testing service runs a private `linux/amd64` image from Docker Hub. GitHub A
 Set `CLERK_SECRET_KEY`, `UPSTASH_REDIS_URL`, `TURSO_DATABASE_URL`, `TURSO_AUTH_TOKEN`, and `ALLOWED_ORIGINS` in the Render environment. Render injects `PORT`. Health checks use `/healthz`.
 
 The current service uses Render's free web instance. Free instances spin down after about 15 minutes without inbound HTTP or WebSocket traffic, so the first connection after a pause can wait for a cold start. Render's free-instance docs are summarized in [`../render/README.md`](../render/README.md).
+</details>

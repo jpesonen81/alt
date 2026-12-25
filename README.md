@@ -11,9 +11,19 @@
 - https://app.docker.com/signup/ — GitHub login: yes
 - https://sentry.io/signup/ — GitHub login: yes
 
-Munjuttu is a private diary/journal application. This repository holds the proof of concept: authenticated diary entries, opt-in public sharing, and signed-in realtime refresh.
+Munjuttu is a private diary/journal application. This repository holds the proof of concept: authenticated diary entries, opt-in public sharing, signed-in realtime refresh, and a live Chat POC.
 
 The root README is the architecture overview. Each service directory keeps its own README.
+
+## Smoke test: whole stack
+
+```bash
+curl -fsS https://munjuttu-api.munjuttu.workers.dev/health/live
+curl -fsS https://munjuttu-ws.onrender.com/healthz
+curl -fsS 'https://munjuttu-api.munjuttu.workers.dev/api/posts?limit=1'
+```
+
+Open https://munjuttu-frontend.munjuttu.workers.dev, sign in, and check Diary and Chat. For Chat, use two devices with the same known `#channel`; both joined sockets should receive the message. Expected: API `200`, gateway `ok`, JSON posts, and live updates. Use a disposable test account, never real secrets.
 
 ## Directories
 
@@ -21,13 +31,15 @@ The root README is the architecture overview. Each service directory keeps its o
 | --- | --- | --- |
 | [`frontend/`](./frontend/) | [`frontend/README.md`](./frontend/README.md) | SolidJS 2 public-feed and diary UI, menu-driven auth dialogs, mock or Worker client, Cloudflare static deploy |
 | [`api/`](./api/) | [`api/README.md`](./api/README.md) | Cloudflare Worker HTTP API, Clerk verification, Turso, Redis publish |
-| [`ws-service/`](./ws-service/) | [`ws-service/README.md`](./ws-service/README.md) | Go WebSocket gateway, Redis Pub/Sub fan-out, Render deploy |
+| [`ws-service/`](./ws-service/) | [`ws-service/README.md`](./ws-service/README.md) | Go WebSocket gateway, Redis Pub/Sub fan-out, Chat POC, Render deploy |
 | [`clerk/`](./clerk/) | [`clerk/README.md`](./clerk/README.md) | Clerk authentication notes and free-tier snapshot |
 | [`turso/`](./turso/) | [`turso/README.md`](./turso/README.md) | Turso database notes and free-tier snapshot |
 | [`upstash/`](./upstash/) | [`upstash/README.md`](./upstash/README.md) | Upstash Redis and Blob notes |
 | [`render/`](./render/) | [`render/README.md`](./render/README.md) | Render hosting notes for the WebSocket gateway |
+| [`future/`](./future/) | [`future/README.md`](./future/README.md) | Exploratory account, realtime, privacy, and offline design notes |
+| [`.github/`](./.github/) | [`.github/README.md`](./.github/README.md) | GitHub Actions deploy workflow and smoke checks |
 
-Agent working rules live in [`AGENTS.md`](./AGENTS.md). Frontend-only rules live in [`frontend/AGENTS.md`](./frontend/AGENTS.md). Online services and GitHub Actions secrets are listed in [`CI.md`](./CI.md).
+Agent working rules live in [`AGENTS.md`](./AGENTS.md), with top-level guides in [`frontend/AGENTS.md`](./frontend/AGENTS.md), [`api/AGENTS.md`](./api/AGENTS.md), [`ws-service/AGENTS.md`](./ws-service/AGENTS.md), and the provider/operator directories. Future design notes are indexed in [`future/README.md`](./future/README.md). Online services and GitHub Actions secrets are listed in [`CI.md`](./CI.md).
 
 ## Current architecture
 
@@ -47,7 +59,7 @@ Browser
   |
   +--> WebSocket gateway (Render)
          https://munjuttu-ws.onrender.com
-         authenticated `/ws` (Clerk JWT or disposable session), Redis Pub/Sub fan-out
+         authenticated `/ws` (Clerk JWT or disposable session), Redis Pub/Sub fan-out and Chat POC
 ```
 
 | Concern | Service | Role |
@@ -56,8 +68,8 @@ Browser
 | Application API | Cloudflare Workers | Stateless HTTP endpoints for diary operations |
 | Frontend | SolidJS 2 + TypeScript | Static Cloudflare Workers Static Assets deploy |
 | Durable structured data | Turso + Drizzle ORM | Source of truth for entries and attachment metadata |
-| Ephemeral/supporting data | Upstash Redis | Realtime Pub/Sub now; rate limits, idempotency, and list cache later |
-| Realtime fan-out | Go `ws-service` on Render | Authenticated WebSockets (Clerk JWT or disposable session) that deliver Redis events to signed-in browsers |
+| Ephemeral/supporting data | Upstash Redis | Realtime Pub/Sub and disposable mint/login rate limits now; broader write limits, idempotency, and list cache later |
+| Realtime fan-out | Go `ws-service` on Render | Authenticated WebSockets (Clerk JWT or disposable session) that deliver Redis events and Chat POC frames to signed-in browsers |
 | Media files | Upstash Blob | Private WebP images, Worker-proxied; video and audio later |
 | Observability | Sentry | Main logs, errors, and traces from the frontend, Worker, and gateway; source maps uploaded at build time |
 
@@ -68,11 +80,13 @@ The Worker API stays the HTTP source of truth. Redis carries events; Turso holds
 1. A user signs in through Clerk, or with Disposable chosen credentials (sign-up can randomize an editable draft; Generate at random mints both for login).
 2. The frontend calls the Worker API with the Clerk session or a Worker disposable session token.
 3. The Worker verifies the session and derives the owner principal.
-4. The Worker reads and writes diary records in Turso through Drizzle ORM, scoped to that user ID.
+4. The Worker reads and writes diary records in Turso through Drizzle ORM, scoped to the derived owner principal.
 5. After a successful write, the Worker publishes a Redis event. The WebSocket gateway delivers owner events to that user's sockets and public-post events to every signed-in socket.
 6. The browser converts chosen images to WebP. The Worker validates WebP under 2 MiB, stores bytes in private Blob, and keeps attachment metadata in Turso. Owners and public posts read images through the Worker.
 
 Diary operations: create, list, view, update, and delete entries. Owners can publish a sanitized public post. An entry can hold up to 6 images. Video and audio stay later.
+
+The `/chat` POC uses the same authenticated gateway with explicit `join`, `leave`, and `message` frames. Gateway channel membership and browser transcripts are in memory; there is no public channel directory or persistent chat history. Every frame may carry optional untrusted opaque JSON `payload`, which the current UI ignores for identity, authorization, rendering, routing, and control flow.
 
 ## Current status
 
@@ -82,9 +96,9 @@ The testing deploy is live:
 - API: `https://munjuttu-api.munjuttu.workers.dev`
 - Gateway: `https://munjuttu-ws.onrender.com`
 
-Clerk login works on that frontend. A signed-in session can list private entries from the Worker. The Worker implements authenticated entry CRUD with private-by-default visibility. Unauthenticated `GET /api/posts`, `GET /api/posts/:id`, and `GET /api/posts/random` return sanitized public posts. Chosen-credential disposable registration is available at `POST /api/sessions/disposable/register`. Successful writes publish Redis events. The Cloudflare testing frontend includes `VITE_WS_BASE_URL`, so a signed-in session can open the gateway.
+Clerk login works on that frontend. A signed-in session can list private entries from the Worker. The Worker implements authenticated entry CRUD with private-by-default visibility. Unauthenticated `GET /api/posts`, `GET /api/posts/:id`, and `GET /api/posts/random` return sanitized public posts. Chosen-credential disposable registration is available at `POST /api/sessions/disposable/register`. Successful writes publish Redis events. The Cloudflare testing frontend includes `VITE_WS_BASE_URL`, so a signed-in session can open the gateway. The `/chat` POC is also deployed on the testing frontend and gateway; it requires a real API/gateway configuration and a signed-in session, and mock mode remains socket-free.
 
-The entry list defaults to 20 items (maximum 100). Entry cursor pagination is unimplemented; the public post collection supports opaque cursors. Entry writes allow titles up to 100 characters, bodies up to 2,000 characters, and moods up to 50 characters. JSON request bodies are capped at 16 KiB. Image uploads accept WebP only, at most 2 MiB each and 6 images per entry. Redis rate limiting, create idempotency, and recent-list caching remain deferred.
+The entry list defaults to 20 items (maximum 100). Entry cursor pagination is unimplemented; the public post collection supports opaque cursors. Entry writes allow titles up to 100 characters, bodies up to 2,000 characters, and moods up to 50 characters. JSON request bodies are capped at 16 KiB. Image uploads accept WebP only, at most 2 MiB each and 6 images per entry. Disposable mint/login rate limiting is implemented; broader write rate limiting, create idempotency, and recent-list caching remain deferred.
 
 Local frontend development still uses a browser-local mock when `VITE_API_BASE_URL` is blank. The public feed, chosen-credential registration/login, sharing, `/p/:id`, and Discover work in that mock and on the testing deploy.
 
@@ -96,7 +110,7 @@ The Clerk development instance offers email code, GitHub, and GitLab. Google is 
 
 Shared local secrets live in gitignored `.dev.vars` at the repo root. Copy [`.dev.vars.example`](./.dev.vars.example) and fill in values. The Worker loads `api/.dev.vars` under `cf dev`, so that path is a symlink to `../.dev.vars`. [`ws-service/`](./ws-service/) fills missing process environment variables from that same root file.
 
-Frontend env may contain only the Clerk publishable key, the API base URL, and the WebSocket gateway URL. Clerk secrets and provider credentials stay in the Worker and gateway environments. Keep `SEED_USER_PASSWORD` and `SENTRY_LOGS_TOKEN` in gitignored `.dev.vars`. `SENTRY_LOGS_TOKEN` needs `org:read` so `npm run seed:live` can query Sentry logs. The source-map `SENTRY_AUTH_TOKEN` cannot read logs.
+Frontend env may contain the Clerk publishable key, the API base URL, the WebSocket gateway URL, the public Sentry DSN, and `VITE_SENTRY_ENVIRONMENT`. Clerk secrets and provider credentials stay in the Worker and gateway environments. Keep `SEED_USER_PASSWORD` and `SENTRY_LOGS_TOKEN` in gitignored `.dev.vars`. `SENTRY_LOGS_TOKEN` needs `org:read` so `npm run seed:live` can query Sentry logs. The source-map `SENTRY_AUTH_TOKEN` cannot read logs.
 
 ## Authentication and account boundaries
 
@@ -104,11 +118,11 @@ Clerk authenticates application users only. Operator credentials for Cloudflare,
 
 ## Open decisions
 
-- Rate-limit thresholds, idempotency TTL, and cache TTL.
-- Redis failure policy for rate limiting if the Redis backend is down.
+- Broader write rate-limit thresholds, idempotency TTL, and cache TTL.
+- Redis failure policy for any future broader rate limits if the Redis backend is down.
 - Video and audio upload size, duration, and MIME allowlist.
 - Discover eligibility and public author labels, tracked in [`frontend/README.md`](./frontend/README.md).
 
 ## Out of scope for the first POC
 
-Collaborative diaries, teams, rich text, full-text search, offline sync, push notifications, end-to-end encryption, import, mobile apps, an admin dashboard, internationalization, and marketing pages.
+Persistent chat history and a public channel directory, collaborative diaries, teams, rich text, full-text search, offline sync, push notifications, end-to-end encryption, import, mobile apps, an admin dashboard, internationalization, and marketing pages.

@@ -6,6 +6,20 @@ Configuration lives in [`cloudflare.config.ts`](./cloudflare.config.ts). Shared 
 
 The deployed API is `https://munjuttu-api.munjuttu.workers.dev`.
 
+## Smoke test
+
+```bash
+cd api
+npm test -- --maxWorkers=1
+npm run test:manual-auth
+```
+
+The manual script starts a local Worker and checks health plus authenticated entries. With `cf dev` already running, also check `/health/live`, `/health/ready`, and `/api/entries` without a token. Expected: live `200`, ready `200` only when Turso is reachable, and entries `401` without authentication.
+
+<details>
+<summary>Detailed Worker contract and operations</summary>
+
+
 ## What the Worker does
 
 - Request-id logging, CORS, JSON errors, health endpoints, and Sentry errors, traces, and logs. A client `X-Request-Id` is kept only when it is a short identifier (`[A-Za-z0-9][A-Za-z0-9._-]{0,63}`); otherwise the Worker generates a UUID. The validated ID is returned on the response and used in logs. Request logs go to Sentry with `requestId`, method, path, status, and duration, and skip `/health/live` and `/health/ready`. Dependency readiness and realtime publish failures also go to Sentry. Console JSON remains for local `cf dev` and Cloudflare Workers Logs.
@@ -258,6 +272,7 @@ Options:
 ## Notes
 
 - Provider secrets stay in env and Worker secrets.
-- Redis Pub/Sub is used for realtime publish after entry and image writes. Rate limiting, idempotency, and list cache remain deferred. Turso is used by Entries CRUD, attachment metadata, the data layer, and readiness checks. Blob stores private WebP bytes.
+- Redis Pub/Sub is used for realtime publish after entry and image writes, and disposable mint/login rate limiting is implemented. Broader write rate limiting, idempotency, and list cache remain deferred. Turso is used by Entries CRUD, attachment metadata, the data layer, and readiness checks. Blob stores private WebP bytes.
 - `src/db/schema.ts` holds the Worker table definitions. Generated migrations live in [`../turso/drizzle/`](../turso/drizzle/). [`../turso/schema.sql`](../turso/schema.sql) and [`../turso/migrate-visibility.sql`](../turso/migrate-visibility.sql) are the pre-migration history. `src/db/entries.ts` provides owner-scoped queries.
 - Responses and errors are JSON. Internal stack traces stay out of client responses.
+</details>
