@@ -17,24 +17,43 @@ Missing or invalid tokens return `401` before the upgrade. A disposable token wh
 
 An authenticated socket can exchange small JSON text frames for live chat. The gateway keeps connection, username, and channel indexes in process memory only; there is no channel directory, discovery endpoint, persistent history, attachment upload, or per-channel authorization. Anyone with an authenticated socket who knows a target can join or write to it.
 
-Client frames:
+Client commands are JSON objects validated by `chat.ParseFrame`; `chat.FrameType` is the `type` discriminator.
 
 ```json
-{ "type": "join", "target": "#chan" }
-{ "type": "leave", "target": "#chan" }
-{ "type": "message", "target": "#chan", "text": "hello channel" }
+{ "type": "join", "target": "#chan", "payload": { "source": "phone" } }
+{ "type": "leave", "target": "#chan", "payload": ["leave"] }
+{ "type": "message", "target": "#chan", "text": "hello channel", "payload": { "kind": "reaction", "value": 2 } }
 { "type": "message", "target": "bob", "text": "hello Bob" }
 ```
 
-`join` and `leave` require a channel. A channel target is `#` followed by 1–64 letters, digits, `_`, or `-`, starting with an alphanumeric character. A username target is normalized to lowercase and uses the existing 3–32 character username rules; `anonymous` is reserved for nameless senders and is not a claimable or routable username. Sending to a channel automatically joins the sender before fanning the message out to every socket subscribed to that channel. One socket may join at most 16 channels. Direct messages are delivered to every socket registered for the destination username and echoed only on the sending connection. Invalid frames and channel-limit errors are also written only to that connection. Hub fan-out enqueues each recipient on a bounded per-connection write queue so a slow peer does not stall other senders or later recipients. A full queue or failed write closes that socket. The wire message retains the original destination in `target`, and the browser matches either `target` or `sender` for the conversation peer.
+| Command | Required fields | Optional fields | Behavior |
+| --- | --- | --- | --- |
+| `join` | `type`, `target` (a `#channel`) | `payload` (any JSON value) | Subscribes this exact socket to the channel. |
+| `leave` | `type`, `target` (a `#channel`) | `payload` (any JSON value) | Removes this exact socket's channel membership. |
+| `message` | `type`, `target`, `text` | `payload` (any JSON value) | Sends to a channel or username; channel sending requires membership. |
 
-Server message shape:
+`join` and `leave` require a channel. A channel target is `#` followed by 1–64 letters, digits, `_`, or `-`, starting with an alphanumeric character. A username target is normalized to lowercase and uses the existing 3–32 character username rules; `anonymous` is reserved for nameless senders and is not a claimable or routable username. Message text is trimmed, must be non-empty, and is limited to 2,000 Unicode characters. A channel message is accepted only when that exact socket has joined the channel; sending does not implicitly join. One socket may join at most 16 channels, and multiple sockets for the same user subscribe independently. On connect, the gateway sends a caller-specific `subscriptions` snapshot containing only that socket's sorted channels. Each `join` or `leave` receives a `joined` or `left` acknowledgement for its target, and channel-specific errors include the same target so clients can correlate them. Direct messages are delivered to every socket registered for the destination username and echoed only on the sending connection. Invalid frames and channel-limit errors are also written only to that connection. Hub fan-out enqueues each recipient on a bounded per-connection write queue so a slow peer does not stall other senders or later recipients. A full queue or failed write closes that socket. The wire message retains the original destination in `target`; the browser keys channel transcripts by `target` and direct-message transcripts by the other conversation participant.
+
+Server frames use `SubscriptionsFrame`, `MembershipFrame`, `Message`, and `ErrorFrame`:
 
 ```json
-{ "type": "message", "target": "#chan", "sender": "alice", "text": "hello channel" }
+{ "type": "subscriptions", "channels": ["#chan", "#other"] }
+{ "type": "joined", "target": "#chan", "payload": { "source": "phone" } }
+{ "type": "left", "target": "#chan", "payload": ["leave"] }
+{ "type": "message", "target": "#chan", "sender": "alice", "text": "hello channel", "payload": { "kind": "reaction", "value": 2 } }
+{ "type": "error", "error": "not_joined", "target": "#chan", "payload": { "late": true } }
 ```
 
-The sender is the validated display username, or `anonymous` when no safe username is available. Internal principal IDs and Clerk IDs are routing details and are never included in chat messages. Invalid frames receive `{ "type": "error", "error": "invalid_message" }`. A socket that already holds 16 channel memberships receives `{ "type": "error", "error": "channel_limit" }`. Frames are limited to 16 KiB, message text to 2,000 Unicode characters, and malformed or expired sessions follow the same authentication and keepalive rules as diary sockets.
+| Frame | Required fields | Optional fields |
+| --- | --- | --- |
+| `subscriptions` | `type`, `channels` (an array, possibly empty) | `payload` (any JSON value) |
+| `joined`, `left` | `type`, `target` (a `#channel`) | `payload` (any JSON value) |
+| `message` | `type`, `target`, `sender`, `text` | `payload` (any JSON value) |
+| `error` | `type`, `error` | `target` for channel-specific errors; `payload` (any JSON value) |
+
+`payload` is optional on every client and server frame. It may be any JSON value, including `null`, and is preserved by the gateway without interpretation. Join/leave acknowledgements and channel-specific errors echo the originating command's payload; initial subscription snapshots currently omit it. Payload shares the 16 KiB frame limit, and only message frames require text. The current chat UI ignores payload for rendering, identity, authorization, routing, and control flow, and does not expose a payload editor.
+
+The sender is the validated display username, or `anonymous` when no safe username is available. Internal principal IDs and Clerk IDs are routing details and are never added to chat messages by the gateway. Payload is untrusted, opaque client-controlled JSON; the gateway does not sanitize it or validate its semantics. Do not use it for identity, authorization, rendering, or control flow, and do not rely on it for owner IDs, Clerk IDs, passwords, tokens, or other secrets. Invalid frames receive `{ "type": "error", "error": "invalid_message" }`. A socket that already holds 16 channel memberships receives `{ "type": "error", "error": "channel_limit", "target": "#chan" }`; a channel message sent before joining receives `not_joined` with the same target. Frames are limited to 16 KiB, and malformed or expired sessions follow the same authentication and keepalive rules as diary sockets.
 
 ## Environment
 
