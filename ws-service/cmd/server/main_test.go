@@ -183,3 +183,23 @@ func TestRecheckSocketAuthAcceptsLivingGuest(t *testing.T) {
 		t.Fatal(err)
 	}
 }
+
+type fakeCachedGuestLookup struct {
+	fakeGuestLookup
+	cachedCalls int
+}
+
+func (f *fakeCachedGuestLookup) LookupCached(ctx context.Context, token string) (string, error) {
+	f.cachedCalls++
+	return f.Lookup(ctx, token)
+}
+
+func TestRecheckSocketAuthUsesCachedLookup(t *testing.T) {
+	guests := &fakeCachedGuestLookup{fakeGuestLookup: fakeGuestLookup{userID: "prin_1"}}
+	if err := recheckSocketAuth(context.Background(), "mnj_anon_abc", auth.NewVerifier("sk_test_dummy"), guests); err != nil {
+		t.Fatal(err)
+	}
+	if guests.cachedCalls != 1 {
+		t.Fatalf("cached lookups = %d, want 1", guests.cachedCalls)
+	}
+}

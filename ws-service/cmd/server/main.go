@@ -281,8 +281,27 @@ func recheckSocketAuth(ctx context.Context, token string, verifier *auth.Verifie
 	if !auth.IsGuestToken(token) {
 		return nil
 	}
-	_, err := authenticateSocket(ctx, token, verifier, guests)
-	return err
+	if guests == nil {
+		return errUnauthorized
+	}
+	token = strings.TrimSpace(token)
+	var userID string
+	var err error
+	if cached, ok := guests.(auth.CachedGuestLookup); ok {
+		userID, err = cached.LookupCached(ctx, token)
+	} else {
+		userID, err = guests.Lookup(ctx, token)
+	}
+	if err != nil {
+		if errors.Is(err, db.ErrInvalidSession) {
+			return errUnauthorized
+		}
+		return fmt.Errorf("%w: %w", errSessionStore, err)
+	}
+	if userID == "" {
+		return errUnauthorized
+	}
+	return nil
 }
 
 func keepalive(ctx context.Context, h *hub.Hub, conn *websocket.Conn, cancel context.CancelFunc, token string, verifier *auth.Verifier, guests auth.GuestLookup) {

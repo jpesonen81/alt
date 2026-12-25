@@ -106,7 +106,29 @@ func livingDisposableRow() cachedSession {
 	}
 }
 
-func TestStoreLookupCachesDisposableSession(t *testing.T) {
+func TestStoreLookupAlwaysQueriesTurso(t *testing.T) {
+	calls := 0
+	store := NewStore(nil)
+	store.nowFn = func() time.Time {
+		return time.Date(2026, 12, 24, 0, 0, 0, 0, time.UTC)
+	}
+	store.query = func(context.Context, string, string) (cachedSession, error) {
+		calls++
+		return livingDisposableRow(), nil
+	}
+
+	if _, err := store.Lookup(t.Context(), "mnj_anon_abc"); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := store.Lookup(t.Context(), "mnj_anon_abc"); err != nil {
+		t.Fatal(err)
+	}
+	if calls != 2 {
+		t.Fatalf("turso lookups = %d, want 2", calls)
+	}
+}
+
+func TestStoreLookupCachesDisposableSessionForKeepaliveAndUsername(t *testing.T) {
 	calls := 0
 	store := NewStore(nil)
 	store.nowFn = func() time.Time {
@@ -131,15 +153,19 @@ func TestStoreLookupCachesDisposableSession(t *testing.T) {
 	if name != "alice" {
 		t.Fatalf("username = %q", name)
 	}
-	if _, err := store.Lookup(t.Context(), "mnj_anon_abc"); err != nil {
+	cached, err := store.LookupCached(t.Context(), "mnj_anon_abc")
+	if err != nil {
 		t.Fatal(err)
+	}
+	if cached != "prin_1" {
+		t.Fatalf("cached id = %q", cached)
 	}
 	if calls != 1 {
 		t.Fatalf("turso lookups = %d, want 1", calls)
 	}
 }
 
-func TestStoreLookupRefetchesAfterCacheTTL(t *testing.T) {
+func TestStoreLookupCachedRefetchesAfterCacheTTL(t *testing.T) {
 	calls := 0
 	now := time.Date(2026, 12, 24, 0, 0, 0, 0, time.UTC)
 	store := NewStore(nil)
@@ -153,7 +179,7 @@ func TestStoreLookupRefetchesAfterCacheTTL(t *testing.T) {
 		t.Fatal(err)
 	}
 	now = now.Add(sessionCacheTTL)
-	if _, err := store.Lookup(t.Context(), "mnj_anon_abc"); err != nil {
+	if _, err := store.LookupCached(t.Context(), "mnj_anon_abc"); err != nil {
 		t.Fatal(err)
 	}
 	if calls != 2 {
@@ -161,7 +187,7 @@ func TestStoreLookupRefetchesAfterCacheTTL(t *testing.T) {
 	}
 }
 
-func TestStoreLookupRejectsCachedExpiryWithoutRefetch(t *testing.T) {
+func TestStoreLookupCachedRefetchesWhenCachedExpiryLapses(t *testing.T) {
 	calls := 0
 	now := time.Date(2026, 12, 24, 0, 0, 0, 0, time.UTC)
 	store := NewStore(nil)
@@ -169,7 +195,9 @@ func TestStoreLookupRejectsCachedExpiryWithoutRefetch(t *testing.T) {
 	store.query = func(context.Context, string, string) (cachedSession, error) {
 		calls++
 		row := livingDisposableRow()
-		row.principalExpires = sql.NullString{String: "2026-12-24T00:00:30.000Z", Valid: true}
+		if calls == 1 {
+			row.principalExpires = sql.NullString{String: "2026-12-24T00:00:30.000Z", Valid: true}
+		}
 		return row, nil
 	}
 
@@ -177,12 +205,15 @@ func TestStoreLookupRejectsCachedExpiryWithoutRefetch(t *testing.T) {
 		t.Fatal(err)
 	}
 	now = now.Add(40 * time.Second)
-	_, err := store.Lookup(t.Context(), "mnj_anon_abc")
-	if !errors.Is(err, ErrInvalidSession) {
-		t.Fatalf("err = %v, want ErrInvalidSession", err)
+	id, err := store.LookupCached(t.Context(), "mnj_anon_abc")
+	if err != nil {
+		t.Fatal(err)
 	}
-	if calls != 1 {
-		t.Fatalf("turso lookups = %d, want 1", calls)
+	if id != "prin_1" {
+		t.Fatalf("id = %q", id)
+	}
+	if calls != 2 {
+		t.Fatalf("turso lookups = %d, want 2", calls)
 	}
 }
 
@@ -220,11 +251,52 @@ func TestStoreInvalidateTokenDropsCache(t *testing.T) {
 		t.Fatal(err)
 	}
 	store.InvalidateToken("mnj_anon_abc")
-	if _, err := store.Lookup(t.Context(), "mnj_anon_abc"); err != nil {
+	if _, err := store.LookupCached(t.Context(), "mnj_anon_abc"); err != nil {
 		t.Fatal(err)
 	}
 	if calls != 2 {
 		t.Fatalf("turso lookups = %d, want 2", calls)
+	}
+}
+
+func TestStoreLookupCachedDoesNotRestoreAfterInvalidate(t *testing.T) {
+	calls := 0
+	store := NewStore(nil)
+	store.nowFn = func() time.Time {
+		return time.Date(2026, 12, 24, 0, 0, 0, 0, time.UTC)
+	}
+	store.query = func(context.Context, string, string) (cachedSession, error) {
+		calls++
+		if calls == 1 {
+			store.InvalidateToken("mnj_anon_abc")
+		}
+		return livingDisposableRow(), nil
+	}
+
+	if _, err := store.LookupCached(t.Context(), "mnj_anon_abc"); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := store.LookupCached(t.Context(), "mnj_anon_abc"); err != nil {
+		t.Fatal(err)
+	}
+	if calls != 2 {
+		t.Fatalf("turso lookups = %d, want 2", calls)
+	}
+}
+
+func TestSessionCacheCapsEntries(t *testing.T) {
+	now := time.Date(2026, 12, 24, 0, 0, 0, 0, time.UTC)
+	cache := newSessionCache()
+	cache.max = 2
+	row := livingDisposableRow()
+	cache.set("a", row, 0, now, sessionCacheTTL)
+	cache.set("b", row, 0, now.Add(time.Second), sessionCacheTTL)
+	cache.set("c", row, 0, now.Add(2*time.Second), sessionCacheTTL)
+	if cache.len() != 2 {
+		t.Fatalf("len = %d, want 2", cache.len())
+	}
+	if _, _, ok := cache.get("a", now.Add(3*time.Second), sessionCacheTTL); ok {
+		t.Fatal("oldest entry should have been evicted")
 	}
 }
 

@@ -57,7 +57,7 @@ Ranked by leverage on one Render instance. A handful of sockets does not need al
 
 ### 1. Stop hitting Turso on every keepalive
 
-**Done (45s process cache).** Keepalive still calls `recheckSocketAuth` before each 30s ping. Disposable hits go through `Store.Lookup`, which serves a cached living row when the TTL has not elapsed and the cached expiries are still in the future. Turso runs on connect, TTL miss, or `InvalidateToken` after a `PolicyViolation` close. Failures are not cached. Clerk tokens still return immediately.
+**Done (45s process cache, connect always hits Turso).** Keepalive still calls `recheckSocketAuth` before each 30s ping. Disposable hits go through `Store.LookupCached`, which serves a cached living row when the TTL has not elapsed and the cached expiries are still in the future. `/ws` upgrade uses `Store.Lookup` and always queries Turso, so a revoked token cannot open a new socket from cache. A cached expiry miss refetches so a renewed account is not dropped. `InvalidateToken` bumps a generation so an in-flight query cannot restore the row. The map is capped and expired entries are swept. Failures are not cached. Clerk tokens still return immediately.
 
 Ten disposable sockets is twenty Turso round-trips a minute, before chat or diary traffic. A Turso hiccup already has a soft path (`errSessionStore` logs and keeps the socket); the steady-state cost is still paid when Turso is healthy.
 

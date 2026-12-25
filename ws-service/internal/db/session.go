@@ -59,8 +59,20 @@ func NewStore(database *sql.DB) *Store {
 }
 
 // Lookup hashes a mnj_anon_ token and returns the living principal ID.
+// The connect path always queries Turso so a revoked session cannot reuse cache.
 func (s *Store) Lookup(ctx context.Context, token string) (string, error) {
-	rec, err := s.lookupDisposable(ctx, token)
+	rec, err := s.lookupDisposable(ctx, token, false)
+	if err != nil {
+		return "", err
+	}
+	return rec.principalID, nil
+}
+
+// LookupCached is the keepalive path: a living cached row is reused until TTL,
+// then Turso is queried. A cached expiry miss falls through to Turso so a
+// renewed disposable account is not dropped from a stale principalExpires.
+func (s *Store) LookupCached(ctx context.Context, token string) (string, error) {
+	rec, err := s.lookupDisposable(ctx, token, true)
 	if err != nil {
 		return "", err
 	}
@@ -69,13 +81,13 @@ func (s *Store) Lookup(ctx context.Context, token string) (string, error) {
 
 // LookupChatUsername resolves only a display name. The internal user ID remains
 // separate and is never needed by browser chat messages. Disposable lookups
-// reuse the same cached Turso row as Lookup.
+// reuse the cached Turso row filled by Lookup on connect.
 func (s *Store) LookupChatUsername(ctx context.Context, token, userID string) (string, error) {
 	if s == nil {
 		return "", ErrInvalidSession
 	}
 	if auth.IsGuestToken(token) {
-		rec, err := s.lookupDisposable(ctx, token)
+		rec, err := s.lookupDisposable(ctx, token, true)
 		if err != nil {
 			return "", err
 		}
@@ -106,24 +118,26 @@ func (s *Store) InvalidateToken(token string) {
 	if s == nil || s.cache == nil {
 		return
 	}
-	s.cache.invalidate(auth.HashToken(strings.TrimSpace(token)))
+	s.cache.invalidate(auth.HashToken(strings.TrimSpace(token)), s.clock())
 }
 
-func (s *Store) lookupDisposable(ctx context.Context, token string) (cachedSession, error) {
+func (s *Store) lookupDisposable(ctx context.Context, token string, useCache bool) (cachedSession, error) {
 	if s == nil || !auth.IsGuestToken(token) {
 		return cachedSession{}, ErrInvalidSession
 	}
 
+	token = strings.TrimSpace(token)
 	hash := auth.HashToken(token)
 	nowTime := s.clock()
 	now := formatISO(nowTime)
 
-	if rec, ok := s.cache.get(hash, nowTime, sessionCacheTTL); ok {
-		if err := rec.living(now); err != nil {
-			s.cache.invalidate(hash)
-			return cachedSession{}, err
+	rec, gen, ok := s.cache.get(hash, nowTime, sessionCacheTTL)
+	if useCache && ok {
+		if err := rec.living(now); err == nil {
+			return rec, nil
 		}
-		return rec, nil
+		s.cache.invalidate(hash, nowTime)
+		gen = s.cache.generation(hash)
 	}
 
 	if s.query == nil && s.db == nil {
@@ -139,8 +153,7 @@ func (s *Store) lookupDisposable(ctx context.Context, token string) (cachedSessi
 	if err := rec.living(now); err != nil {
 		return cachedSession{}, err
 	}
-	rec.cachedAt = nowTime
-	s.cache.set(hash, rec)
+	s.cache.set(hash, rec, gen, nowTime, sessionCacheTTL)
 	return rec, nil
 }
 
