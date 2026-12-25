@@ -257,23 +257,45 @@ select:focus {
   margin-top: var(--size-8);
 }
 
-.credentials-card {
-  display: grid;
-  gap: var(--size-3);
-  margin-block: var(--size-fluid-2);
-  padding: var(--size-fluid-2);
+.credentials-dialog {
+  inset: 0;
+  width: min(100%, var(--size-content-3));
+  max-width: var(--size-content-3);
+  max-height: 90dvh;
+  margin: auto;
+  padding: 0;
+  overflow: auto;
   border: var(--border-size-1) solid var(--line);
-  border-radius: var(--radius-2);
+  border-radius: var(--radius-3);
   background: var(--paper);
+  color: var(--ink);
+  box-shadow: var(--shadow-4);
 }
 
-.credentials-card h2 {
+.credentials-dialog::backdrop {
+  background: color-mix(in srgb, var(--ink) 45%, transparent);
+}
+
+.credentials-panel {
+  display: grid;
+  gap: var(--size-3);
+  padding: var(--size-fluid-3);
+}
+
+.credentials-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: var(--size-3);
+}
+
+.credentials-head h2 {
   margin: 0;
   font-size: var(--font-size-3);
   font-weight: var(--font-weight-5);
 }
 
-.credentials-card .intro {
+.credentials-panel .intro {
   margin: 0;
 }
 
@@ -298,14 +320,14 @@ select:focus {
   margin: 0;
 }
 
-.credentials-card code {
+.credentials-panel code {
   display: inline-block;
   max-width: 100%;
   overflow-wrap: anywhere;
   user-select: all;
 }
 
-.credentials-card .compact-button {
+.credentials-panel .compact-button {
   width: auto;
   margin-top: var(--size-2);
   justify-self: start;
@@ -1247,8 +1269,10 @@ a:hover {
 }
 
 .page-shell:has(.chat-home) {
+  width: 100%;
+  max-width: none;
   height: 100dvh;
-  padding-block-end: 0;
+  padding: 0;
 }
 
 .chat-home {
@@ -1256,49 +1280,147 @@ a:hover {
   min-height: 0;
   flex: 1;
   flex-direction: column;
+  background: var(--purple-soft);
 }
 
 .chat-header {
-  display: flex;
+  position: relative;
+  z-index: 2;
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) auto;
   flex: none;
   align-items: center;
-  justify-content: space-between;
-  gap: var(--size-3);
-  padding-block: var(--size-3);
+  gap: var(--size-2);
+  padding: var(--size-2) var(--size-fluid-2);
   border-bottom: var(--border-size-1) solid var(--line);
+  background: var(--paper);
 }
 
-.chat-header h1,
-.chat-header .eyebrow {
+.chat-heading {
+  min-width: 0;
+}
+
+.chat-heading h1 {
   margin: 0;
-}
-
-.chat-header h1 {
+  overflow: hidden;
   font-size: var(--font-size-3);
+  text-overflow: ellipsis;
+  white-space: nowrap;
 }
 
-.chat-home > .realtime-status {
+.chat-header-tools {
+  position: relative;
+  display: flex;
+  align-items: center;
+  gap: var(--size-2);
+}
+
+.chat-header .realtime-status {
+  margin: 0;
+  white-space: nowrap;
+}
+
+.chat-menu-button {
+  display: grid;
+  width: var(--size-10);
+  height: var(--size-10);
   flex: none;
-  margin: var(--size-2) 0;
+  place-items: center;
+  padding: 0;
+  border: var(--border-size-1) solid var(--line);
+  border-radius: var(--radius-2);
+  background: var(--pink-tint);
+  color: var(--brown-dark);
+  cursor: pointer;
+}
+
+.chat-menu-button:hover,
+.chat-menu-button:focus-visible {
+  background: var(--pink-1);
+  outline: var(--border-size-2) solid var(--focus-ring);
+  outline-offset: var(--size-1);
+}
+
+.hamburger-icon {
+  display: grid;
+  width: var(--size-4);
+  gap: var(--size-1);
+}
+
+.hamburger-icon span {
+  display: block;
+  height: var(--border-size-2);
+  border-radius: var(--radius-round);
+  background: currentColor;
+}
+
+.chat-menu-panel {
+  position: absolute;
+  z-index: 20;
+  top: calc(100% + var(--size-2));
+  right: 0;
+  display: grid;
+  width: min(var(--size-content-3), calc(100vw - var(--size-fluid-2)));
+  gap: var(--size-3);
+  padding: var(--size-3);
+  border: var(--border-size-1) solid var(--line);
+  border-radius: var(--radius-2);
+  background: var(--paper);
+  box-shadow: var(--shadow-3);
+}
+
+.chat-menu-item {
+  min-height: var(--size-8);
+  padding-inline: var(--size-3);
+  border: 0;
+  border-radius: var(--radius-2);
+  background: transparent;
+  color: var(--ink);
+  cursor: pointer;
+  text-align: start;
+}
+
+.chat-menu-item:hover,
+.chat-menu-item:focus-visible {
+  background: var(--pink-tint);
+  color: var(--brown-dark);
+}
+
+.chat-target-form {
+  display: grid;
+  gap: var(--size-2);
+  margin: 0;
+  padding-top: var(--size-2);
+  border-top: var(--border-size-1) solid var(--line);
+}
+
+.chat-target-form .secondary-button {
+  margin-top: 0;
+}
+
+.chat-target-form .error-note {
+  margin: 0;
 }
 
 .chat-transcript {
   min-height: 0;
   flex: 1;
   overflow-y: auto;
-  padding-block: var(--size-3);
+  padding: var(--size-3) var(--size-fluid-2);
 }
 
 .chat-messages {
   display: grid;
+  width: 100%;
+  max-width: var(--size-content-3);
   gap: var(--size-2);
-  margin: 0;
+  margin: 0 auto;
   padding: 0;
   list-style: none;
 }
 
 .chat-message {
-  padding: var(--size-3);
+  padding: var(--size-2) var(--size-3);
   border: var(--border-size-1) solid var(--line);
   border-radius: var(--radius-2);
   background: var(--paper);
@@ -1324,39 +1446,40 @@ a:hover {
 }
 
 .chat-empty {
+  margin: var(--size-4) 0;
   color: var(--muted);
+  text-align: center;
+}
+
+.chat-error {
+  flex: none;
+  margin: 0 var(--size-fluid-2) var(--size-2);
 }
 
 .chat-composer {
   display: grid;
+  grid-template-columns: minmax(0, 1fr) auto;
   flex: none;
+  align-items: center;
   gap: var(--size-2);
-  padding-block: var(--size-3);
-  padding-bottom: calc(var(--size-3) + env(safe-area-inset-bottom, 0px));
+  padding: var(--size-2) var(--size-fluid-2);
+  padding-bottom: calc(var(--size-2) + env(safe-area-inset-bottom, 0px));
   border-top: var(--border-size-1) solid var(--line);
   background: var(--paper);
 }
 
-.chat-composer textarea {
-  min-height: var(--size-11);
-  resize: none;
+.chat-composer input {
+  min-height: var(--size-10);
 }
 
-.chat-actions {
-  display: flex;
-  flex-wrap: wrap;
-  align-items: center;
-  justify-content: space-between;
-  gap: var(--size-3);
+.chat-composer .primary-button {
+  width: auto;
+  margin: 0;
+  padding-inline: var(--size-4);
 }
 
-.chat-actions .primary-button {
-  margin-top: 0;
-}
-
-.chat-home .credentials-card {
-  flex: none;
-  margin-block: var(--size-3);
+.chat-home > .prototype-note {
+  margin: var(--size-4);
 }
 
 @media (prefers-reduced-motion: reduce) {

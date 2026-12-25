@@ -11,6 +11,7 @@
 - [Street names and set-in-stone users](./accounts.md) — 7-day street usernames vs linked GitHub/GitLab diaries, mandatory export, no email.
 - [Invites, relationships, and visibility](./invites-and-relationships.md) — invite flows, plausible deniability, identity linking versus social relationships, friend-only visibility, and inviter-only communication.
 - [Realtime: queries and the gateway](./realtime-queries.md) — **query** = WebSocket-only live 1:1; frame is sender principal id, target principal id, payload (shape later); **memo** = persisted note later.
+- [WebSocket gateway runtime and image](./WS.md) — leftover `ws-service` cost on one Render process (Turso session cache, combined lookup, pool, write queue) and Docker/CI rebuilds; not query product rules.
 - [Offline mode](./OFFLINE.md) — airplane-mode writing (PWA shell, last snapshot, outbox/replay), Clerk and image constraints, and why this waits on UI work.
 - [Implementation notes and roadmap](./implementation-notes.md) — closed decisions, iterative phases A–H, current code touchpoints, test matrix, and remaining open questions.
 
@@ -25,7 +26,7 @@
 
 The application has Clerk GitHub/GitLab sign-in, Worker street username+password (Random creds), and diary posts with owner-scoped private data and sanitized public posts. Street names live on `principals.username`; hashes are `password_credentials`. Live Turso still needs `db:migrate` for street names. v1 friendship is a one-way grant table (`relationships`); invite redemption, friends-only post reads, queries, memos, a PWA, and offline sync are still later.
 
-The existing WebSocket gateway is a Redis fan-out service for diary events. It authenticates Clerk JWTs and hashed disposable sessions. It is not a query implementation. The diary Offline status means the browser is disconnected from the network; it does not mean the diary is cached for offline use.
+The existing WebSocket gateway is a Redis fan-out service for diary events. It authenticates Clerk JWTs and hashed disposable sessions. It is not a query implementation. Runtime and image leftovers are in [`WS.md`](./WS.md). The diary Offline status means the browser is disconnected from the network; it does not mean the diary is cached for offline use.
 
 ## Privacy baseline
 

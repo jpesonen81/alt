@@ -146,6 +146,7 @@ jobs:
           go-version-file: ws-service/go.mod
           cache-dependency-path: ws-service/go.sum
       - run: go test ./...
+      - uses: docker/setup-buildx-action@v3
       - name: Build, push, and deploy gateway image
         working-directory: .
         env:
@@ -155,10 +156,11 @@ jobs:
           IMAGE: docker.io/jeesusbock/munjuttu-ws
           RENDER_SERVICE_ID: srv-dcm98ef40ujc73a4onmg
           RENDER_WORKSPACE_ID: tea-dcm24bafngtc73e82i20
+          DOCKER_BUILDKIT: "1"
         run: |
           set -euo pipefail
           echo "$DOCKERHUB_TOKEN" | docker login -u "$DOCKERHUB_USERNAME" --password-stdin
-          docker build --platform linux/amd64 -t "$IMAGE:$GITHUB_SHA" ws-service
+          docker buildx build --platform linux/amd64 --load -t "$IMAGE:$GITHUB_SHA" ws-service
           docker push "$IMAGE:$GITHUB_SHA"
           digest="$(docker inspect --format='{{index .RepoDigests 0}}' "$IMAGE:$GITHUB_SHA")"
           digest="${digest#docker.io/}"

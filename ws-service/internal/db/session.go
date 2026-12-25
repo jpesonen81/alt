@@ -4,6 +4,7 @@ import (
 	"context"
 	"database/sql"
 	"errors"
+	"strings"
 	"time"
 
 	"github.com/jpesonen81/alt/ws-service/internal/auth"
@@ -14,18 +15,13 @@ import (
 // burn owners; that stays on the Worker.
 var ErrInvalidSession = errors.New("invalid session")
 
-const lookupTimeout = 5 * time.Second
+const (
+	lookupTimeout   = 5 * time.Second
+	sessionCacheTTL = 45 * time.Second
+)
 
-const activeSessionQuery = `
-SELECT s.principal_id, p.kind, p.expires_at
-FROM sessions s
-INNER JOIN principals p ON p.id = s.principal_id
-WHERE s.token_hash = ? AND s.revoked_at IS NULL AND s.expires_at > ?
-LIMIT 1
-`
-
-const chatSessionQuery = `
-SELECT p.username, p.kind, p.expires_at
+const disposableSessionQuery = `
+SELECT s.principal_id, p.username, p.kind, p.expires_at, s.expires_at
 FROM sessions s
 INNER JOIN principals p ON p.id = s.principal_id
 WHERE s.token_hash = ? AND s.revoked_at IS NULL AND s.expires_at > ?
@@ -40,75 +36,60 @@ WHERE i.provider = 'clerk' AND i.subject = ?
 LIMIT 1
 `
 
+type cachedSession struct {
+	principalID      string
+	username         string
+	kind             string
+	principalExpires sql.NullString
+	sessionExpires   string
+	cachedAt         time.Time
+}
+
 // Store looks up Worker-issued disposable sessions in Turso.
 type Store struct {
-	db *sql.DB
+	db    *sql.DB
+	cache *sessionCache
+	nowFn func() time.Time
+	query func(ctx context.Context, hash, now string) (cachedSession, error)
 }
 
 // NewStore keeps the process-wide Turso connection for session lookups.
 func NewStore(database *sql.DB) *Store {
-	return &Store{db: database}
+	return &Store{db: database, cache: newSessionCache()}
 }
 
 // Lookup hashes a mnj_anon_ token and returns the living principal ID.
 func (s *Store) Lookup(ctx context.Context, token string) (string, error) {
-	if s == nil || s.db == nil || !auth.IsGuestToken(token) {
-		return "", ErrInvalidSession
-	}
-
-	lookupCtx, cancel := context.WithTimeout(ctx, lookupTimeout)
-	defer cancel()
-
-	now := isoNow()
-	var principalID, kind string
-	var principalExpires sql.NullString
-	err := s.db.QueryRowContext(lookupCtx, activeSessionQuery, auth.HashToken(token), now).Scan(
-		&principalID,
-		&kind,
-		&principalExpires,
-	)
-	if errors.Is(err, sql.ErrNoRows) {
-		return "", ErrInvalidSession
-	}
+	rec, err := s.lookupDisposable(ctx, token)
 	if err != nil {
 		return "", err
 	}
-	return livingHubID(kind, principalID, principalExpires, now)
+	return rec.principalID, nil
 }
 
 // LookupChatUsername resolves only a display name. The internal user ID remains
-// separate and is never needed by browser chat messages.
+// separate and is never needed by browser chat messages. Disposable lookups
+// reuse the same cached Turso row as Lookup.
 func (s *Store) LookupChatUsername(ctx context.Context, token, userID string) (string, error) {
-	if s == nil || s.db == nil {
+	if s == nil {
 		return "", ErrInvalidSession
 	}
-	lookupCtx, cancel := context.WithTimeout(ctx, lookupTimeout)
-	defer cancel()
-	now := isoNow()
-
 	if auth.IsGuestToken(token) {
-		var username, kind sql.NullString
-		var principalExpires sql.NullString
-		err := s.db.QueryRowContext(lookupCtx, chatSessionQuery, auth.HashToken(token), now).Scan(
-			&username,
-			&kind,
-			&principalExpires,
-		)
-		if errors.Is(err, sql.ErrNoRows) {
-			return "", ErrInvalidSession
-		}
+		rec, err := s.lookupDisposable(ctx, token)
 		if err != nil {
 			return "", err
 		}
-		if expiredDisposable(kind.String, principalExpires, now) {
-			return "", ErrInvalidSession
-		}
-		return username.String, nil
+		return rec.username, nil
 	}
-
+	if s.db == nil {
+		return "", ErrInvalidSession
+	}
 	if userID == "" {
 		return "", nil
 	}
+
+	lookupCtx, cancel := context.WithTimeout(ctx, lookupTimeout)
+	defer cancel()
 	var username sql.NullString
 	err := s.db.QueryRowContext(lookupCtx, clerkChatUsernameQuery, userID).Scan(&username)
 	if errors.Is(err, sql.ErrNoRows) {
@@ -118,6 +99,88 @@ func (s *Store) LookupChatUsername(ctx context.Context, token, userID string) (s
 		return "", err
 	}
 	return username.String, nil
+}
+
+// InvalidateToken drops a cached disposable session so the next lookup hits Turso.
+func (s *Store) InvalidateToken(token string) {
+	if s == nil || s.cache == nil {
+		return
+	}
+	s.cache.invalidate(auth.HashToken(strings.TrimSpace(token)))
+}
+
+func (s *Store) lookupDisposable(ctx context.Context, token string) (cachedSession, error) {
+	if s == nil || !auth.IsGuestToken(token) {
+		return cachedSession{}, ErrInvalidSession
+	}
+
+	hash := auth.HashToken(token)
+	nowTime := s.clock()
+	now := formatISO(nowTime)
+
+	if rec, ok := s.cache.get(hash, nowTime, sessionCacheTTL); ok {
+		if err := rec.living(now); err != nil {
+			s.cache.invalidate(hash)
+			return cachedSession{}, err
+		}
+		return rec, nil
+	}
+
+	if s.query == nil && s.db == nil {
+		return cachedSession{}, ErrInvalidSession
+	}
+
+	lookupCtx, cancel := context.WithTimeout(ctx, lookupTimeout)
+	defer cancel()
+	rec, err := s.queryDisposable(lookupCtx, hash, now)
+	if err != nil {
+		return cachedSession{}, err
+	}
+	if err := rec.living(now); err != nil {
+		return cachedSession{}, err
+	}
+	rec.cachedAt = nowTime
+	s.cache.set(hash, rec)
+	return rec, nil
+}
+
+func (s *Store) queryDisposable(ctx context.Context, hash, now string) (cachedSession, error) {
+	if s.query != nil {
+		return s.query(ctx, hash, now)
+	}
+
+	var rec cachedSession
+	var username sql.NullString
+	err := s.db.QueryRowContext(ctx, disposableSessionQuery, hash, now).Scan(
+		&rec.principalID,
+		&username,
+		&rec.kind,
+		&rec.principalExpires,
+		&rec.sessionExpires,
+	)
+	if errors.Is(err, sql.ErrNoRows) {
+		return cachedSession{}, ErrInvalidSession
+	}
+	if err != nil {
+		return cachedSession{}, err
+	}
+	rec.username = username.String
+	return rec, nil
+}
+
+func (s *Store) clock() time.Time {
+	if s != nil && s.nowFn != nil {
+		return s.nowFn()
+	}
+	return time.Now().UTC()
+}
+
+func (rec cachedSession) living(now string) error {
+	if rec.sessionExpires != "" && rec.sessionExpires <= now {
+		return ErrInvalidSession
+	}
+	_, err := livingHubID(rec.kind, rec.principalID, rec.principalExpires, now)
+	return err
 }
 
 func livingHubID(kind, principalID string, principalExpires sql.NullString, now string) (string, error) {
@@ -140,6 +203,10 @@ func expiredDisposable(kind string, expiresAt sql.NullString, now string) bool {
 	return expiresAt.String <= now
 }
 
+func formatISO(t time.Time) string {
+	return t.UTC().Format("2006-01-02T15:04:05.000") + "Z"
+}
+
 func isoNow() string {
-	return time.Now().UTC().Format("2006-01-02T15:04:05.000") + "Z"
+	return formatISO(time.Now())
 }

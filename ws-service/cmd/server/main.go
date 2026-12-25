@@ -299,6 +299,9 @@ func keepalive(ctx context.Context, h *hub.Hub, conn *websocket.Conn, cancel con
 					observe.LogWarnReason(ctx, "ws_session_recheck_failed", "session_lookup_failed")
 				} else {
 					observe.LogWarnReason(ctx, "ws_auth_rejected", "session_invalid")
+					if cache, ok := guests.(auth.TokenCache); ok {
+						cache.InvalidateToken(token)
+					}
 					cancel()
 					_ = conn.Close(websocket.StatusPolicyViolation, "unauthorized")
 					return

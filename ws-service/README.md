@@ -2,7 +2,7 @@
 
 Stateless Go WebSocket edge gateway for Munjuttu. It authenticates Clerk JWTs and Worker-issued disposable session tokens (`mnj_anon_…`), keeps connections alive, and fans out Upstash Redis Pub/Sub events. Turso is opened at startup and used to look up hashed disposable sessions.
 
-The Cloudflare Worker API remains the HTTP source of truth. The Worker publishes Redis events after successful writes, and signed-in browsers receive those events here. The repo overview is [`../README.md`](../README.md). The Worker contract is [`../api/README.md`](../api/README.md).
+The Cloudflare Worker API remains the HTTP source of truth. The Worker publishes Redis events after successful writes, and signed-in browsers receive those events here. The repo overview is [`../README.md`](../README.md). The Worker contract is [`../api/README.md`](../api/README.md). Directory working rules are in [`AGENTS.md`](./AGENTS.md).
 
 The testing gateway is the Render web service `munjuttu-ws` at `https://munjuttu-ws.onrender.com`.
 
@@ -11,7 +11,7 @@ The testing gateway is the Render web service `munjuttu-ws` at `https://munjuttu
 - `GET /healthz` — Render health check, returns `200 OK`
 - `GET /ws?token=<clerk_jwt|mnj_anon_…>` — authenticated WebSocket upgrade
 
-Missing or invalid tokens return `401` before the upgrade. A disposable token whose Turso session is missing, revoked, expired, or whose disposable owner is past `expires_at` is invalid. The gateway does not burn expired owners. A Turso lookup failure returns `503`. Clerk sockets are keyed by the JWT subject; disposable sockets are keyed by the principal ID, matching Worker `ENTRY_CHANGED` targeting.
+Missing or invalid tokens return `401` before the upgrade. A disposable token whose Turso session is missing, revoked, expired, or whose disposable owner is past `expires_at` is invalid. The gateway does not burn expired owners. A Turso lookup failure returns `503`. Disposable connect and keepalive share one `sessions JOIN principals` row (principal id, username, kind, expiries) and cache living rows in process for 45 seconds; cached expiries are still compared to now, and failures are not cached. Clerk sockets are keyed by the JWT subject; disposable sockets are keyed by the principal ID, matching Worker `ENTRY_CHANGED` targeting.
 
 ## Chat POC
 
@@ -90,7 +90,7 @@ If `target_user_id` is empty, the event is broadcast to every connected client. 
 
 ## Keepalive
 
-After a signed-in socket connects, the gateway sends a WebSocket ping every 30 seconds and waits up to 10 seconds for the pong. Before each ping it re-looks up a disposable `mnj_anon_` token in Turso; a revoked or expired session closes the socket. A Turso lookup failure is logged and the connection stays up. Clerk JWTs are not re-checked on ping. Writes use a 5 second timeout. The browser answers ping control frames automatically. The frontend client in [`../frontend/src/lib/realtime.ts`](../frontend/src/lib/realtime.ts) reconnects after a close, presenting a Clerk JWT or a disposable session token.
+After a signed-in socket connects, the gateway sends a WebSocket ping every 30 seconds and waits up to 10 seconds for the pong. Before each ping it re-validates a disposable `mnj_anon_` token from the in-process cache, or Turso on a miss or after the 45-second TTL. A cached row whose session or disposable principal expiry has passed is rejected without treating the cache as valid. A revoked or expired session closes the socket and drops that cache entry. A Turso lookup failure is logged and the connection stays up. Clerk JWTs are not re-checked on ping. Writes use a 5 second timeout. The Turso pool is capped at 4 open / 2 idle connections with a 30-minute lifetime. The browser answers ping control frames automatically. The frontend client in [`../frontend/src/lib/realtime.ts`](../frontend/src/lib/realtime.ts) reconnects after a close, presenting a Clerk JWT or a disposable session token.
 
 ## Publish from a Cloudflare Worker
 
@@ -139,7 +139,7 @@ docker run --rm -p 8080:8080 --env-file ../.dev.vars munjuttu-ws
 curl -i http://127.0.0.1:8080/healthz
 ```
 
-The production image is a multi-stage `scratch` build with CA certificates copied in for Clerk, Upstash, and Turso TLS. The builder image is `golang:1.27-alpine`. `go.mod` declares Go 1.27.5. The Docker build targets `linux/amd64`.
+The production image is a multi-stage `scratch` build with CA certificates copied in for Clerk, Upstash, and Turso TLS. The builder image is `golang:1.27.5-alpine` with `GOTOOLCHAIN=local` so the compile uses that toolchain only. The build is `CGO_ENABLED=0`, `-trimpath`, `-ldflags='-s -w'`, and uses BuildKit module/compile caches. Tests, Markdown, and `.env` files stay out of the build context. The Docker build targets `linux/amd64`.
 
 ## Render deploy
 

@@ -21,6 +21,12 @@ type ChatUsernameLookup interface {
 	LookupChatUsername(ctx context.Context, token, userID string) (string, error)
 }
 
+// TokenCache drops a cached disposable session after the socket is closed as
+// unauthorized so the next lookup hits Turso.
+type TokenCache interface {
+	InvalidateToken(token string)
+}
+
 // IsGuestToken reports whether token is a Worker-issued disposable session.
 func IsGuestToken(token string) bool {
 	return strings.HasPrefix(strings.TrimSpace(token), GuestTokenPrefix)
