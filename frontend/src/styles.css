@@ -459,7 +459,8 @@ a:hover {
   white-space: nowrap;
 }
 
-.diary-title .quiet-note {
+.diary-title .quiet-note,
+.diary-title .realtime-status {
   margin: var(--size-1) 0 0;
 }
 
@@ -1482,9 +1483,13 @@ a:hover {
 }
 
 @media (width < 52rem) {
-  .account-menu-trigger {
+  .account-menu .secondary-button.account-menu-trigger {
+    display: grid;
     width: var(--size-10);
     height: var(--size-10);
+    min-inline-size: var(--size-10);
+    flex: none;
+    place-items: center;
     padding: 0;
   }
 

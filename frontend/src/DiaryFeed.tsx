@@ -2,7 +2,7 @@ import { For, Match, Show, Switch, createEffect, createMemo, createSignal } from
 import FeedCard from "./FeedCard";
 import { ApiError } from "./lib/api";
 import type { ApiClient, Entry, PublicPost } from "./lib/api";
-import { makeSignedInFeedItems, type FeedItem } from "./lib/feed";
+import { feedItemId, makeSignedInFeedItems, type FeedItem } from "./lib/feed";
 
 type Feed = "own" | "public";
 
@@ -14,6 +14,7 @@ type Props = {
   entriesLoading: boolean;
   entriesError: ApiError | null;
   refreshKey: number;
+  publicPostPatch?: { id: string; generation: number } | null;
   saving: boolean;
   onEdit: (entry: Entry) => void;
   onDelete: (entry: Entry) => void;
@@ -41,7 +42,10 @@ export default function DiaryFeed(props: Props) {
   const [nextCursor, setNextCursor] = createSignal<string | null>(null);
   const [publicLoading, setPublicLoading] = createSignal(true);
   const [publicError, setPublicError] = createSignal<string | null>(null);
+  const [items, setItems] = createSignal<FeedItem[]>([]);
   let request = 0;
+  let resetLayout = true;
+  let previousItems: FeedItem[] = [];
 
   const fillLivingPage = async (
     client: ApiClient,
@@ -70,10 +74,12 @@ export default function DiaryFeed(props: Props) {
     try {
       const result = await fillLivingPage(client, null, []);
       if (requestId !== request) return;
+      resetLayout = true;
       setPosts(result.items);
       setNextCursor(result.nextCursor);
     } catch (reason) {
       if (requestId !== request) return;
+      resetLayout = true;
       setPosts([]);
       setNextCursor(null);
       setPublicError(publicErrorMessage(reason));
@@ -87,10 +93,55 @@ export default function DiaryFeed(props: Props) {
     ([client, feed]) => {
       if (feed !== "public") {
         request += 1;
+        resetLayout = true;
+        setPosts([]);
+        setNextCursor(null);
         setPublicLoading(false);
         return;
       }
       void loadFirst(client);
+    },
+  );
+
+  createEffect(
+    () => ({ patch: props.publicPostPatch, feed: props.feed, client: props.api }),
+    ({ patch, feed, client }) => {
+      if (!patch || feed !== "public") return;
+      const generation = patch.generation;
+      void (async () => {
+        try {
+          const updated = await client.getPublicPost(patch.id);
+          if (props.publicPostPatch?.generation !== generation) return;
+          setPosts((current) => {
+            const index = current.findIndex((post) => post.id === patch.id);
+            if (index === -1) return current;
+            const next = [...current];
+            next[index] = updated;
+            return next;
+          });
+        } catch (reason) {
+          if (props.publicPostPatch?.generation !== generation) return;
+          if (reason instanceof ApiError && reason.code === "not_found") {
+            setPosts((current) => current.filter((post) => post.id !== patch.id));
+          }
+        }
+      })();
+    },
+  );
+
+  createEffect(
+    () => ({ feed: props.feed, entries: props.entries, loaded: posts() }),
+    ({ feed, entries, loaded }) => {
+      if (feed === "own") {
+        resetLayout = true;
+        previousItems = entries.map((entry) => ({ kind: "entry" as const, entry }));
+        setItems(previousItems);
+        return;
+      }
+      const previous = resetLayout ? [] : previousItems;
+      previousItems = makeSignedInFeedItems(entries, loaded, Math.random, previous);
+      resetLayout = false;
+      setItems(previousItems);
     },
   );
 
@@ -112,10 +163,6 @@ export default function DiaryFeed(props: Props) {
     }
   };
 
-  const items = createMemo<FeedItem[]>(() => {
-    if (props.feed === "own") return props.entries.map((entry) => ({ kind: "entry", entry }));
-    return makeSignedInFeedItems(props.entries, posts());
-  });
   const error = createMemo(() => {
     if (props.feed === "own") {
       return props.entriesError ? entriesErrorMessage(props.entriesError) : null;
@@ -147,12 +194,12 @@ export default function DiaryFeed(props: Props) {
       >
         <Match when={items().length > 0}>
           <ul class="entry-list">
-            <For each={items()}>
+            <For each={items()} keyed={feedItemId}>
               {(item) => (
                 <li>
                   <FeedCard
-                    id={`entry-${item.kind === "entry" ? item.entry.id : item.post.id}`}
-                    item={item}
+                    id={`entry-${feedItemId(item())}`}
+                    item={item()}
                     api={props.api}
                     saving={props.saving}
                     onEdit={props.onEdit}

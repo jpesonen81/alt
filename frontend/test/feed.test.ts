@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
 import type { Entry, PublicPost } from "../src/lib/api";
-import { makeSignedInFeedItems } from "../src/lib/feed";
+import { feedItemId, makeSignedInFeedItems } from "../src/lib/feed";
 
 function entry(id: string, visibility: Entry["visibility"]): Entry {
   return {
@@ -46,5 +46,24 @@ describe("signed-in diary feed", () => {
     const items = makeSignedInFeedItems([entry("own-public", "public")], [post("other")], () => 0.5);
     expect(items).toHaveLength(2);
     expect(items.some((item) => item.kind === "entry" && item.entry.id === "own-public")).toBe(true);
+  });
+
+  it("keeps already-shown rows in place when the public page grows", () => {
+    const first = makeSignedInFeedItems([entry("own", "private")], [post("a")], () => 0);
+    const second = makeSignedInFeedItems(
+      [entry("own", "private")],
+      [post("a"), post("b")],
+      () => 0.9,
+      first,
+    );
+    expect(second.map(feedItemId)).toEqual(["own", "a", "b"]);
+  });
+
+  it("updates owner content without moving rows", () => {
+    const first = makeSignedInFeedItems([entry("own", "private")], [post("a")], () => 0);
+    const updated = { ...entry("own", "private"), title: "changed" };
+    const second = makeSignedInFeedItems([updated], [post("a")], () => 0.99, first);
+    expect(second.map(feedItemId)).toEqual(first.map(feedItemId));
+    expect(second[0]?.kind === "entry" && second[0].entry.title).toBe("changed");
   });
 });

@@ -406,6 +406,7 @@ export default function App() {
   const [entriesLoading, setEntriesLoading] = createSignal(false);
   const [entriesError, setEntriesError] = createSignal<ApiError | null>(null);
   const [publicFeedRefreshKey, setPublicFeedRefreshKey] = createSignal(0);
+  const [publicPostPatch, setPublicPostPatch] = createSignal<{ id: string; generation: number } | null>(null);
   let entriesRequest = 0;
 
   const clearEntries = () => {
@@ -416,7 +417,6 @@ export default function App() {
   };
 
   const loadEntries = async (client: ApiClient | null = sessionIdentity() ? api() : null) => {
-    setPublicFeedRefreshKey((value) => value + 1);
     const identity = sessionIdentity();
     if (!client || !identity) {
       clearEntries();
@@ -784,7 +784,7 @@ export default function App() {
   );
 
   const refreshPublicPost = (postId: string) => {
-    setPublicFeedRefreshKey((value) => value + 1);
+    setPublicPostPatch((current) => ({ id: postId, generation: (current?.generation ?? 0) + 1 }));
     if (currentPostId() === postId) {
       setPostRefreshKey((value) => value + 1);
     }
@@ -1566,6 +1566,15 @@ export default function App() {
                     <Show when={streetClock()}>
                       <p class="quiet-note" role="status">{streetClock()}</p>
                     </Show>
+                    <Show when={useRealtime}>
+                      <p
+                        class={`realtime-status realtime-status-${realtimeStatus()}`}
+                        role="status"
+                      >
+                        <span class="realtime-status-dot" aria-hidden="true" />
+                        {realtimeStatusLabel(realtimeStatus())}
+                      </p>
+                    </Show>
                   </div>
                   <button
                     ref={diaryMobileButton}
@@ -1580,15 +1589,6 @@ export default function App() {
                     <MenuIcon />
                   </button>
                   <div id="diary-mobile-nav" class="diary-head-tools">
-                    <Show when={useRealtime}>
-                      <p
-                        class={`realtime-status realtime-status-${realtimeStatus()}`}
-                        role="status"
-                      >
-                        <span class="realtime-status-dot" aria-hidden="true" />
-                        {realtimeStatusLabel(realtimeStatus())}
-                      </p>
-                    </Show>
                     <button
                       class="link-button"
                       type="button"
@@ -1619,6 +1619,7 @@ export default function App() {
                         type="button"
                         onClick={() => {
                           setMobileNavOpen(false);
+                          setPublicFeedRefreshKey((value) => value + 1);
                           void loadEntries();
                         }}
                         disabled={entriesLoading()}
@@ -1693,6 +1694,7 @@ export default function App() {
                   entriesLoading={entriesLoading()}
                   entriesError={entriesError()}
                   refreshKey={publicFeedRefreshKey()}
+                  publicPostPatch={publicPostPatch()}
                   saving={saving()}
                   onEdit={startEdit}
                   onDelete={(entry) => void handleDelete(entry)}
