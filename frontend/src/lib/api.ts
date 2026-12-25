@@ -197,8 +197,6 @@ export type ApiClient = {
   exportDiary: () => Promise<Blob>;
   listEntries: (options?: ListEntriesOptions) => Promise<EntryListResponse>;
   getEntry: (id: string) => Promise<Entry>;
-  getRandomPersonalPost: () => Promise<Entry | null>;
-  getRandomPublicPost: () => Promise<PublicPost | null>;
   listPublicPosts: (options?: ListEntriesOptions) => Promise<PublicPostListResponse>;
   getPublicPost: (id: string) => Promise<PublicPost>;
   createEntry: (input: CreateEntryInput, idempotencyKey?: string) => Promise<Entry>;
@@ -460,18 +458,6 @@ export function createApiClient(config: ApiClientConfig): ApiClient {
 
     getEntry: async (id) =>
       toEntry(await request<WorkerEntry>("GET", `/api/entries/${encodeURIComponent(id)}`)),
-
-    getRandomPersonalPost: async () => {
-      const data = await request<{ items: WorkerEntry[] }>("GET", "/api/entries?limit=100");
-      if (data.items.length === 0) return null;
-      const picked = data.items[Math.floor(Math.random() * data.items.length)];
-      return picked ? toEntry(picked) : null;
-    },
-
-    getRandomPublicPost: async () => {
-      const data = await request<WorkerPublicPost | null>("GET", "/api/posts/random", { auth: false });
-      return data ? toPublicPost(data) : null;
-    },
 
     listPublicPosts: async (options = {}) => {
       const params = new URLSearchParams();

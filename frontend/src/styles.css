@@ -825,65 +825,6 @@ a:hover {
   font-size: var(--font-size-1);
 }
 
-.random-bar {
-  display: flex;
-  flex-wrap: wrap;
-  gap: var(--size-3);
-  margin-top: var(--size-3);
-}
-
-.random-bar .secondary-button {
-  flex: 1 1 0;
-  width: auto;
-  min-width: 0;
-  margin-top: 0;
-}
-
-.random-card {
-  margin-top: var(--size-3);
-  padding: var(--size-3) var(--size-4);
-  border: var(--border-size-1) solid var(--pink-tint);
-  border-radius: var(--radius-2);
-  background: var(--pink-soft);
-}
-
-.discover-card {
-  border-color: var(--warm-line);
-  background: var(--warm-soft);
-}
-
-.random-card-head {
-  display: flex;
-  flex-wrap: wrap;
-  align-items: center;
-  justify-content: space-between;
-  gap: var(--size-3);
-}
-
-.random-card .eyebrow {
-  font-size: var(--font-size-1);
-}
-
-.random-card h3 {
-  margin: var(--size-3) 0 var(--size-2);
-  font-family: var(--font-diary);
-  font-size: var(--font-size-3);
-  font-weight: var(--font-weight-5);
-}
-
-.random-text {
-  margin: 0;
-  color: var(--body-ink);
-  font-size: var(--font-size-1);
-  line-height: var(--font-lineheight-3);
-  white-space: pre-wrap;
-}
-
-.random-card .link-button {
-  display: inline-block;
-  margin-top: var(--size-3);
-}
-
 .entry-badges,
 .entry-actions {
   display: flex;
@@ -1513,6 +1454,81 @@ a:hover {
 
 .chat-home > .prototype-note {
   margin: var(--size-4);
+}
+
+.mobile-nav-button {
+  display: none;
+  width: var(--size-10);
+  height: var(--size-10);
+  flex: none;
+  place-items: center;
+  padding: 0;
+  border: var(--border-size-1) solid var(--line);
+  border-radius: var(--radius-2);
+  background: var(--pink-tint);
+  color: var(--brown-dark);
+  cursor: pointer;
+}
+
+.mobile-nav-button:hover,
+.mobile-nav-button:focus-visible {
+  background: var(--pink-1);
+  outline: var(--border-size-2) solid var(--focus-ring);
+  outline-offset: var(--size-1);
+}
+
+.mobile-nav-icon {
+  display: none;
+}
+
+@media (width < 52rem) {
+  .account-menu-trigger {
+    width: var(--size-10);
+    height: var(--size-10);
+    padding: 0;
+  }
+
+  .account-menu-trigger .account-menu-label {
+    display: none;
+  }
+
+  .account-menu-trigger .mobile-nav-icon {
+    display: grid;
+  }
+
+  .diary-head {
+    position: relative;
+  }
+
+  .diary-mobile-toggle {
+    display: grid;
+  }
+
+  .diary-head-tools {
+    position: absolute;
+    z-index: var(--layer-3);
+    top: calc(100% + var(--size-2));
+    right: 0;
+    display: none;
+    width: min(var(--size-content-3), calc(100vw - var(--size-fluid-2)));
+    align-items: stretch;
+    justify-content: stretch;
+    gap: var(--size-2);
+    padding: var(--size-2);
+    border: var(--border-size-1) solid var(--line);
+    border-radius: var(--radius-2);
+    background: var(--paper);
+    box-shadow: var(--shadow-3);
+  }
+
+  .diary-head.mobile-nav-open .diary-head-tools {
+    display: grid;
+  }
+
+  .diary-head-tools .link-button {
+    min-height: var(--size-8);
+    text-align: start;
+  }
 }
 
 @media (prefers-reduced-motion: reduce) {

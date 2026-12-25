@@ -1,0 +1,185 @@
+import { For, Match, Show, Switch, createEffect, createMemo, createSignal } from "solid-js";
+import FeedCard from "./FeedCard";
+import { ApiError } from "./lib/api";
+import type { ApiClient, Entry, PublicPost } from "./lib/api";
+import { makeSignedInFeedItems, type FeedItem } from "./lib/feed";
+
+type Feed = "own" | "public";
+
+type Props = {
+  api: ApiClient;
+  feed: Feed;
+  identity: string;
+  entries: Entry[];
+  entriesLoading: boolean;
+  entriesError: ApiError | null;
+  refreshKey: number;
+  saving: boolean;
+  onEdit: (entry: Entry) => void;
+  onDelete: (entry: Entry) => void;
+  onShare: (entry: Entry) => void;
+  onOpen: (id: string) => void;
+};
+
+function publicErrorMessage(error: unknown): string {
+  if (error instanceof ApiError) {
+    if (error.code === "network_error") return "Could not reach the public feed. Check your connection.";
+    if (error.code === "rate_limited") return "Too many requests. Wait a moment and try again.";
+  }
+  return "The public feed could not be loaded right now.";
+}
+
+function entriesErrorMessage(error: ApiError): string {
+  if (error.code === "network_error") return "Could not reach the diary. Check your connection.";
+  if (error.code === "unauthorized") return "Your session is missing or expired. Sign in again.";
+  return "Your posts could not be loaded right now.";
+}
+
+/** Signed-in feed: own entries on demand, or public posts with random owner flashbacks. */
+export default function DiaryFeed(props: Props) {
+  const [posts, setPosts] = createSignal<PublicPost[]>([]);
+  const [nextCursor, setNextCursor] = createSignal<string | null>(null);
+  const [publicLoading, setPublicLoading] = createSignal(true);
+  const [publicError, setPublicError] = createSignal<string | null>(null);
+  let request = 0;
+
+  const fillLivingPage = async (
+    client: ApiClient,
+    cursor: string | null,
+    existing: PublicPost[],
+  ) => {
+    let added: PublicPost[] = [];
+    let next = cursor;
+    let hops = 0;
+    do {
+      const result = await client.listPublicPosts({
+        limit: 20,
+        ...(next ? { cursor: next } : {}),
+      });
+      added = [...added, ...result.items];
+      next = result.nextCursor;
+      hops += 1;
+    } while (added.length === 0 && next && hops < 8);
+    return { items: [...existing, ...added], nextCursor: next };
+  };
+
+  const loadFirst = async (client: ApiClient) => {
+    const requestId = ++request;
+    setPublicLoading(true);
+    setPublicError(null);
+    try {
+      const result = await fillLivingPage(client, null, []);
+      if (requestId !== request) return;
+      setPosts(result.items);
+      setNextCursor(result.nextCursor);
+    } catch (reason) {
+      if (requestId !== request) return;
+      setPosts([]);
+      setNextCursor(null);
+      setPublicError(publicErrorMessage(reason));
+    } finally {
+      if (requestId === request) setPublicLoading(false);
+    }
+  };
+
+  createEffect(
+    () => [props.api, props.feed, props.identity, props.refreshKey] as const,
+    ([client, feed]) => {
+      if (feed !== "public") {
+        request += 1;
+        setPublicLoading(false);
+        return;
+      }
+      void loadFirst(client);
+    },
+  );
+
+  const loadMore = async () => {
+    const cursor = nextCursor();
+    if (!cursor || publicLoading() || props.feed !== "public") return;
+    const requestId = ++request;
+    setPublicLoading(true);
+    setPublicError(null);
+    try {
+      const result = await fillLivingPage(props.api, cursor, posts());
+      if (requestId !== request) return;
+      setPosts(result.items);
+      setNextCursor(result.nextCursor);
+    } catch (reason) {
+      if (requestId === request) setPublicError(publicErrorMessage(reason));
+    } finally {
+      if (requestId === request) setPublicLoading(false);
+    }
+  };
+
+  const items = createMemo<FeedItem[]>(() => {
+    if (props.feed === "own") return props.entries.map((entry) => ({ kind: "entry", entry }));
+    return makeSignedInFeedItems(props.entries, posts());
+  });
+  const error = createMemo(() => {
+    if (props.feed === "own") {
+      return props.entriesError ? entriesErrorMessage(props.entriesError) : null;
+    }
+    return publicError() ?? (props.entriesError ? entriesErrorMessage(props.entriesError) : null);
+  });
+  const loading = createMemo(() =>
+    props.feed === "own" ? props.entriesLoading : publicLoading() || props.entriesLoading,
+  );
+
+  return (
+    <div>
+      <Show when={error()}>
+        {(message) => <p class="error-note" role="alert">{message()}</p>}
+      </Show>
+
+      <Switch
+        fallback={
+          <Show when={!error()}>
+            <p class="status-note" role="status">
+              {loading()
+                ? "Loading posts…"
+                : props.feed === "public"
+                  ? "No public posts yet. Mark one Public, or write a new one."
+                  : "No posts yet. Tap + to write one."}
+            </p>
+          </Show>
+        }
+      >
+        <Match when={items().length > 0}>
+          <ul class="entry-list">
+            <For each={items()}>
+              {(item) => (
+                <li>
+                  <FeedCard
+                    id={`entry-${item.kind === "entry" ? item.entry.id : item.post.id}`}
+                    item={item}
+                    api={props.api}
+                    saving={props.saving}
+                    onEdit={props.onEdit}
+                    onDelete={props.onDelete}
+                    onShare={props.onShare}
+                    onOpen={props.onOpen}
+                  />
+                </li>
+              )}
+            </For>
+          </ul>
+        </Match>
+      </Switch>
+
+      <Show when={props.feed === "public" && publicLoading() && items().length > 0}>
+        <p class="status-note" role="status">Loading more posts…</p>
+      </Show>
+      <Show when={props.feed === "public" && nextCursor()}>
+        <button
+          class="secondary-button compact-button"
+          type="button"
+          disabled={publicLoading()}
+          onClick={() => void loadMore()}
+        >
+          Load more
+        </button>
+      </Show>
+    </div>
+  );
+}

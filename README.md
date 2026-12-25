@@ -100,7 +100,7 @@ Clerk login works on that frontend. A signed-in session can list private entries
 
 The entry list defaults to 20 items (maximum 100). Entry cursor pagination is unimplemented; the public post collection supports opaque cursors. Entry writes allow titles up to 100 characters, bodies up to 2,000 characters, and moods up to 50 characters. JSON request bodies are capped at 16 KiB. Image uploads accept WebP only, at most 2 MiB each and 6 images per entry. Disposable mint/login rate limiting is implemented; broader write rate limiting, create idempotency, and recent-list caching remain deferred.
 
-Local frontend development still uses a browser-local mock when `VITE_API_BASE_URL` is blank. The public feed, chosen-credential registration/login, sharing, `/p/:id`, and Discover work in that mock and on the testing deploy.
+Local frontend development still uses a browser-local mock when `VITE_API_BASE_URL` is blank. The public feed, chosen-credential registration/login, sharing, `/p/:id`, and the unified signed-in feed work in that mock and on the testing deploy. The signed-in diary defaults to public posts with randomly interleaved owner entries, including owner-only private entries; new entries remain private by default.
 
 For Worker-backed diary material, `api/` has a TypeScript seeder. `npm run seed -- --target local --confirm` creates five Clerk development users (`munjuttu.seed.N+clerk_test@example.com`, code `424242`) and backdated private and public entries, including a few WebP images. Set `SEED_USER_PASSWORD` in gitignored `.dev.vars`. Re-running seed updates the same `seed_…` rows. `npm run seed:reset -- --target local --confirm` deletes only that initial seed data. Seed and reset write the shared development Turso/Blob stack, so they need `--confirm`. After the seed, `npm run seed:live -- --target local` posts through the Worker every 2 to 20 seconds so signed-in clients refresh like real traffic, and prints matching Sentry API logs by request ID. `--target testing` needs `--confirm` for live posts. Log tailing needs `SENTRY_LOGS_TOKEN` with `org:read`. Details are in [`api/README.md`](./api/README.md).
 
@@ -121,7 +121,7 @@ Clerk authenticates application users only. Operator credentials for Cloudflare,
 - Broader write rate-limit thresholds, idempotency TTL, and cache TTL.
 - Redis failure policy for any future broader rate limits if the Redis backend is down.
 - Video and audio upload size, duration, and MIME allowlist.
-- Discover eligibility and public author labels, tracked in [`frontend/README.md`](./frontend/README.md).
+- Public feed moderation and public author labels, tracked in [`frontend/README.md`](./frontend/README.md).
 
 ## Out of scope for the first POC
 
