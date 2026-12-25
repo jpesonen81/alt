@@ -4,7 +4,7 @@
 
 This is a planning note for `ws-service/`, not an implementation commitment. The living contract stays in [`../ws-service/README.md`](../ws-service/README.md). Query product rules stay in [`realtime-queries.md`](./realtime-queries.md). Do not start a cluster, a second hub, Redis-backed chat, or a rewrite of the image from this file.
 
-Pass 1–2 from the suggested order is in the tree on `feat/chat-improvements`: 45s disposable session cache, combined Turso lookup, capped pool, pinned `golang:1.27.5-alpine` builder with `GOTOOLCHAIN=local` and BuildKit caches. Per-connection write queues and Chat frame rate limits are still later.
+Pass 1–2 and the per-connection write queue are in the tree on `feat/chat-improvements`: 45s disposable session cache, combined Turso lookup, capped pool, pinned `golang:1.27.5-alpine` builder with `GOTOOLCHAIN=local` and BuildKit caches, and a 16-slot write queue per socket. Chat frame rate limits are still later.
 
 The gateway is already small enough: one Render process, a static Go binary on `scratch`, diary fan-out from Redis, disposable-session lookups in Turso, and an in-memory Chat POC. The leftover work is **runtime cost on that one process** and **faster rebuilds**, not shaving more megabytes off the image.
 
@@ -83,7 +83,9 @@ The gateway only does short lookups. Combined with 30s rechecks and reconnect st
 
 ### 4. Per-connection write queue
 
-**Today.** `writeAll` copies the payload and starts a goroutine per recipient. That stopped the sender read loop from waiting on the slowest peer, and it stopped sequential writes from delaying later recipients. It did **not** isolate a slow socket from itself: `write` still holds that connection’s mutex for up to 5s, so pings and diary events to the same tab wait. A `PUBLIC_POST_CHANGED` broadcast still starts one goroutine per connected socket.
+**Done.** Each socket has a 16-slot outbound queue and one writer goroutine. `writeAll`, Chat fan-out, DM echoes, and pings enqueue. A full queue or failed write closes that connection with going away. A stuck peer cannot spawn a goroutine per message.
+
+**Today (before this pass).** `writeAll` copied the payload and started a goroutine per recipient. That stopped the sender read loop from waiting on the slowest peer, and it stopped sequential writes from delaying later recipients. It did **not** isolate a slow socket from itself: `write` still held that connection’s mutex for up to 5s, so pings and diary events to the same tab waited. A `PUBLIC_POST_CHANGED` broadcast still started one goroutine per connected socket.
 
 **Do.** One buffered outbound channel per connection, one writer goroutine, drop (or close) when the buffer is full. Pings, diary events, and Chat frames all enqueue. A stuck peer only fills its own buffer. This is the usual hub pattern and is enough for this PoC.
 
@@ -169,7 +171,7 @@ Non-root in `scratch` (`nobody` in `/etc/passwd` + `USER`) is a small hardening 
 
 1. Session cache + combined disposable lookup + Turso pool. **Done.**
 2. Dockerfile toolchain pin, `GOTOOLCHAIN=local`, BuildKit caches, tighter `.dockerignore`. **Done.** GitHub Actions cache-from/to is still open.
-3. Per-connection write queue and Chat frame rate limit only if Chat stays and load shows up.
+3. Per-connection write queue. **Done.** Chat frame rate limit only if Chat stays and load shows up.
 
 Query grace bags, friend-grant authorization, and hub-key unification wait for the query phase. Do not fold them into a performance PR.
 

@@ -111,6 +111,82 @@ func TestHubConcurrentRegisterUnregisterAndRouting(t *testing.T) {
 	}
 }
 
+func TestWriteQueueClosesWhenFull(t *testing.T) {
+	accepted := make(chan *websocket.Conn, 1)
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		conn, err := websocket.Accept(w, r, &websocket.AcceptOptions{InsecureSkipVerify: true})
+		if err != nil {
+			return
+		}
+		accepted <- conn
+		defer conn.Close(websocket.StatusNormalClosure, "")
+		for {
+			if _, _, err := conn.Read(context.Background()); err != nil {
+				return
+			}
+		}
+	}))
+	defer srv.Close()
+
+	ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
+	defer cancel()
+	client := dial(t, ctx, srv.URL, "user_0")
+	defer client.Close(websocket.StatusNormalClosure, "done")
+
+	var serverConn *websocket.Conn
+	select {
+	case serverConn = <-accepted:
+	case <-ctx.Done():
+		t.Fatal("timed out waiting for server connection")
+	}
+	writer := newConnWriter(serverConn)
+	payload := []byte(`{"type":"message","text":"flood"}`)
+	for i := 0; i < writeQueueSize; i++ {
+		writer.enqueue(payload)
+	}
+	writer.enqueue(payload)
+
+	if _, _, err := client.Read(ctx); err == nil {
+		t.Fatal("expected the stalled connection to close when the write queue filled")
+	}
+}
+
+func TestWriteQueueDeliversInOrder(t *testing.T) {
+	h := New()
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		conn, err := websocket.Accept(w, r, &websocket.AcceptOptions{InsecureSkipVerify: true})
+		if err != nil {
+			return
+		}
+		h.Register("user_a", conn)
+		defer h.Unregister("user_a", conn)
+		defer conn.Close(websocket.StatusNormalClosure, "")
+		for {
+			if _, _, err := conn.Read(context.Background()); err != nil {
+				return
+			}
+		}
+	}))
+	defer srv.Close()
+
+	ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
+	defer cancel()
+	client := dial(t, ctx, srv.URL, "user_a")
+	defer client.Close(websocket.StatusNormalClosure, "done")
+	waitForCount(t, h, 1)
+
+	for i := 0; i < 5; i++ {
+		h.SendToUser("user_a", []byte{'0' + byte(i)})
+	}
+	for i := 0; i < 5; i++ {
+		got := readText(t, ctx, client)
+		want := string([]byte{'0' + byte(i)})
+		if got != want {
+			t.Fatalf("message %d = %q, want %q", i, got, want)
+		}
+	}
+}
+
 func waitForCount(t *testing.T, h *Hub, want int) {
 	t.Helper()
 	deadline := time.Now().Add(2 * time.Second)
