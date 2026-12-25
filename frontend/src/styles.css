@@ -1386,6 +1386,39 @@ a:hover {
   color: var(--brown-dark);
 }
 
+.chat-channel-list {
+  display: grid;
+  gap: var(--size-1);
+}
+
+.chat-channel-row {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) auto auto;
+  align-items: center;
+  gap: var(--size-2);
+}
+
+.chat-channel-open {
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.chat-leave-button {
+  padding: var(--size-1);
+  border: 0;
+  background: transparent;
+  color: var(--brown-dark);
+  cursor: pointer;
+}
+
+.chat-leave-button:hover,
+.chat-leave-button:focus-visible {
+  color: var(--pink);
+  outline: var(--border-size-1) solid var(--focus-ring);
+}
+
 .chat-target-form {
   display: grid;
   gap: var(--size-2);

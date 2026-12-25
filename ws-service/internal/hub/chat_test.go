@@ -136,6 +136,34 @@ func TestChatChannelMembershipCap(t *testing.T) {
 	}
 }
 
+func TestChatSubscriptionsAreConnectionScopedAndSorted(t *testing.T) {
+	registry := newChatRegistry()
+	alice := &websocket.Conn{}
+	bob := &websocket.Conn{}
+	registry.registerUser("user_a", alice)
+	registry.registerUser("user_b", bob)
+	registry.joinChannel("user_a", "#z", alice)
+	registry.joinChannel("user_a", "#a", alice)
+	registry.joinChannel("user_b", "#b", bob)
+
+	if got := registry.subscriptions(alice); len(got) != 2 || got[0] != "#a" || got[1] != "#z" {
+		t.Fatalf("alice subscriptions = %v, want [#a #z]", got)
+	}
+	if got := registry.subscriptions(bob); len(got) != 1 || got[0] != "#b" {
+		t.Fatalf("bob subscriptions = %v, want [#b]", got)
+	}
+	if !registry.isJoined("user_a", "#a", alice) {
+		t.Fatal("alice should be joined to #a")
+	}
+	if registry.isJoined("user_a", "#a", bob) {
+		t.Fatal("channel membership must belong to the exact connection")
+	}
+	registry.leaveChannel("user_a", "#a", alice)
+	if registry.isJoined("user_a", "#a", alice) {
+		t.Fatal("leave should remove the connection membership")
+	}
+}
+
 func dialChat(t *testing.T, ctx context.Context, httpURL, userID, username, channel string) *websocket.Conn {
 	t.Helper()
 	wsURL := "ws" + strings.TrimPrefix(httpURL, "http") +

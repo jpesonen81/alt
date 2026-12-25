@@ -1,6 +1,8 @@
 package hub
 
 import (
+	"sort"
+
 	"github.com/coder/websocket"
 
 	"github.com/jpesonen81/alt/ws-service/internal/chat"
@@ -151,6 +153,27 @@ func (r *chatRegistry) snapshotChannel(channel string) []*websocket.Conn {
 	return conns
 }
 
+func (r *chatRegistry) subscriptions(conn *websocket.Conn) []string {
+	members := r.connChannels[conn]
+	channels := make([]string, 0, len(members))
+	for channel := range members {
+		channels = append(channels, channel)
+	}
+	sort.Strings(channels)
+	return channels
+}
+
+func (r *chatRegistry) isJoined(userID, channel string, conn *websocket.Conn) bool {
+	if r == nil || r.connUsers[conn] != userID {
+		return false
+	}
+	if _, ok := r.connChannels[conn][channel]; !ok {
+		return false
+	}
+	_, ok := r.channels[channel][userID][conn]
+	return ok
+}
+
 func (r *chatRegistry) reset() {
 	if r == nil {
 		return
@@ -193,6 +216,21 @@ func (h *Hub) LeaveChannel(userID, channel string, conn *websocket.Conn) {
 	h.mu.Lock()
 	defer h.mu.Unlock()
 	h.chat.leaveChannel(userID, channel, conn)
+}
+
+// Subscriptions returns only the channels joined by this connection, sorted
+// for deterministic snapshots. It is not a channel directory.
+func (h *Hub) Subscriptions(conn *websocket.Conn) []string {
+	h.mu.RLock()
+	defer h.mu.RUnlock()
+	return h.chat.subscriptions(conn)
+}
+
+// IsJoined reports whether this exact connection is subscribed to channel.
+func (h *Hub) IsJoined(userID, channel string, conn *websocket.Conn) bool {
+	h.mu.RLock()
+	defer h.mu.RUnlock()
+	return h.chat.isJoined(userID, channel, conn)
 }
 
 // SendToUsername writes to every socket registered for a chat username.

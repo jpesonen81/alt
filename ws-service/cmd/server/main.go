@@ -182,9 +182,22 @@ func chatDisplayName(ctx context.Context, guests auth.GuestLookup, token, userID
 	return username
 }
 
-func sendChatError(h *hub.Hub, conn *websocket.Conn, code string) {
-	payload, _ := json.Marshal(chat.NewError(code))
+func sendChatFrame(h *hub.Hub, conn *websocket.Conn, frame any) {
+	payload, _ := json.Marshal(frame)
 	h.SendToConn(conn, payload)
+}
+
+func sendChatError(h *hub.Hub, conn *websocket.Conn, code, target string, payload json.RawMessage) {
+	frame := chat.NewError(code)
+	if target != "" {
+		frame = chat.NewTargetError(code, target)
+	}
+	frame.Payload = payload
+	sendChatFrame(h, conn, frame)
+}
+
+func sendChatSubscriptions(h *hub.Hub, conn *websocket.Conn) {
+	sendChatFrame(h, conn, chat.NewSubscriptions(h.Subscriptions(conn)))
 }
 
 func wsHandler(cfg *config.Config, verifier *auth.Verifier, guests auth.GuestLookup, h *hub.Hub) http.HandlerFunc {
@@ -225,6 +238,7 @@ func wsHandler(cfg *config.Config, verifier *auth.Verifier, guests auth.GuestLoo
 		if sender != "" {
 			h.RegisterChat(sender, conn)
 		}
+		sendChatSubscriptions(h, conn)
 		observe.LogInfo(r.Context(), "ws_connected")
 		defer observe.LogInfo(r.Context(), "ws_disconnected")
 		defer h.Unregister(userID, conn)
@@ -242,26 +256,27 @@ func wsHandler(cfg *config.Config, verifier *auth.Verifier, guests auth.GuestLoo
 			}
 			frame, err := chat.ParseFrame(data)
 			if err != nil {
-				sendChatError(h, conn, "invalid_message")
+				sendChatError(h, conn, "invalid_message", "", nil)
 				continue
 			}
 
 			switch frame.Type {
 			case "join":
 				if !h.JoinChannel(userID, frame.Target, conn) {
-					sendChatError(h, conn, "channel_limit")
+					sendChatError(h, conn, "channel_limit", frame.Target, frame.Payload)
+					continue
 				}
+				sendChatFrame(h, conn, chat.NewMembership("joined", frame.Target, frame.Payload))
 			case "leave":
 				h.LeaveChannel(userID, frame.Target, conn)
+				sendChatFrame(h, conn, chat.NewMembership("left", frame.Target, frame.Payload))
 			case "message":
+				if chat.IsChannel(frame.Target) && !h.IsJoined(userID, frame.Target, conn) {
+					sendChatError(h, conn, "not_joined", frame.Target, frame.Payload)
+					continue
+				}
 				payload, _ := json.Marshal(chat.NewMessage(frame, sender))
 				if chat.IsChannel(frame.Target) {
-					// Sending also joins the sender, so a first message needs no
-					// separate room-creation or authorization step.
-					if !h.JoinChannel(userID, frame.Target, conn) {
-						sendChatError(h, conn, "channel_limit")
-						continue
-					}
 					h.SendToChannel(frame.Target, payload)
 					continue
 				}

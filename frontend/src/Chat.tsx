@@ -9,11 +9,14 @@ import {
 } from "solid-js";
 import {
   MAX_CHAT_TEXT_LENGTH,
-  chatMessageMatchesTarget,
+  chatConversationKey,
   isChatChannel,
   isChatTarget,
   normalizeChatTarget,
+  parseChatControlFrame,
   parseChatMessage,
+  type ChatControlFrame,
+  type ChatFrame,
   type ChatMessage,
 } from "./lib/chat";
 import {
@@ -26,6 +29,7 @@ type ChatProps = {
   baseUrl?: string;
   enabled: boolean;
   sessionKey: string | null;
+  localUsername: string | null;
   getToken: () => Promise<string | null>;
   onBack: () => void;
 };
@@ -41,27 +45,135 @@ function statusLabel(status: RealtimeStatus): string {
   }
 }
 
+function addChannel(channels: string[], channel: string): string[] {
+  return channels.includes(channel) ? channels : [...channels, channel];
+}
+
+function removeChannel(channels: string[], channel: string): string[] {
+  return channels.filter((current) => current !== channel);
+}
+
+function chatErrorMessage(code: string, target?: string): string {
+  switch (code) {
+    case "channel_limit":
+      return `You can join at most 16 channels${target ? ` (${target})` : ""}.`;
+    case "not_joined":
+      return `Join ${target ?? "this channel"} before sending.`;
+    case "invalid_message":
+      return "Chat could not understand that request.";
+    default:
+      return "Chat request failed. Try again.";
+  }
+}
+
 export default function Chat(props: ChatProps) {
   const [target, setTarget] = createSignal("");
   const [targetDraft, setTargetDraft] = createSignal("");
   const [draft, setDraft] = createSignal("");
-  const [messages, setMessages] = createSignal<ChatMessage[]>([]);
+  const [messagesByTarget, setMessagesByTarget] = createSignal<Map<string, ChatMessage[]>>(new Map());
+  const [desiredChannels, setDesiredChannels] = createSignal<string[]>([]);
+  const [confirmedChannels, setConfirmedChannels] = createSignal<string[]>([]);
+  const [pendingChannels, setPendingChannels] = createSignal<string[]>([]);
   const [status, setStatus] = createSignal<RealtimeStatus>("closed");
   const [error, setError] = createSignal<string | null>(null);
   const [menuError, setMenuError] = createSignal<string | null>(null);
   const [menuOpen, setMenuOpen] = createSignal(false);
   const [connection, setConnection] = createSignal<RealtimeConnection | null>(null);
   const normalizedTarget = createMemo(() => normalizeChatTarget(target()));
+  const visibleMessages = createMemo(() => messagesByTarget().get(normalizedTarget()) ?? []);
+  const canSend = createMemo(() => {
+    const currentTarget = normalizedTarget();
+    if (!isChatTarget(currentTarget)) return false;
+    return !isChatChannel(currentTarget) || confirmedChannels().includes(currentTarget);
+  });
+  const emptyMessage = createMemo(() => {
+    const currentTarget = normalizedTarget();
+    if (!currentTarget) return "Open the menu to choose a username or #channel. Messages are live only.";
+    if (isChatChannel(currentTarget) && !confirmedChannels().includes(currentTarget)) {
+      return `Joining ${currentTarget}…`;
+    }
+    return `No live messages in ${currentTarget} yet.`;
+  });
+
   let activeConnection: RealtimeConnection | null = null;
-  let joinedTarget = "";
   let generation = 0;
   let transcript: HTMLDivElement | undefined;
   let messageInput: HTMLInputElement | undefined;
   let targetInput: HTMLInputElement | undefined;
   let menuRoot: HTMLDivElement | undefined;
 
+  // Payload is transport-only. It is never used for membership, routing,
+  // identity, authorization, or rendering in this component.
+  const handleControlFrame = (frame: ChatControlFrame) => {
+    if (frame.type === "subscriptions") {
+      setConfirmedChannels(frame.channels);
+      setPendingChannels((current) => current.filter((channel) => !frame.channels.includes(channel)));
+      setDesiredChannels((current) => frame.channels.reduce(addChannel, current));
+      return;
+    }
+
+    if (frame.type === "joined") {
+      setPendingChannels((current) => removeChannel(current, frame.target));
+      if (desiredChannels().includes(frame.target)) {
+        setConfirmedChannels((current) => addChannel(current, frame.target));
+      }
+      return;
+    }
+
+    if (frame.type === "left") {
+      // A leave followed quickly by a rejoin can produce a stale left ack.
+      // Keep the newer desired subscription and wait for its joined ack.
+      if (desiredChannels().includes(frame.target)) return;
+      const remaining = confirmedChannels().filter((channel) => channel !== frame.target);
+      setConfirmedChannels(remaining);
+      setDesiredChannels((current) => removeChannel(current, frame.target));
+      setPendingChannels((current) => removeChannel(current, frame.target));
+      setMessagesByTarget((current) => {
+        const next = new Map(current);
+        next.delete(frame.target);
+        return next;
+      });
+      if (normalizedTarget() === frame.target) setTarget(remaining[0] ?? "");
+      return;
+    }
+
+    const target = frame.target;
+    if (target) {
+      setPendingChannels((current) => removeChannel(current, target));
+      if (frame.error === "channel_limit") {
+        setDesiredChannels((current) => removeChannel(current, target));
+        setConfirmedChannels((current) => removeChannel(current, target));
+        if (normalizedTarget() === target) {
+          setTarget(confirmedChannels().filter((channel) => channel !== target)[0] ?? "");
+        }
+      }
+      if (frame.error === "not_joined") {
+        setConfirmedChannels((current) => removeChannel(current, target));
+      }
+    }
+    setError(chatErrorMessage(frame.error, target));
+  };
+
+  const handleFrame = (frame: unknown) => {
+    const control = parseChatControlFrame(frame);
+    if (control) {
+      handleControlFrame(control);
+      return;
+    }
+
+    const message = parseChatMessage(frame);
+    if (!message) return;
+    if (isChatChannel(message.target) && !desiredChannels().includes(message.target)) return;
+    const key = chatConversationKey(message, props.localUsername);
+    setMessagesByTarget((current) => {
+      const next = new Map(current);
+      next.set(key, [...(next.get(key) ?? []).slice(-99), message]);
+      return next;
+    });
+  };
+
   createEffect(
-    () => messages().length,
+    () => messagesByTarget().get(normalizedTarget())?.length ?? 0,
     () => {
       queueMicrotask(() => {
         if (transcript) transcript.scrollTop = transcript.scrollHeight;
@@ -75,10 +187,17 @@ export default function Chat(props: ChatProps) {
       const currentGeneration = ++generation;
       activeConnection?.close();
       activeConnection = null;
-      joinedTarget = "";
       setConnection(null);
-      setMessages([]);
+      setDesiredChannels([]);
+      setConfirmedChannels([]);
+      setPendingChannels([]);
+      setTarget("");
+      setTargetDraft("");
+      setDraft("");
+      setMessagesByTarget(new Map());
       setError(null);
+      setMenuError(null);
+      setMenuOpen(false);
       setStatus("closed");
       if (!enabled || !identity || !baseUrl) return;
 
@@ -88,13 +207,15 @@ export default function Chat(props: ChatProps) {
         getToken: props.getToken,
         onEvent: () => undefined,
         onFrame: (frame) => {
-          if (currentGeneration !== generation) return;
-          const message = parseChatMessage(frame);
-          if (!message || !chatMessageMatchesTarget(message, normalizedTarget())) return;
-          setMessages((current) => [...current.slice(-99), message]);
+          if (currentGeneration === generation) handleFrame(frame);
         },
         onStatus: (nextStatus) => {
-          if (currentGeneration === generation) setStatus(nextStatus);
+          if (currentGeneration !== generation) return;
+          setStatus(nextStatus);
+          if (nextStatus !== "connected") {
+            setConfirmedChannels([]);
+            setPendingChannels([]);
+          }
         },
       });
       activeConnection = next;
@@ -103,19 +224,28 @@ export default function Chat(props: ChatProps) {
   );
 
   createEffect(
-    () => ({ connection: connection(), status: status(), target: normalizedTarget() }),
-    ({ connection: currentConnection, status: currentStatus, target: nextTarget }) => {
-      if (!currentConnection || currentStatus !== "connected") {
-        joinedTarget = "";
-        return;
+    () => ({
+      identity: props.sessionKey,
+      enabled: props.enabled,
+      connection: connection(),
+      status: status(),
+      desired: desiredChannels(),
+      confirmed: confirmedChannels(),
+      pending: pendingChannels(),
+    }),
+    ({ identity, enabled, connection: currentConnection, status: currentStatus, desired, confirmed, pending }) => {
+      if (!identity || !enabled || !currentConnection || currentStatus !== "connected") return;
+      let nextPending = pending;
+      for (const channel of desired) {
+        if (confirmed.includes(channel) || nextPending.includes(channel)) continue;
+        const command: ChatFrame = { type: "join", target: channel };
+        if (currentConnection.send(command)) {
+          nextPending = addChannel(nextPending, channel);
+        } else {
+          setError("Chat is reconnecting. Try again.");
+        }
       }
-      if (joinedTarget && joinedTarget !== nextTarget && isChatChannel(joinedTarget)) {
-        currentConnection.send({ type: "leave", target: joinedTarget });
-      }
-      if (isChatChannel(nextTarget)) {
-        currentConnection.send({ type: "join", target: nextTarget });
-      }
-      joinedTarget = nextTarget;
+      if (nextPending.length !== pending.length) setPendingChannels(nextPending);
     },
   );
 
@@ -131,6 +261,16 @@ export default function Chat(props: ChatProps) {
     queueMicrotask(() => targetInput?.focus());
   };
 
+  const activateTarget = (nextTarget: string) => {
+    if (normalizedTarget() !== nextTarget) setDraft("");
+    setTarget(nextTarget);
+    setTargetDraft(nextTarget);
+    setError(null);
+    setMenuError(null);
+    setMenuOpen(false);
+    queueMicrotask(() => messageInput?.focus());
+  };
+
   const selectTarget = (event: SubmitEvent) => {
     event.preventDefault();
     const nextTarget = normalizeChatTarget(targetDraft());
@@ -138,13 +278,31 @@ export default function Chat(props: ChatProps) {
       setMenuError("Enter a username or #channel.");
       return;
     }
-    setTarget(nextTarget);
-    setTargetDraft(nextTarget);
-    setMessages([]);
-    setError(null);
-    setMenuError(null);
-    setMenuOpen(false);
-    queueMicrotask(() => messageInput?.focus());
+    if (isChatChannel(nextTarget)) {
+      setDesiredChannels((current) => addChannel(current, nextTarget));
+    }
+    activateTarget(nextTarget);
+  };
+
+  const leaveChannel = (channel: string) => {
+    const currentConnection = connection();
+    if (currentConnection && status() === "connected") {
+      const command: ChatFrame = { type: "leave", target: channel };
+      if (!currentConnection.send(command)) {
+        setError("Chat is reconnecting. Try again.");
+        return;
+      }
+    }
+    const remaining = confirmedChannels().filter((current) => current !== channel);
+    setDesiredChannels((current) => removeChannel(current, channel));
+    setConfirmedChannels(remaining);
+    setPendingChannels((current) => removeChannel(current, channel));
+    setMessagesByTarget((current) => {
+      const next = new Map(current);
+      next.delete(channel);
+      return next;
+    });
+    if (normalizedTarget() === channel) setTarget(remaining[0] ?? "");
   };
 
   const onDocumentClick = (event: MouseEvent) => {
@@ -187,6 +345,11 @@ export default function Chat(props: ChatProps) {
       openMenu();
       return;
     }
+    if (isChatChannel(nextTarget) && !confirmedChannels().includes(nextTarget)) {
+      setError(`Join ${nextTarget} before sending.`);
+      openMenu();
+      return;
+    }
     if (!text) {
       setError("Write a message first.");
       return;
@@ -195,7 +358,8 @@ export default function Chat(props: ChatProps) {
       setError(`Messages are limited to ${MAX_CHAT_TEXT_LENGTH} characters.`);
       return;
     }
-    if (!currentConnection.send({ type: "message", target: nextTarget, text })) {
+    const command: ChatFrame = { type: "message", target: nextTarget, text };
+    if (!currentConnection.send(command)) {
       setError("Chat is reconnecting. Try again.");
       return;
     }
@@ -243,6 +407,25 @@ export default function Chat(props: ChatProps) {
                 Diary
               </button>
               <Show when={props.enabled}>
+                <Show when={desiredChannels().length > 0}>
+                  <div class="chat-channel-list" aria-label="Your channels">
+                    <For each={desiredChannels()}>
+                      {(channel) => (
+                        <div class="chat-channel-row">
+                          <button class="chat-menu-item chat-channel-open" type="button" onClick={() => activateTarget(channel)}>
+                            {channel}
+                          </button>
+                          <Show when={!confirmedChannels().includes(channel)}>
+                            <span class="quiet-note">Joining…</span>
+                          </Show>
+                          <button class="chat-leave-button" type="button" aria-label={`Leave ${channel}`} onClick={() => leaveChannel(channel)}>
+                            Leave
+                          </button>
+                        </div>
+                      )}
+                    </For>
+                  </div>
+                </Show>
                 <form class="chat-target-form" onSubmit={selectTarget}>
                   <label for="chat-target">Channel or username</label>
                   <input
@@ -262,7 +445,7 @@ export default function Chat(props: ChatProps) {
                     }}
                   />
                   <button class="secondary-button compact-button" type="submit">
-                    Switch chat
+                    Open / join
                   </button>
                   <Show when={menuError()}>
                     {(message) => <p class="error-note" role="alert">{message()}</p>}
@@ -281,11 +464,11 @@ export default function Chat(props: ChatProps) {
       <Show when={props.enabled}>
         <div ref={transcript} class="chat-transcript" role="log" aria-live="polite" aria-relevant="additions">
           <Show
-            when={messages().length > 0}
-            fallback={<p class="chat-empty">Open the menu to choose a username or #channel. Messages are live only.</p>}
+            when={visibleMessages().length > 0}
+            fallback={<p class="chat-empty">{emptyMessage()}</p>}
           >
             <ul class="chat-messages">
-              <For each={messages()}>
+              <For each={visibleMessages()}>
                 {(message) => (
                   <li class="chat-message">
                     <div class="chat-message-meta">
@@ -319,7 +502,7 @@ export default function Chat(props: ChatProps) {
           <button
             class="primary-button compact-button"
             type="submit"
-            disabled={status() !== "connected" || !draft().trim() || !isChatTarget(normalizedTarget())}
+            disabled={status() !== "connected" || !draft().trim() || !canSend()}
           >
             Send
           </button>

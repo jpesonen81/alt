@@ -1256,6 +1256,7 @@ export default function App() {
             baseUrl={wsBaseUrl}
             enabled={useRealApi && Boolean(wsBaseUrl) && sessionIdentity() !== "demo"}
             sessionKey={sessionIdentity()}
+            localUsername={guestSession()?.username ?? account()?.username ?? null}
             getToken={getSessionToken}
             onBack={() => navigate("/diary")}
           />
