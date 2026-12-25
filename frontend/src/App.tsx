@@ -12,7 +12,7 @@ import {
 import type { Clerk as ClerkInstance } from "@clerk/clerk-js";
 import { createFilePicker } from "@solid-primitives/upload";
 import { ApiError, createApiClient } from "./lib/api";
-import type { AccountProfile, ApiClient, Entry, PublicPost, Visibility } from "./lib/api";
+import type { AccountProfile, ApiClient, Entry, Visibility } from "./lib/api";
 import { createMockApiClient } from "./lib/mockApi";
 import {
   clearGuestSession,
@@ -44,7 +44,7 @@ import {
 } from "./lib/username";
 import Chat from "./Chat";
 import CredentialsDialog from "./CredentialsDialog";
-import EntryImages from "./EntryImages";
+import DiaryFeed from "./DiaryFeed";
 import PublicFeed from "./PublicFeed";
 import PublicPostView from "./PublicPostView";
 
@@ -131,6 +131,16 @@ function ImageFilePicker(props: { onFiles: (files: File[]) => void; disabled?: b
         Choose images
       </button>
     </div>
+  );
+}
+
+function MenuIcon() {
+  return (
+    <span class="hamburger-icon" aria-hidden="true">
+      <span />
+      <span />
+      <span />
+    </span>
   );
 }
 
@@ -293,11 +303,6 @@ function asApiError(value: unknown): ApiError | null {
     : new ApiError(0, "network_error", "Could not reach the API.");
 }
 
-function formatEntryDate(value: string): string {
-  const date = new Date(value);
-  return Number.isNaN(date.getTime()) ? value : date.toLocaleDateString();
-}
-
 function realtimeStatusLabel(status: RealtimeStatus): string {
   switch (status) {
     case "connected":
@@ -318,6 +323,7 @@ function realtimeStatusLabel(status: RealtimeStatus): string {
 export default function App() {
   const [route, setRoute] = createSignal<Route>(parseRoute(window.location.pathname));
   const [accountMenuOpen, setAccountMenuOpen] = createSignal(false);
+  const [mobileNavOpen, setMobileNavOpen] = createSignal(false);
   const [email, setEmail] = createSignal("");
   const [password, setPassword] = createSignal("");
   const [demoSignedIn, setDemoSignedIn] = createSignal(false);
@@ -399,6 +405,8 @@ export default function App() {
   const [entries, setEntries] = createSignal<Entry[]>([]);
   const [entriesLoading, setEntriesLoading] = createSignal(false);
   const [entriesError, setEntriesError] = createSignal<ApiError | null>(null);
+  const [publicFeedRefreshKey, setPublicFeedRefreshKey] = createSignal(0);
+  const [publicPostPatch, setPublicPostPatch] = createSignal<{ id: string; generation: number } | null>(null);
   let entriesRequest = 0;
 
   const clearEntries = () => {
@@ -464,26 +472,18 @@ export default function App() {
   let saveRequest = 0;
   const [saveError, setSaveError] = createSignal<string | null>(null);
   const [editingId, setEditingId] = createSignal<string | null>(null);
-  const [feed, setFeed] = createSignal<Feed>("own");
+  const [feed, setFeed] = createSignal<Feed>("public");
   const [composerOpen, setComposerOpen] = createSignal(false);
-  const visibleEntries = createMemo(() =>
-    feed() === "public" ? entries().filter((entry) => entry.visibility === "public") : entries(),
-  );
   const editingEntry = createMemo(() => entries().find((entry) => entry.id === editingId()) ?? null);
-  const [flashback, setFlashback] = createSignal<Entry | null>(null);
-  const [discover, setDiscover] = createSignal<PublicPost | null>(null);
-  const [flashbackLoading, setFlashbackLoading] = createSignal(false);
-  const [discoverLoading, setDiscoverLoading] = createSignal(false);
-  const randomLoading = createMemo(() =>
-    flashbackLoading() ? "flashback" : discoverLoading() ? "discover" : null,
-  );
-  const [randomNote, setRandomNote] = createSignal<string | null>(null);
   const [shareNote, setShareNote] = createSignal<string | null>(null);
   const [saveNote, setSaveNote] = createSignal<string | null>(null);
   const [deleteError, setDeleteError] = createSignal<string | null>(null);
   const [postRefreshKey, setPostRefreshKey] = createSignal(0);
 
   let welcomeTitle: HTMLHeadingElement | undefined;
+  let accountMenuRoot: HTMLDivElement | undefined;
+  let diaryNavRoot: HTMLElement | undefined;
+  let diaryMobileButton: HTMLButtonElement | undefined;
   let signInMount: HTMLDivElement | undefined;
   let authDialog: HTMLDialogElement | undefined;
   let composerDialog: HTMLDialogElement | undefined;
@@ -518,12 +518,43 @@ export default function App() {
 
   const onPopState = () => {
     setAccountMenuOpen(false);
+    setMobileNavOpen(false);
     setRoute(parseRoute(window.location.pathname));
+  };
+
+  const onDocumentClick = (event: MouseEvent) => {
+    if (!(event.target instanceof Node)) return;
+    if (accountMenuOpen() && accountMenuRoot && !accountMenuRoot.contains(event.target)) {
+      setAccountMenuOpen(false);
+    }
+    if (mobileNavOpen() && diaryNavRoot && !diaryNavRoot.contains(event.target)) {
+      setMobileNavOpen(false);
+    }
+  };
+
+  const onDocumentKeyDown = (event: KeyboardEvent) => {
+    if (event.key !== "Escape") return;
+    if (accountMenuOpen()) {
+      event.preventDefault();
+      setAccountMenuOpen(false);
+      document.getElementById("account-menu-button")?.focus();
+    }
+    if (mobileNavOpen()) {
+      event.preventDefault();
+      setMobileNavOpen(false);
+      diaryMobileButton?.focus();
+    }
   };
 
   onSettled(() => {
     window.addEventListener("popstate", onPopState);
-    return () => window.removeEventListener("popstate", onPopState);
+    document.addEventListener("click", onDocumentClick);
+    document.addEventListener("keydown", onDocumentKeyDown);
+    return () => {
+      window.removeEventListener("popstate", onPopState);
+      document.removeEventListener("click", onDocumentClick);
+      document.removeEventListener("keydown", onDocumentKeyDown);
+    };
   });
 
   onSettled(() => {
@@ -595,7 +626,6 @@ export default function App() {
       setExportError(null);
       setExportNote(null);
       clearEntries();
-      setFlashback(null);
       setEditingId(null);
       saveRequest += 1;
       setSaving(false);
@@ -650,6 +680,7 @@ export default function App() {
   createEffect(
     () => route().kind,
     (kind) => {
+      setMobileNavOpen(false);
       if (kind === "sign-up") setLoginTab("disposable");
     },
   );
@@ -752,18 +783,8 @@ export default function App() {
     },
   );
 
-  const refreshPublicPost = async (postId: string, action?: string) => {
-    if (discover()?.id === postId) {
-      if (action === "unpublished") {
-        setDiscover(null);
-      } else {
-        try {
-          setDiscover(await api().getPublicPost(postId));
-        } catch {
-          setDiscover(null);
-        }
-      }
-    }
+  const refreshPublicPost = (postId: string) => {
+    setPublicPostPatch((current) => ({ id: postId, generation: (current?.generation ?? 0) + 1 }));
     if (currentPostId() === postId) {
       setPostRefreshKey((value) => value + 1);
     }
@@ -775,7 +796,7 @@ export default function App() {
       return;
     }
     if (event.event_type === "PUBLIC_POST_CHANGED" && event.data?.id) {
-      void refreshPublicPost(event.data.id, event.data.action);
+      refreshPublicPost(event.data.id);
     }
   };
 
@@ -941,7 +962,7 @@ export default function App() {
     setSaveError(null);
     if (!pendingCreateId() && !newEntry.title && !newEntry.body && !newEntry.mood) {
       setNewEntry((draft) => {
-        draft.visibility = feed() === "public" ? "public" : "private";
+        draft.visibility = "private";
       });
     }
     setComposerOpen(true);
@@ -1013,44 +1034,11 @@ export default function App() {
     setDeleteError(null);
     try {
       await api().deleteEntry(entry.id);
-      if (flashback()?.id === entry.id) setFlashback(null);
-      if (discover()?.id === entry.id) setDiscover(null);
       await loadEntries();
     } catch (error) {
       setDeleteError(
         apiErrorMessage(asApiError(error) ?? new ApiError(0, "network_error", "Network error")),
       );
-    }
-  };
-
-  const handleFlashback = async () => {
-    const identity = sessionIdentity();
-    setFlashbackLoading(true);
-    setRandomNote(null);
-    try {
-      const picked = await api().getRandomPersonalPost();
-      if (identity !== sessionIdentity()) return;
-      setFlashback(picked);
-      if (!picked) setRandomNote("No entries yet. Write your first one to get a memory.");
-    } catch (error) {
-      if (identity !== sessionIdentity()) return;
-      setRandomNote(apiErrorMessage(asApiError(error) ?? new ApiError(0, "network_error", "Network error")));
-    } finally {
-      if (identity === sessionIdentity()) setFlashbackLoading(false);
-    }
-  };
-
-  const handleDiscover = async () => {
-    setDiscoverLoading(true);
-    setRandomNote(null);
-    try {
-      const picked = await api().getRandomPublicPost();
-      setDiscover(picked);
-      if (!picked) setRandomNote("No public posts yet. Publish an entry to be the first.");
-    } catch (error) {
-      setRandomNote(apiErrorMessage(asApiError(error) ?? new ApiError(0, "network_error", "Network error")));
-    } finally {
-      setDiscoverLoading(false);
     }
   };
 
@@ -1201,16 +1189,14 @@ export default function App() {
   };
 
   const handleSignOut = async () => {
+    setMobileNavOpen(false);
     exportRequest += 1;
     setExporting(false);
     setExportError(null);
     setExportNote(null);
     setStatus(null);
     setShareNote(null);
-    setRandomNote(null);
     setDeleteError(null);
-    setFlashback(null);
-    setDiscover(null);
     saveRequest += 1;
     setSaving(false);
     cancelEdit();
@@ -1342,16 +1328,18 @@ export default function App() {
                   <button class="wordmark link-button" type="button" onClick={() => navigate("/")}>
                     munjuttu
                   </button>
-                  <div class="account-menu">
+                  <div class="account-menu" ref={accountMenuRoot}>
                     <button
                       id="account-menu-button"
-                      class="secondary-button compact-button"
+                      class="secondary-button compact-button account-menu-trigger"
                       type="button"
+                      aria-label={accountMenuOpen() ? "Close account menu" : "Open account menu"}
                       aria-expanded={accountMenuOpen() ? "true" : "false"}
                       aria-controls="account-menu-items"
                       onClick={() => setAccountMenuOpen((open) => !open)}
                     >
-                      Account
+                      <span class="account-menu-label">Account</span>
+                      <span class="mobile-nav-icon"><MenuIcon /></span>
                     </button>
                     <Show when={accountMenuOpen()}>
                       <div id="account-menu-items" class="account-menu-items" role="menu">
@@ -1568,7 +1556,7 @@ export default function App() {
           >
             <section class="diary-home" aria-labelledby="welcome-title" aria-live="polite">
               <div class="diary-chrome">
-                <header class="diary-head">
+                <header class={`diary-head ${mobileNavOpen() ? "mobile-nav-open" : ""}`} ref={diaryNavRoot}>
                   <div class="diary-title">
                     <h1 id="welcome-title" ref={welcomeTitle} tabindex={-1}>
                       {account()?.username
@@ -1578,8 +1566,6 @@ export default function App() {
                     <Show when={streetClock()}>
                       <p class="quiet-note" role="status">{streetClock()}</p>
                     </Show>
-                  </div>
-                  <div class="diary-head-tools">
                     <Show when={useRealtime}>
                       <p
                         class={`realtime-status realtime-status-${realtimeStatus()}`}
@@ -1589,7 +1575,28 @@ export default function App() {
                         {realtimeStatusLabel(realtimeStatus())}
                       </p>
                     </Show>
-                    <button class="link-button" type="button" onClick={() => navigate("/chat")}>
+                  </div>
+                  <button
+                    ref={diaryMobileButton}
+                    id="diary-mobile-nav-button"
+                    class="mobile-nav-button diary-mobile-toggle"
+                    type="button"
+                    aria-label={mobileNavOpen() ? "Close diary menu" : "Open diary menu"}
+                    aria-expanded={mobileNavOpen() ? "true" : "false"}
+                    aria-controls="diary-mobile-nav"
+                    onClick={() => setMobileNavOpen((open) => !open)}
+                  >
+                    <MenuIcon />
+                  </button>
+                  <div id="diary-mobile-nav" class="diary-head-tools">
+                    <button
+                      class="link-button"
+                      type="button"
+                      onClick={() => {
+                        setMobileNavOpen(false);
+                        navigate("/chat");
+                      }}
+                    >
                       Chat
                     </button>
                     <Show when={diaryUnlocked()}>
@@ -1597,7 +1604,10 @@ export default function App() {
                         class="link-button"
                         type="button"
                         aria-label="Download diary archive"
-                        onClick={() => void handleExport()}
+                        onClick={() => {
+                          setMobileNavOpen(false);
+                          void handleExport();
+                        }}
                         disabled={exporting()}
                       >
                         {exporting() ? "Preparing…" : "Download"}
@@ -1607,13 +1617,24 @@ export default function App() {
                       <button
                         class="link-button"
                         type="button"
-                        onClick={() => void loadEntries()}
+                        onClick={() => {
+                          setMobileNavOpen(false);
+                          setPublicFeedRefreshKey((value) => value + 1);
+                          void loadEntries();
+                        }}
                         disabled={entriesLoading()}
                       >
                         {entriesLoading() ? "Loading…" : "Refresh"}
                       </button>
                     </Show>
-                    <button class="link-button" type="button" onClick={() => void handleSignOut()}>
+                    <button
+                      class="link-button"
+                      type="button"
+                      onClick={() => {
+                        setMobileNavOpen(false);
+                        void handleSignOut();
+                      }}
+                    >
                       {guestSession() || clerkUser() ? "Sign out" : "Back to sign in"}
                     </button>
                   </div>
@@ -1652,98 +1673,7 @@ export default function App() {
               </Show>
 
               <Show when={diaryUnlocked()}>
-              <section class="api-panel" aria-label={feed() === "public" ? "Public posts" : "Your posts"}>
-
-                <div class="random-bar" aria-label="Discover and revisit">
-                  <button
-                    class="secondary-button compact-button"
-                    type="button"
-                    onClick={handleFlashback}
-                    disabled={randomLoading() !== null}
-                  >
-                    {randomLoading() === "flashback" ? "Finding…" : "Flashback"}
-                  </button>
-                  <button
-                    class="secondary-button compact-button"
-                    type="button"
-                    onClick={handleDiscover}
-                    disabled={randomLoading() !== null}
-                  >
-                    {randomLoading() === "discover" ? "Finding…" : "Discover"}
-                  </button>
-                </div>
-
-                <Show when={randomNote()}>
-                  <p class="status-note" role="status">{randomNote()}</p>
-                </Show>
-
-                <Show when={flashback()}>
-                  {(entry) => (
-                    <article class="random-card" aria-label="Random personal entry">
-                      <div class="random-card-head">
-                        <span class="eyebrow">A memory from you</span>
-                        <button class="link-button" type="button" onClick={() => setFlashback(null)}>
-                          Close
-                        </button>
-                      </div>
-                      <h3>{entry().title}</h3>
-                      <p class="random-text">{entry().body}</p>
-                      <EntryImages
-                        api={api()}
-                        entryId={entry().id}
-                        attachments={entry().attachments}
-                        kind="owner"
-                        alt={entry().title}
-                      />
-                      <div class="entry-item-foot">
-                        <time class="quiet-note" datetime={entry().created_at}>
-                          {formatEntryDate(entry().created_at)}
-                        </time>
-                        <Show when={entry().mood}>
-                          <span class="entry-mood">{entry().mood}</span>
-                        </Show>
-                      </div>
-                    </article>
-                  )}
-                </Show>
-
-                <Show when={discover()}>
-                  {(post) => (
-                    <article class="random-card discover-card" aria-label="Random public post">
-                      <div class="random-card-head">
-                        <span class="eyebrow">A shared thought</span>
-                        <button class="link-button" type="button" onClick={() => setDiscover(null)}>
-                          Close
-                        </button>
-                      </div>
-                      <h3>{post().title}</h3>
-                      <p class="random-text">{post().body}</p>
-                      <EntryImages
-                        api={api()}
-                        entryId={post().id}
-                        attachments={post().attachments}
-                        kind="public"
-                        alt={post().title}
-                      />
-                      <div class="entry-item-foot">
-                        <time class="quiet-note" datetime={post().published_at}>
-                          {formatEntryDate(post().published_at)}
-                        </time>
-                        <Show when={post().mood}>
-                          <span class="entry-mood">{post().mood}</span>
-                        </Show>
-                      </div>
-                      <button
-                        class="link-button"
-                        type="button"
-                        onClick={() => navigate(`/p/${encodeURIComponent(post().id)}`)}
-                      >
-                        Open post →
-                      </button>
-                    </article>
-                  )}
-                </Show>
-
+              <section class="api-panel" aria-label={feed() === "public" ? "Public feed and your posts" : "Your posts"}>
                 <Show when={saveNote()}>
                   <p class="status-note" id="save-note" role="status">{saveNote()}</p>
                 </Show>
@@ -1756,90 +1686,21 @@ export default function App() {
                   {(message) => <p class="error-note" role="alert">{message()}</p>}
                 </Show>
 
-                <Switch
-                  fallback={
-                    <p class="status-note">
-                      {entriesLoading()
-                        ? "Loading posts…"
-                        : feed() === "public"
-                          ? entries().length > 0
-                            ? "No public posts yet. Mark one Public, or write a new one."
-                            : "No posts yet. Tap + to write one."
-                          : "No posts yet. Tap + to write one."}
-                    </p>
-                  }
-                >
-                  <Match when={entriesError()}>
-                    {(error) => <p class="error-note" role="alert">{apiErrorMessage(error())}</p>}
-                  </Match>
-                  <Match when={visibleEntries().length > 0}>
-                    <ul class="entry-list">
-                      <For each={visibleEntries()}>
-                        {(entry) => (
-                          <li class="entry-item" id={`entry-${entry.id}`} tabindex={-1}>
-                            <div class="entry-item-head">
-                              <span class="entry-title">{entry.title}</span>
-                              <time class="quiet-note" datetime={entry.created_at}>
-                                {formatEntryDate(entry.created_at)}
-                              </time>
-                            </div>
-                            <p class="entry-preview">{entry.body}</p>
-                            <EntryImages
-                              api={api()}
-                              entryId={entry.id}
-                              attachments={entry.attachments}
-                              kind="owner"
-                              alt={entry.title}
-                            />
-                            <div class="entry-item-foot">
-                              <div class="entry-badges">
-                                <span class={`visibility-badge ${entry.visibility}`}>
-                                  {entry.visibility === "public" ? "Public" : "Own"}
-                                </span>
-                                <Show when={entry.mood}>
-                                  <span class="entry-mood">{entry.mood}</span>
-                                </Show>
-                              </div>
-                              <div class="entry-actions">
-                                <Show when={entry.visibility === "public"}>
-                                  <button
-                                    class="link-button"
-                                    type="button"
-                                    onClick={() => copyShareLink(entry)}
-                                  >
-                                    Share
-                                  </button>
-                                  <button
-                                    class="link-button"
-                                    type="button"
-                                    onClick={() => navigate(`/p/${encodeURIComponent(entry.id)}`)}
-                                  >
-                                    View
-                                  </button>
-                                </Show>
-                                <button
-                                  class="link-button"
-                                  type="button"
-                                  disabled={saving()}
-                                  onClick={() => startEdit(entry)}
-                                >
-                                  Edit
-                                </button>
-                                <button
-                                  class="link-button danger-link"
-                                  type="button"
-                                  onClick={() => handleDelete(entry)}
-                                >
-                                  Delete
-                                </button>
-                              </div>
-                            </div>
-                          </li>
-                        )}
-                      </For>
-                    </ul>
-                  </Match>
-                </Switch>
+                <DiaryFeed
+                  api={api()}
+                  feed={feed()}
+                  identity={sessionIdentity() ?? ""}
+                  entries={entries()}
+                  entriesLoading={entriesLoading()}
+                  entriesError={entriesError()}
+                  refreshKey={publicFeedRefreshKey()}
+                  publicPostPatch={publicPostPatch()}
+                  saving={saving()}
+                  onEdit={startEdit}
+                  onDelete={(entry) => void handleDelete(entry)}
+                  onShare={(entry) => void copyShareLink(entry)}
+                  onOpen={(id) => navigate(`/p/${encodeURIComponent(id)}`)}
+                />
               </section>
               </Show>
 
@@ -1958,7 +1819,7 @@ export default function App() {
                         Up to 6 images. JPEG, PNG, WebP, or GIF. Each image is converted to WebP under 2 MiB.
                       </p>
                       <p class="quiet-note">
-                        Public posts can be read by anyone with the link and can appear in Discover.
+                        Public posts can be read by anyone with the link and appear in the public feed.
                       </p>
                       </div>
                       <div class="composer-actions">

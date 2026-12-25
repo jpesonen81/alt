@@ -6,6 +6,18 @@
 
 Render hosts the Munjuttu WebSocket gateway. The frontend and Worker API run on Cloudflare. The repo overview is [`../README.md`](../README.md). Gateway deploy steps are in [`../ws-service/README.md`](../ws-service/README.md).
 
+## Smoke test
+
+```bash
+curl -fsS https://munjuttu-ws.onrender.com/healthz
+```
+
+Expected: `ok`. Then open the testing frontend, sign in, and confirm Diary live status and Chat reconnect after a Render cold start. Check the Render dashboard for deploys and logs if it fails.
+
+<details>
+<summary>Render usage, limits, and provider reference</summary>
+
+
 ## Munjuttu usage
 
 - The testing gateway is the Render web service `munjuttu-ws` at `https://munjuttu-ws.onrender.com`.
@@ -56,3 +68,4 @@ Render also offers static sites, background workers, Postgres, and Redis-compati
 - [Render free instances](https://render.com/docs/free)
 - [Render web services](https://render.com/docs/web-services)
 - [Render docs](https://render.com/docs)
+</details>

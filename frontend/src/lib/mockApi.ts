@@ -275,13 +275,6 @@ function withVisibility(entry: Entry, visibility: Visibility | undefined): Pick<
   return { visibility: "private", published_at: null };
 }
 
-function pickDifferent<T extends { id: string }>(items: T[], lastId: string | null): T | null {
-  if (items.length === 0) return null;
-  const candidates = items.length > 1 && lastId ? items.filter((item) => item.id !== lastId) : items;
-  const pool = candidates.length > 0 ? candidates : items;
-  return pool[Math.floor(Math.random() * pool.length)] ?? null;
-}
-
 export function createMockApiClient(options: MockApiOptions = {}): MockApiClient {
   const storageKey = options.storageKey ?? DEFAULT_STORAGE_KEY;
   const latencyMs = options.latencyMs ?? DEFAULT_LATENCY_MS;
@@ -292,8 +285,6 @@ export function createMockApiClient(options: MockApiOptions = {}): MockApiClient
 
   const idempotency = new Map<string, Entry>();
   const streetPasswords = new Map<string, string>();
-  let lastPersonalId: string | null = null;
-  let lastPublicId: string | null = null;
   let mockAccount: AccountProfile = {
     username: null,
     kind: "linked",
@@ -315,8 +306,6 @@ export function createMockApiClient(options: MockApiOptions = {}): MockApiClient
     entries = [];
     idempotency.clear();
     mockAccount = { username: null, kind: "linked", accountExpiresAt: null, needsUsername: true };
-    lastPersonalId = null;
-    lastPublicId = null;
     void clearImages();
     save();
   }
@@ -524,31 +513,6 @@ export function createMockApiClient(options: MockApiOptions = {}): MockApiClient
       return entry;
     },
 
-    getRandomPersonalPost: async () => {
-      await wait();
-      if (isExpiredDisposableAccount()) {
-        burnMockDisposable();
-        throw new ApiError(401, "unauthorized", "Invalid or expired authentication token.");
-      }
-      const picked = pickDifferent(sortEntries(entries), lastPersonalId);
-      lastPersonalId = picked?.id ?? null;
-      return picked;
-    },
-
-    getRandomPublicPost: async () => {
-      await wait();
-      if (isExpiredDisposableAccount()) {
-        burnMockDisposable();
-        return null;
-      }
-      const publicPosts = sortEntries(entries)
-        .filter((entry) => entry.visibility === "public")
-        .map(toPublicPost);
-      const picked = pickDifferent(publicPosts, lastPublicId);
-      lastPublicId = picked?.id ?? null;
-      return picked;
-    },
-
     listPublicPosts: async (listOptions: ListEntriesOptions = {}): Promise<PublicPostListResponse> => {
       await wait();
       if (isExpiredDisposableAccount()) {
@@ -750,8 +714,6 @@ export function createMockApiClient(options: MockApiOptions = {}): MockApiClient
       idempotency.clear();
       streetPasswords.clear();
       mockAccount = { username: null, kind: "linked", accountExpiresAt: null, needsUsername: true };
-      lastPersonalId = null;
-      lastPublicId = null;
       void clearImages();
       save();
     },
@@ -761,8 +723,6 @@ export function createMockApiClient(options: MockApiOptions = {}): MockApiClient
       idempotency.clear();
       streetPasswords.clear();
       mockAccount = { username: null, kind: "linked", accountExpiresAt: null, needsUsername: true };
-      lastPersonalId = null;
-      lastPublicId = null;
       void clearImages();
       save();
     },

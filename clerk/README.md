@@ -8,15 +8,27 @@ Clerk is the authentication service for Munjuttu application users. It provides 
 
 The repo overview is [`../README.md`](../README.md). The Worker verifies Clerk tokens as described in [`../api/README.md`](../api/README.md). The frontend sign-in flow is in [`../frontend/README.md`](../frontend/README.md). The gateway verifies the same Clerk JWTs; see [`../ws-service/README.md`](../ws-service/README.md).
 
+## Smoke test
+
+1. Open the testing frontend and choose Linked sign-in with a Clerk development method.
+2. Confirm the diary loads and an authenticated API request succeeds.
+3. Open Chat and confirm the same session connects to the gateway.
+
+Expected: Clerk returns to the app origin, no secret appears in browser storage or logs, and disposable login remains independent.
+
+<details>
+<summary>Clerk usage, plan, and integration reference</summary>
+
+
 ## Munjuttu usage
 
 - The frontend uses `@clerk/clerk-js` when `VITE_CLERK_PUBLISHABLE_KEY` is set. Without that key, demo sign-in stays local.
-- The Worker verifies Clerk `Authorization: Bearer <token>` with `CLERK_SECRET_KEY` and maps `sub` to an internal principal. Guest sessions are Worker-issued and do not use Clerk.
+- The Worker verifies Clerk `Authorization: Bearer <token>` with `CLERK_SECRET_KEY` and maps `sub` to an internal principal. Disposable sessions are Worker-issued and do not use Clerk.
 - The WebSocket gateway verifies `GET /ws?token=<clerk_jwt>` with the same Clerk secret. Disposable sockets present a Worker `mnj_anon_…` session instead; the gateway looks that hash up in Turso and does not use Clerk for those tokens.
 - The Clerk development instance offers email code, GitHub, and GitLab. Google is not a sign-in option.
 - Diary sign-in and sign-up stay on the frontend origin. `/sign-up` mounts Clerk sign-up, and fallback redirects return to `/`.
 - The Clerk instance allowlists `https://munjuttu-frontend.munjuttu.workers.dev`, `http://localhost:5173`, and `http://127.0.0.1:5173` as redirect URLs and allowed origins.
-- Diary ownership uses `owner_principal_id`. Clerk users map to a principal through `identities`; guest diaries use a Worker session. Passwords and Clerk session secrets stay out of Turso.
+- Diary ownership uses `owner_principal_id`. Clerk users map to a principal through `identities`; disposable diaries use a Worker session. Passwords and Clerk session secrets stay out of Turso.
 
 ```text
 Browser / Clerk UI
@@ -28,18 +40,18 @@ Static frontend
   v
 Cloudflare Worker API / Render gateway
   | verify Clerk session
-  | get Clerk user_id
+  | map Clerk subject through identities
   v
-Turso entries where clerk_user_id = Clerk user_id
+Turso principals/entries through owner_principal_id
 ```
 
 The backend must:
 
 - Verify Clerk session tokens.
-- Derive the user ID from the verified identity.
+- Derive the internal owner principal from the verified identity through `identities`.
 - Reject missing or invalid authentication with `401`.
-- Reject access to entries owned by another Clerk user with `403`.
-- Use Clerk IDs only as application identifiers.
+- Reject access to entries owned by another principal with `403`.
+- Map the verified Clerk subject through `identities` to an internal principal; never trust a client-supplied owner ID.
 
 The frontend publishable key is safe in browser builds. The Clerk secret key stays on the Worker and gateway.
 
@@ -95,7 +107,7 @@ Local secrets live in gitignored repo-root `.dev.vars`. See [`../.dev.vars.examp
 
 Clerk stores identity, authentication methods, and profile state. Turso stores application-owned data associated with the Clerk identity. The current entries table and Turso migration workflow are documented in [`../turso/README.md`](../turso/README.md). The Worker table definitions live in [`../api/src/db/schema.ts`](../api/src/db/schema.ts).
 
-Optional Clerk user metadata or webhooks can later synchronize display names or account state. Entry ownership remains the verified Clerk user ID in Turso.
+Optional Clerk user metadata or webhooks can later synchronize display names or account state. Entry ownership remains the internal `owner_principal_id`; Clerk identity mapping stays in `identities`.
 
 ## Limitations
 
@@ -111,3 +123,4 @@ Optional Clerk user metadata or webhooks can later synchronize display names or 
 - [Clerk pricing](https://clerk.com/pricing)
 - [Clerk documentation](https://clerk.com/docs)
 - [Clerk backend framework SDKs](https://clerk.com/docs)
+</details>

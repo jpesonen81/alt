@@ -4,6 +4,10 @@
 
 **Vocabulary:** **query** is WebSocket-only live 1:1 (IRC sense). **Memo** is a persisted note. Do not call a query a chat, DM, or message.
 
+## Smoke check for these notes
+
+Open each linked design note, confirm future proposals are labeled separately from the current baseline, and check that examples contain no real credentials or owner IDs. When a design is implemented, update the owning service README too.
+
 ## Documents
 
 - [Anonymous diaries and ephemeral sessions](./anonymous-accounts.md) — persistent anonymous principals, temporary sessions, credentials, Worker-issued tokens, ownership, recovery, and privacy considerations.
@@ -17,16 +21,16 @@
 
 ## Working design assumptions
 
-- The database is currently empty and will be reset repeatedly during development. Do not design around preserving existing rows or performing a backfill; a clean schema can be introduced directly.
+- For future schema experiments, assume a clean development database unless an operator explicitly approves a migration or backfill. Do not reset live rows or design around preserving them without checking the current Turso state.
 - Do not treat one principal id as subject, diary owner, friend handle, and realtime key. Lifetimes are in [`identity.md`](./identity.md).
 - Diary ownership and WebSocket routing may share a server-side owner id. Clerk user ids and friend-facing capabilities must not be that id.
 - A user identity contains a unique owner id (server-only) and a unique username (public handle). See [`accounts.md`](./accounts.md). The owner id is not a credential and is not shown to other users.
 
 ## Current baseline
 
-The application has Clerk GitHub/GitLab sign-in, Worker street username+password (Random creds), and diary posts with owner-scoped private data and sanitized public posts. Street names live on `principals.username`; hashes are `password_credentials`. Live Turso still needs `db:migrate` for street names. v1 friendship is a one-way grant table (`relationships`); invite redemption, friends-only post reads, queries, memos, a PWA, and offline sync are still later.
+The application has Clerk GitHub/GitLab sign-in, Worker disposable username+password (Random creds), diary posts with owner-scoped private data and sanitized public posts, and a live Chat POC. Street names live on `principals.username`; hashes are `password_credentials`. Street-name migrations are versioned in `turso/drizzle/`; check `npm run db:status` in `turso/` and apply pending versions before disposable sessions rely on them. v1 friendship is a one-way grant table (`relationships`); invite redemption, friends-only post reads, future queries, memos, a PWA, and offline sync are still later.
 
-The existing WebSocket gateway is a Redis fan-out service for diary events. It authenticates Clerk JWTs and hashed disposable sessions. It is not a query implementation. Runtime and image leftovers are in [`WS.md`](./WS.md). The diary Offline status means the browser is disconnected from the network; it does not mean the diary is cached for offline use.
+The existing WebSocket gateway is a Redis fan-out service for diary events and an in-memory Chat POC with explicit channel joins. It authenticates Clerk JWTs and hashed disposable sessions. It is not the future query implementation. Runtime and image leftovers are in [`WS.md`](./WS.md). The diary Offline status means the browser is disconnected from the network; it does not mean the diary is cached for offline use.
 
 ## Privacy baseline
 

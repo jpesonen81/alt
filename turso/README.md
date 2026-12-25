@@ -10,6 +10,19 @@ Turso is the shared durable store for Munjuttu. It is not Worker-private data. T
 
 The repo overview is [`../README.md`](../README.md). The Worker contract is [`../api/README.md`](../api/README.md). Redis notes are in [`../upstash/README.md`](../upstash/README.md).
 
+## Smoke test
+
+```bash
+cd turso
+npm run db:status
+```
+
+Expected: applied and pending migration versions are printed without exposing credentials. Use an API disposable login and one diary write for an end-to-end check. Do not run `db:baseline` or `db:migrate` merely to make the smoke test pass.
+
+<details>
+<summary>Detailed schema, migration, and provider reference</summary>
+
+
 ## Munjuttu usage
 
 - One Turso database holds diary records.
@@ -19,7 +32,7 @@ The repo overview is [`../README.md`](../README.md). The Worker contract is [`..
 - Redis carries realtime Pub/Sub. Turso remains authoritative for entry content.
 - The live testing database already had `entries`, `attachments`, `visibility`, and `published_at` before versioned migrations. On 2026-12-24 that database was baselined. Existing diary rows were left in place.
 
-`schema.sql` and `db:baseline` still describe the initial tables that use `clerk_user_id`. After [`drizzle/20261224161549_principals/`](./drizzle/20261224161549_principals/), entries and attachments store `owner_principal_id`, and Turso also has `principals`, `identities`, and `sessions`. That migration backfills a Clerk principal for each existing `clerk_user_id`. [`drizzle/20261224162142_payload/`](./drizzle/20261224162142_payload/) adds a nullable `payload` TEXT column on `principals` for arbitrary JSON about the user. SQLite TEXT has no length cap. `payload` is storage only; it is not in the Worker HTTP contract. [`drizzle/20261224163040_relationships/`](./drizzle/20261224163040_relationships/) adds the friend-grant edge table (`from_principal_id` listed `to_principal_id`, `kind = 'friend'`). Do not store friend IDs in `payload`. [`drizzle/20261224185132_street_names/`](./drizzle/20261224185132_street_names/) adds living usernames as a nullable UNIQUE column on `principals`, disposable `expires_at`, migrates `kind` to `street`|`linked`, and creates `password_credentials`. New Worker rows use `kind=disposable`; stored `street` still maps to HTTP disposable. Usernames are not a separate names table. Apply pending versions with `npm run db:migrate` from this directory. The live testing database was baselined on the initial schema; it still needs the later versions before disposable login can write.
+`schema.sql` and `db:baseline` still describe the initial tables that use `clerk_user_id`. After [`drizzle/20261224161549_principals/`](./drizzle/20261224161549_principals/), entries and attachments store `owner_principal_id`, and Turso also has `principals`, `identities`, and `sessions`. That migration backfills a Clerk principal for each existing `clerk_user_id`. [`drizzle/20261224162142_payload/`](./drizzle/20261224162142_payload/) adds a nullable `payload` TEXT column on `principals` for arbitrary JSON about the user. SQLite TEXT has no length cap. `payload` is storage only; it is not in the Worker HTTP contract. [`drizzle/20261224163040_relationships/`](./drizzle/20261224163040_relationships/) adds the friend-grant edge table (`from_principal_id` listed `to_principal_id`, `kind = 'friend'`). Do not store friend IDs in `payload`. [`drizzle/20261224185132_street_names/`](./drizzle/20261224185132_street_names/) adds living usernames as a nullable UNIQUE column on `principals`, disposable `expires_at`, migrates `kind` to `street`|`linked`, and creates `password_credentials`. New Worker rows use `kind=disposable`; stored `street` still maps to HTTP disposable. Usernames are not a separate names table. Apply pending versions with `npm run db:migrate` from this directory. The live testing database was baselined on the initial schema on 2026-12-24. Check `npm run db:status` and apply pending versions before disposable login can write.
 
 Current owner schema (after the street-names migration):
 
@@ -237,7 +250,7 @@ const db = createClient({
 
 ## Design notes
 
-- Keep the `clerk_user_id, created_at DESC` index for diary lists.
+- Keep the `owner_principal_id, created_at DESC` index for diary lists.
 - Count rows touched, not rows returned.
 - Keep Redis optional for correctness. Realtime publish failure does not fail a Turso write.
 - Use one Turso DB for the POC.
@@ -248,7 +261,7 @@ const db = createClient({
 | Need | Prefer |
 | --- | --- |
 | Durable diary entries, relational queries, indexes | Turso |
-| Realtime Pub/Sub now; later cache, rate limits, idempotency | Upstash Redis |
+| Realtime Pub/Sub and disposable mint/login rate limits now; later cache, broader write limits, idempotency | Upstash Redis |
 | Object/file storage | Upstash Blob |
 
 ## Sources
@@ -260,3 +273,4 @@ const db = createClient({
 - [Usage & billing (rows read/written/storage)](https://docs.turso.tech/help/usage-and-billing.md)
 - [Turso Cloud limitations](https://docs.turso.tech/cloud/limitations.md)
 - [Drizzle + Turso](https://docs.turso.tech/sdk/ts/orm/drizzle.md)
+</details>

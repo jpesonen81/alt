@@ -8,12 +8,26 @@ Upstash provides the serverless Redis and Blob services in the Munjuttu stack. R
 
 The repo overview is [`../README.md`](../README.md). Worker publish details are in [`../api/README.md`](../api/README.md). Gateway subscribe details are in [`../ws-service/README.md`](../ws-service/README.md). Durable records stay in [`../turso/README.md`](../turso/README.md).
 
+## Smoke test
+
+With the API and gateway configured:
+
+1. Check Worker `GET /health/ready`; Turso must be ready, while Redis or Blob may be `degraded`.
+2. Make one diary write and confirm the signed-in gateway client refreshes.
+3. Upload one WebP and read it through the Worker; no Blob URL or token should appear in browser responses.
+
+Expected: realtime publish and private image proxying work, and Turso remains authoritative. Test rate limits separately with throwaway accounts.
+
+<details>
+<summary>Redis, Blob, and provider reference</summary>
+
+
 ## Munjuttu usage
 
 - The Worker publishes `ENTRY_CHANGED` and sanitized `PUBLIC_POST_CHANGED` events to Redis channel `realtime:events` with the Upstash REST API (`UPSTASH_REDIS_REST_URL`, `UPSTASH_REDIS_REST_TOKEN`).
 - The Go gateway subscribes with the TLS Redis URL (`UPSTASH_REDIS_URL`, `rediss://...`).
 - A publish failure does not fail the HTTP write. Turso remains the source of truth.
-- Redis rate limiting, create idempotency, and recent-list caching are deferred.
+- Disposable mint/login rate limiting is implemented; broader write rate limiting, create idempotency, and recent-list caching are deferred.
 - Image uploads are Worker-proxied. The API accepts WebP only, at most 2 MiB each and 6 images per entry. The Worker stores bytes in a private bucket with `UPSTASH_BLOB_TOKEN`. Turso keeps attachment metadata. The browser never receives the Blob token or a Blob URL. Public posts read images through unauthenticated Worker routes. Video and audio stay deferred.
 - Vector, QStash, and Workflow are unused in this POC.
 
@@ -44,10 +58,11 @@ Operational commands such as `AUTH`, `HELLO`, `SELECT`, `COMMAND`, `CONFIG`, `IN
 Current use:
 
 - Pub/Sub fan-out from the Worker to the gateway.
+- Fail-closed disposable session mint/login rate limits.
 
 Later use, still deferred:
 
-- Rate limiting
+- Broader write rate limits
 - Create idempotency
 - Short-lived recent-entry cache
 
@@ -115,3 +130,4 @@ After upgrading a bucket to Pay as You Go, from the 2026-12-23 snapshot:
 - [Upstash Blob pricing](https://upstash.com/pricing/blob)
 - [Upstash Redis global database documentation](https://upstash.com/docs/redis/features/globaldatabase)
 - [Upstash documentation index](https://upstash.com/docs/llms.txt)
+</details>

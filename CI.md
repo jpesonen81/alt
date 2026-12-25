@@ -8,7 +8,7 @@ The testing stack needs these online services:
 | Clerk | Application sign-in and session identity |
 | Cloudflare Workers | Static frontend and HTTP API |
 | Turso | Durable entries and attachment metadata |
-| Upstash Redis | Realtime Pub/Sub |
+| Upstash Redis | Realtime Pub/Sub and disposable mint/login rate limits |
 | Upstash Blob | Private WebP image objects |
 | Render | WebSocket gateway `munjuttu-ws` |
 | Docker Hub | Private `linux/amd64` gateway image Render pulls |
