@@ -136,7 +136,7 @@ curl -i -X OPTIONS http://localhost:8787/api/entries \
   -H "Access-Control-Request-Method: GET"
 ```
 
-Allowed origins come from `ALLOWED_ORIGINS` (comma-separated). The configured list includes the Vite local origins and `https://munjuttu-frontend.munjuttu.workers.dev`. Allowed methods are `GET`, `POST`, `PUT`, `PATCH`, `DELETE`, and `OPTIONS`. Allowed request headers are `Authorization`, `Content-Type`, `Idempotency-Key`, `X-Request-Id`, `sentry-trace`, and `baggage`.
+Allowed origins come from `ALLOWED_ORIGINS` (comma-separated). The configured list includes the Vite local origins and `https://munjuttu-frontend.munjuttu.workers.dev`. Allowed methods are `GET`, `POST`, `PUT`, `PATCH`, `DELETE`, and `OPTIONS`. Allowed request headers are `Authorization`, `Content-Type`, `Idempotency-Key`, `X-Request-Id`, `sentry-trace`, and `baggage`. CORS headers are applied to the final response, including owner and public WebP streams, so browser `fetch()` of authenticated images is not blocked.
 
 ## Config / secrets
 

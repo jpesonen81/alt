@@ -94,6 +94,7 @@ function imageRequest(
     contentType?: string;
     body?: Uint8Array;
     auth?: boolean;
+    origin?: string;
   } = {},
 ) {
   const headers: Record<string, string> = {};
@@ -101,6 +102,7 @@ function imageRequest(
     headers.Authorization = `Bearer token_${options.userId ?? "user_1"}`;
   }
   if (options.contentType) headers["Content-Type"] = options.contentType;
+  if (options.origin) headers.Origin = options.origin;
   return app.request(
     `http://localhost${path}`,
     {
@@ -150,9 +152,12 @@ describe("image attachments", () => {
     ]);
     expect(JSON.stringify(body)).not.toContain("blobKey");
 
-    const image = await imageRequest("GET", `/api/entries/${entry.id}/attachments/${attachment.id}`);
+    const image = await imageRequest("GET", `/api/entries/${entry.id}/attachments/${attachment.id}`, {
+      origin: "http://localhost:5173",
+    });
     expect(image.status).toBe(200);
     expect(image.headers.get("content-type")).toBe("image/webp");
+    expect(image.headers.get("Access-Control-Allow-Origin")).toBe("http://localhost:5173");
     expect(new Uint8Array(await image.arrayBuffer())).toEqual(TINY_WEBP);
   });
 
@@ -256,11 +261,12 @@ describe("image attachments", () => {
     const visible = await imageRequest(
       "GET",
       `/api/posts/${publicEntry.id}/attachments/${publicAttachment.id}`,
-      { auth: false },
+      { auth: false, origin: "http://localhost:5173" },
     );
     expect(visible.status).toBe(200);
     expect(visible.headers.get("content-type")).toBe("image/webp");
     expect(visible.headers.get("cache-control")).toBe("no-store");
+    expect(visible.headers.get("Access-Control-Allow-Origin")).toBe("http://localhost:5173");
     expect(new Uint8Array(await visible.arrayBuffer())).toEqual(TINY_WEBP);
   });
 

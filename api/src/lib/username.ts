@@ -1,4 +1,5 @@
 const USERNAME_PATTERN = /^[a-z][a-z0-9_-]{2,31}$/;
+const RESERVED_USERNAMES = new Set(["anonymous"]);
 const ADJECTIVES = [
   "amber", "brisk", "calm", "dusk", "ember", "faint", "gentle", "hazy",
   "ivory", "jolly", "keen", "lucky", "misty", "noble", "olive", "pale",
@@ -15,7 +16,7 @@ export function normalizeUsername(value: string): string {
 }
 
 export function isValidUsername(value: string): boolean {
-  return USERNAME_PATTERN.test(value);
+  return USERNAME_PATTERN.test(value) && !RESERVED_USERNAMES.has(value);
 }
 
 /** Turn an email local-part, given name, or GitHub handle into a candidate username. */

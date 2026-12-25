@@ -15,6 +15,12 @@ type GuestLookup interface {
 	Lookup(ctx context.Context, token string) (userID string, err error)
 }
 
+// ChatUsernameLookup optionally resolves a safe display username without
+// changing the internal user ID used for diary event routing.
+type ChatUsernameLookup interface {
+	LookupChatUsername(ctx context.Context, token, userID string) (string, error)
+}
+
 // IsGuestToken reports whether token is a Worker-issued disposable session.
 func IsGuestToken(token string) bool {
 	return strings.HasPrefix(strings.TrimSpace(token), GuestTokenPrefix)

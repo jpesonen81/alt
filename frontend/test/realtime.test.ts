@@ -10,6 +10,7 @@ class FakeWebSocket {
   static instances: FakeWebSocket[] = [];
   readonly listeners = new Map<string, Array<(event?: { data?: unknown }) => void>>();
   readyState = 0;
+  sent: string[] = [];
 
   constructor(readonly url: string) {
     FakeWebSocket.instances.push(this);
@@ -21,8 +22,8 @@ class FakeWebSocket {
     this.listeners.set(type, current);
   }
 
-  send(): void {
-    // Munjuttu only receives gateway events.
+  send(data: string): void {
+    this.sent.push(data);
   }
 
   close(): void {
@@ -388,5 +389,27 @@ describe("connectRealtime", () => {
     expect(FakeWebSocket.instances).toHaveLength(2);
 
     connection.close();
+  });
+
+  it("delivers raw frames and sends JSON only while open", async () => {
+    const frames: unknown[] = [];
+    const connection = connectRealtime({
+      baseUrl: "https://gateway.example",
+      getToken: async () => "token",
+      onEvent: () => undefined,
+      onFrame: (frame) => frames.push(frame),
+    });
+    await flushOpen();
+    const socket = FakeWebSocket.instances[0]!;
+    socket.dispatch("open");
+    const outgoing = { type: "message", target: "#chan", text: "hello" };
+    expect(connection.send(outgoing)).toBe(true);
+    expect(socket.sent).toEqual([JSON.stringify(outgoing)]);
+
+    const incoming = { type: "message", target: "#chan", sender: "alice", text: "hi" };
+    socket.dispatch("message", { data: JSON.stringify(incoming) });
+    expect(frames).toEqual([incoming]);
+    connection.close();
+    expect(connection.send(outgoing)).toBe(false);
   });
 });

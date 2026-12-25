@@ -80,13 +80,13 @@ function toEntryJson(entry: Entry, items: Attachment[], clerkUserId?: string) {
   };
 }
 
-function imageResponse(body: ReadableStream<Uint8Array>): Response {
-  return new Response(body, {
-    headers: {
-      "Content-Type": WEBP_MEDIA_TYPE,
-      "Cache-Control": "private, no-store",
-    },
-  });
+function imageResponse(
+  c: { header(name: string, value: string): void; body: (data: ReadableStream<Uint8Array>) => Response },
+  body: ReadableStream<Uint8Array>,
+): Response {
+  c.header("Content-Type", WEBP_MEDIA_TYPE);
+  c.header("Cache-Control", "private, no-store");
+  return c.body(body);
 }
 
 function realtimeOwnerId(clerkUserId: string | undefined, principalId: string): string {
@@ -247,7 +247,7 @@ entryRoutes.get("/:id/attachments/:attachmentId", async (c) => {
   });
   const stored = await createBlobStore(env).get(attachment.blobKey);
   if (!stored) throw new AppError(404, "not_found", "Image not found.");
-  return imageResponse(stored.body);
+  return imageResponse(c, stored.body);
 });
 
 entryRoutes.delete("/:id/attachments/:attachmentId", async (c) => {

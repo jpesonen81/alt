@@ -1246,6 +1246,119 @@ a:hover {
   }
 }
 
+.page-shell:has(.chat-home) {
+  height: 100dvh;
+  padding-block-end: 0;
+}
+
+.chat-home {
+  display: flex;
+  min-height: 0;
+  flex: 1;
+  flex-direction: column;
+}
+
+.chat-header {
+  display: flex;
+  flex: none;
+  align-items: center;
+  justify-content: space-between;
+  gap: var(--size-3);
+  padding-block: var(--size-3);
+  border-bottom: var(--border-size-1) solid var(--line);
+}
+
+.chat-header h1,
+.chat-header .eyebrow {
+  margin: 0;
+}
+
+.chat-header h1 {
+  font-size: var(--font-size-3);
+}
+
+.chat-home > .realtime-status {
+  flex: none;
+  margin: var(--size-2) 0;
+}
+
+.chat-transcript {
+  min-height: 0;
+  flex: 1;
+  overflow-y: auto;
+  padding-block: var(--size-3);
+}
+
+.chat-messages {
+  display: grid;
+  gap: var(--size-2);
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+
+.chat-message {
+  padding: var(--size-3);
+  border: var(--border-size-1) solid var(--line);
+  border-radius: var(--radius-2);
+  background: var(--paper);
+}
+
+.chat-message-meta {
+  display: flex;
+  flex-wrap: wrap;
+  justify-content: space-between;
+  gap: var(--size-2);
+}
+
+.chat-sender {
+  color: var(--brown-dark);
+  font-weight: var(--font-weight-7);
+}
+
+.chat-text {
+  margin: var(--size-1) 0 0;
+  color: var(--body-ink);
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+}
+
+.chat-empty {
+  color: var(--muted);
+}
+
+.chat-composer {
+  display: grid;
+  flex: none;
+  gap: var(--size-2);
+  padding-block: var(--size-3);
+  padding-bottom: calc(var(--size-3) + env(safe-area-inset-bottom, 0px));
+  border-top: var(--border-size-1) solid var(--line);
+  background: var(--paper);
+}
+
+.chat-composer textarea {
+  min-height: var(--size-11);
+  resize: none;
+}
+
+.chat-actions {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: var(--size-3);
+}
+
+.chat-actions .primary-button {
+  margin-top: 0;
+}
+
+.chat-home .credentials-card {
+  flex: none;
+  margin-block: var(--size-3);
+}
+
 @media (prefers-reduced-motion: reduce) {
   *,
   *::before,

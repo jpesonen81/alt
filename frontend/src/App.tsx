@@ -42,6 +42,7 @@ import {
   recommendLinkedUsername,
   remainingStreetLabel,
 } from "./lib/username";
+import Chat from "./Chat";
 import EntryImages from "./EntryImages";
 import PublicFeed from "./PublicFeed";
 import PublicPostView from "./PublicPostView";
@@ -67,6 +68,7 @@ declare global {
 type Route =
   | { kind: "home" }
   | { kind: "diary" }
+  | { kind: "chat" }
   | { kind: "sign-in" }
   | { kind: "sign-up" }
   | { kind: "post"; id: string };
@@ -211,8 +213,8 @@ function VisibilitySwitch(props: {
   );
 }
 
-function clerkRedirectOptions() {
-  const homeUrl = clerkAppUrl("/");
+function clerkRedirectOptions(returnTo = "/") {
+  const homeUrl = clerkAppUrl(returnTo);
   return {
     signInUrl: homeUrl,
     signUpUrl: clerkAppUrl("/sign-up"),
@@ -234,6 +236,9 @@ function parseRoute(pathname: string): Route {
   }
   if (pathname === "/diary" || pathname.startsWith("/diary/")) {
     return { kind: "diary" };
+  }
+  if (pathname === "/chat" || pathname.startsWith("/chat/")) {
+    return { kind: "chat" };
   }
   if (pathname === "/sign-up" || pathname.startsWith("/sign-up/")) {
     return { kind: "sign-up" };
@@ -386,7 +391,7 @@ export default function App() {
   });
   const authDialogOpen = createMemo(() => {
     const kind = route().kind;
-    return !signedIn() && (kind === "diary" || kind === "sign-in" || kind === "sign-up");
+    return !signedIn() && (kind === "diary" || kind === "chat" || kind === "sign-in" || kind === "sign-up");
   });
 
   // Entry list loads for the current identity and clears when that identity changes.
@@ -541,7 +546,7 @@ export default function App() {
         const loadOptions = {
           appearance: clerkAppearance,
           ui: { ClerkUI: window.__internal_ClerkUICtor },
-          ...clerkRedirectOptions(),
+          ...clerkRedirectOptions(route().kind === "chat" ? "/chat" : "/"),
           routerPush: (to: string) => applyLocation(to, { scroll: false }),
           routerReplace: (to: string) => applyLocation(to, { replace: true, scroll: false }),
         };
@@ -673,7 +678,7 @@ export default function App() {
       if (clerkMounted === nextMount) return;
 
       unmountClerk();
-      const redirects = clerkRedirectOptions();
+      const redirects = clerkRedirectOptions(route().kind === "chat" ? "/chat" : "/");
       if (nextMount === "sign-up" && instance.mountSignUp) {
         instance.mountSignUp(node, {
           appearance: clerkAppearance,
@@ -774,11 +779,11 @@ export default function App() {
   };
 
   createEffect(
-    () => [clerk(), clerkUser(), clerkLoading(), guestSession()] as const,
-    ([instance, user, loading, guest]) => {
+    () => [clerk(), clerkUser(), clerkLoading(), guestSession(), route().kind === "chat"] as const,
+    ([instance, user, loading, guest, chatActive]) => {
       const disposableReady = Boolean(guest);
       const clerkReady = !loading && Boolean(instance && user);
-      if (!useRealtime || (!disposableReady && !clerkReady)) {
+      if (chatActive || !useRealtime || (!disposableReady && !clerkReady)) {
         setRealtimeStatus("closed");
         return;
       }
@@ -1242,6 +1247,21 @@ export default function App() {
   };
 
   return (
+    <>
+      <Show when={route().kind === "chat" && signedIn() && !accountGate()}>
+        <main class="page-shell">
+          <Chat
+            baseUrl={wsBaseUrl}
+            enabled={useRealApi && Boolean(wsBaseUrl) && sessionIdentity() !== "demo"}
+            sessionKey={sessionIdentity()}
+            getToken={getSessionToken}
+            revealedCredentials={revealedCreds()}
+            onClearCredentials={() => setRevealedCreds(null)}
+            onBack={() => navigate("/diary")}
+          />
+        </main>
+      </Show>
+      <Show when={!signedIn() || route().kind !== "chat" || accountGate()}>
     <Show
       when={currentPostId()}
       fallback={
@@ -1337,6 +1357,9 @@ export default function App() {
                         <button type="button" role="menuitem" onClick={() => { setAccountMenuOpen(false); navigate("/"); }}>
                           Public posts
                         </button>
+                        <button type="button" role="menuitem" onClick={() => { setAccountMenuOpen(false); navigate("/chat"); }}>
+                          Chat
+                        </button>
                         <button type="button" role="menuitem" onClick={() => { setAccountMenuOpen(false); navigate("/sign-in"); }}>
                           Log in
                         </button>
@@ -1372,14 +1395,18 @@ export default function App() {
                   A little space for you
                 </div>
                 <h1 id="login-title">
-                  {route().kind === "sign-up" ? "Create your account." : "Welcome back."}
+                  {route().kind === "chat"
+                    ? "Chat with a session."
+                    : route().kind === "sign-up" ? "Create your account." : "Welcome back."}
                 </h1>
                 <p class="intro">
-                  {route().kind === "sign-up"
-                    ? "Choose a disposable username and password, or continue with a linked cloud account."
-                    : loginTab() === "disposable"
-                      ? "Use your disposable username and password, or choose a linked cloud account."
-                      : "Pick up where your thoughts left off."}
+                  {route().kind === "chat"
+                    ? "Continue with a random disposable session, or use an existing account."
+                    : route().kind === "sign-up"
+                      ? "Choose a disposable username and password, or continue with a linked cloud account."
+                      : loginTab() === "disposable"
+                        ? "Use your disposable username and password, or choose a linked cloud account."
+                        : "Pick up where your thoughts left off."}
                 </p>
 
                 <LoginSwitch value={loginTab()} onChange={setLoginTab} />
@@ -1391,6 +1418,16 @@ export default function App() {
                   aria-labelledby="login-tab-disposable"
                   hidden={loginTab() !== "disposable"}
                 >
+                  <Show when={route().kind === "chat"}>
+                    <button
+                      class="primary-button"
+                      type="button"
+                      disabled={guestLoading()}
+                      onClick={() => void handleRandomCreds()}
+                    >
+                      {guestLoading() ? "Creating session…" : "Continue with random disposable"}
+                    </button>
+                  </Show>
                   <form class="auth-form disposable-auth-form" onSubmit={(event) => void handleStreetLogin(event)}>
                     <label for="nickname">Username</label>
                     <input
@@ -1551,6 +1588,9 @@ export default function App() {
                         {realtimeStatusLabel(realtimeStatus())}
                       </p>
                     </Show>
+                    <button class="link-button" type="button" onClick={() => navigate("/chat")}>
+                      Chat
+                    </button>
                     <Show when={diaryUnlocked()}>
                       <button
                         class="link-button"
@@ -2089,5 +2129,7 @@ export default function App() {
         />
       )}
     </Show>
+      </Show>
+    </>
   );
 }

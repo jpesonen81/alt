@@ -199,12 +199,9 @@ postRoutes.get("/:id/attachments/:attachmentId", async (c) => {
   if (!attachment) throw new AppError(404, "not_found", "Image not found.");
   const stored = await createBlobStore(env).get(attachment.blobKey);
   if (!stored) throw new AppError(404, "not_found", "Image not found.");
-  return new Response(stored.body, {
-    headers: {
-      "Content-Type": WEBP_MEDIA_TYPE,
-      "Cache-Control": "no-store",
-    },
-  });
+  c.header("Content-Type", WEBP_MEDIA_TYPE);
+  c.header("Cache-Control", "no-store");
+  return c.body(stored.body);
 });
 
 postRoutes.get("/:id", async (c) => {

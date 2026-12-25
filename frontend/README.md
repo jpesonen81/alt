@@ -13,13 +13,14 @@ Munjuttu is a quiet, private diary: fast to write in, easy to revisit, and expli
 3. **Small, honest POC.** A few polished flows over many half-finished features.
 4. **Clear boundaries.** A public post is a sanitized projection of an entry, never the raw private record.
 
-The UI implements diary plus opt-in sharing: entry CRUD, visibility, image attachments, shareable `/p/:id` links, Flashback, Discover, and ZIP export. The Cloudflare testing deploy talks to the Worker for private entry CRUD, visibility, image uploads, and public post reads. When `VITE_WS_BASE_URL` is set, a signed-in Clerk session also opens the WebSocket gateway and refreshes the diary, Discover, and a matching `/p/:id` view after remote changes. When `VITE_SENTRY_DSN` is set, the browser reports errors, traces, and logs to Sentry with diary content and tokens scrubbed. Logs are tagged `service=frontend` and include API network or server failures plus gateway token or socket failures. Mock mode still sends nothing.
+The UI implements diary plus opt-in sharing: entry CRUD, visibility, image attachments, shareable `/p/:id` links, Flashback, Discover, and ZIP export. The Cloudflare testing deploy talks to the Worker for private entry CRUD, visibility, image uploads, and public post reads. When `VITE_WS_BASE_URL` is set, a signed-in Clerk session also opens the WebSocket gateway and refreshes the diary, Discover, and a matching `/p/:id` view after remote changes. The `/chat` POC uses the same authenticated gateway for live, in-memory direct messages and `#channel` broadcasts; it does not add a channel directory, message history, or attachments. When `VITE_SENTRY_DSN` is set, the browser reports errors, traces, and logs to Sentry with diary content and tokens scrubbed. Logs are tagged `service=frontend` and include API network or server failures plus gateway token or socket failures. Mock mode still sends nothing.
 
 ## Current behavior
 
 - **Mock API by default** (blank `VITE_API_BASE_URL`): public feed, registration/login, create, edit, list, share, attach images, and delete against `src/lib/mockApi.ts`, seeded with three sample entries (one public). Entry metadata stays in `localStorage`; mock image bytes stay in IndexedDB. The UI labels it as mock. Mock mode opens no WebSocket.
 - **Public landing:** signed-out `/` shows only sanitized public posts from `GET /api/posts` (or the mock equivalent), with refresh and cursor-based Load more. The Account menu opens Log in or Create account dialogs. Signed-out `/diary` opens the login dialog over the public feed; private entries are never requested.
 - **Diary:** signed-in `/` redirects to `/diary`, whose chronological post list has an Own/Public filter, title, body preview, optional mood, Own-by-default visibility, image thumbnails, edit, and delete with confirmation. `+` opens the compose dialog. When the gateway is configured, the signed-in diary shows the WebSocket status: Live, Connecting…, Reconnecting…, Offline, Paused, or Disconnected.
+- **Chat POC:** `/chat` is available from the Account menu and the signed-in diary. A signed-out visitor gets the existing auth dialog with a one-tap random disposable option; a random password is shown once and is not stored. A Clerk or disposable session can move between Diary and Chat without signing in again. The chat composer accepts a username or `#channel`, shows live messages only, and keeps the session when the view changes. Chat requires a real API URL, gateway URL, and a Clerk or disposable session; mock mode and demo sign-in remain socket-free.
 - **Images:** an entry can hold up to 6 still images. The picker accepts JPEG, PNG, WebP, and GIF. The browser converts each file to WebP and shrinks it until the result is at most 2 MiB. Safari uses a WebAssembly encoder when canvas cannot write WebP. Upload happens after the entry exists. If create succeeds and an image upload fails, Save retries that same entry instead of creating another. Animated GIF becomes a still WebP.
 - **Sharing:** `Public` entries get a shareable `/p/:id` page (no sign-in, `noindex, nofollow`) and can appear in Discover. Public responses use a `PublicPost` projection. Public images load through unauthenticated Worker reads.
 - **Export:** the signed-in diary's **Download** button requests authenticated `GET /api/export` with `Accept: application/zip` and a 30-second timeout, then downloads the returned ZIP. Successful responses with a non-ZIP content type are rejected instead of being downloaded as HTML or JSON. The archive contains sanitized `entries.json`, `manifest.json`, and original WebP files under `images/`; it never contains owner IDs, passwords, session tokens, Clerk IDs, Blob keys, or Worker URLs. The mock creates the same archive locally. The Worker serves that same ZIP.
@@ -32,7 +33,8 @@ The UI implements diary plus opt-in sharing: entry CRUD, visibility, image attac
 
 The public feed, account menu, auth dialogs, diary, compose/edit dialog, Flashback, and Discover live in `src/App.tsx` and `src/PublicFeed.tsx`; `/p/:id` lives in `src/PublicPostView.tsx`. There is no separate private entry-detail route; the diary list shows a body preview, and create or edit opens a dialog.
 
-- **Public landing and account menu.** Signed-out `/` is a public-feed page, not an auth gate. The Account menu contains Public posts, Log in, and Create account. `/sign-in` and `/sign-up` open native dialogs over that feed; X, Cancel, and Escape dismiss them. Signed-out `/diary` opens the login dialog without loading private entries. Signed-in users are routed to `/diary`.
+- **Public landing and account menu.** Signed-out `/` is a public-feed page, not an auth gate. The Account menu contains Public posts, Chat, Log in, and Create account. `/sign-in` and `/sign-up` open native dialogs over that feed; X, Cancel, and Escape dismiss them. Signed-out `/diary` or `/chat` opens the login dialog without loading private entries. Signed-in users are routed to `/diary`.
+- **Chat.** `src/Chat.tsx` provides a mobile-first transcript and composer. Enter a known username for a direct message or a `#channel` for a public, in-memory room; there is no channel list or discovery endpoint. Joining a channel is explicit, and sending to a channel also joins the sender. Messages are not persisted and attachments are not part of this POC. The diary realtime socket pauses while Chat is open so the view does not maintain a duplicate socket.
 - **Login and sign-up.** The dialog has **Disposable** and **Linked** tabs, with Disposable selected initially for sign-up. Disposable login has username+password and **Generate at random**. Sign-up has the same fields with **Randomize username and password**, which only generates an editable draft; **Create disposable account** submits it. Linked is Clerk when the publishable key is set, otherwise the demo email/password form. A minted login password is shown once in a write-these-down card. Linked Clerk users who have no username yet stay on an auth-card gate, prefilled from handle, name, or email, and cannot open the diary until they keep a name. A failed account load uses that same gate with Try again and Sign out. Disposable diaries show remaining idle days under the username in the diary chrome. Sign-in and writes slide that clock; seven days unused and the next mention deletes the account. Mock mode is labeled so browser-local entries are not mistaken for synced ones. The Clerk development instance offers email code plus GitHub and GitLab. Google is not a sign-in option. Clerk cards stay within the dialog on a narrow phone width. Clerk mounts only while Linked is selected and the dialog is open.
 - **Public feed.** `src/PublicFeed.tsx` loads only `GET /api/posts`, renders sanitized title/body/mood/date/image cards, and links to `/p/:id`. It has loading, empty, error, refresh, and Load more states. Empty copy appears only when there are no items and no next cursor. If a page returns no living posts while a cursor remains, the feed keeps following that cursor. Mock `listPublicPosts` burns an expired disposable account before listing. It never calls the private entries endpoint while signed out.
 - **Entries home.** A list of posts, newest `created_at` first. Sticky chrome keeps Sign out, Download, Refresh, the Own/Public filter, and `+` on screen while the list scrolls; `+` opens the compose dialog. Each row shows title, date, body preview, mood, image thumbnails, and an Own/Public badge. Other actions: edit, delete (confirm), and for public entries share-link copy and view. Loading, empty, and error states use `role="status"` or `role="alert"`. When Clerk, the Worker API, and the gateway URL are all set, the chrome also shows the live WebSocket status.
@@ -141,6 +143,19 @@ The Worker client maps the live API:
 
 `src/lib/realtime.ts` opens `GET /ws?token=<Clerk JWT or mnj_anon_ session>` on `VITE_WS_BASE_URL` when the API URL, gateway URL, and Clerk publishable key are all set and a Clerk user or disposable session is signed in. The socket is created with `@solid-primitives/websocket` `makeWS`. The client reconnects with backoff up to 15 seconds. Backoff resets only after the socket stays open for 5 seconds, so a handshake that opens and then fails keeps increasing the delay. `@solid-primitives/connectivity` pauses the socket while the browser is offline, and a `visibilitychange` listener pauses it while the page is hidden; both resume with a fresh Clerk JWT or disposable session token when the page can connect again. Offline takes precedence over Paused when both apply, including after the page is hidden and shown again. A token request that finishes after pause, resume, or close is ignored, so it cannot open a socket or replace the paused or closed status. The first socket error in a failure streak sends one Sentry warning; later failures in that streak stay quiet until a stable connection succeeds. `ENTRY_CHANGED` reloads the diary. `PUBLIC_POST_CHANGED` refreshes Discover and a matching `/p/:id` view. The gateway sends WebSocket ping frames; the browser answers them. The diary reports that socket as Live, Connecting…, Reconnecting…, Offline, Paused, or Disconnected. Signed-out `/p/:id` stays request/response. Mock mode shows no gateway status.
 
+### Chat POC
+
+The same `connectRealtime` client exposes `send()` and raw `onFrame` delivery for chat while retaining the diary event handler. Client frames are JSON:
+
+```json
+{ "type": "join", "target": "#chan" }
+{ "type": "leave", "target": "#chan" }
+{ "type": "message", "target": "#chan", "text": "hello" }
+{ "type": "message", "target": "username", "text": "hello" }
+```
+
+Server messages have `{ "type": "message", "target", "sender", "text" }`; protocol errors have `{ "type": "error", "error": "invalid_message" }` or `{ "type": "error", "error": "channel_limit" }`. Channels match `#` followed by 1–64 letters, digits, `_`, or `-` (with the first character alphanumeric). Usernames are normalized to lowercase; `anonymous` is reserved for nameless senders and cannot be claimed or used as a DM target. The gateway limits frames to 16 KiB and text to 2,000 Unicode characters. Direct messages retain the original destination in `target`; the browser matches either that destination or `sender` so both sides of a conversation can render them. Chat messages contain no owner ID, Clerk ID, or password; there is no channel directory or message history.
+
 ### Mock
 
 Used when `VITE_API_BASE_URL` is blank.
@@ -158,7 +173,7 @@ Copy `frontend/.env.example` to `frontend/.env.local`:
 | --- | --- |
 | `VITE_CLERK_PUBLISHABLE_KEY` | Clerk publishable key (`pk_test_...` / `pk_live_...`). Required for real sign-in. Safe in browser builds. |
 | `VITE_API_BASE_URL` | Worker origin, no trailing slash. Blank uses the mock. The Cloudflare testing build sets `https://munjuttu-api.munjuttu.workers.dev`. |
-| `VITE_WS_BASE_URL` | WebSocket gateway origin, no trailing slash. Used with `VITE_API_BASE_URL` and the Clerk publishable key for Clerk and disposable diaries. Blank keeps request/response only. The testing build sets `https://munjuttu-ws.onrender.com`. |
+| `VITE_WS_BASE_URL` | WebSocket gateway origin, no trailing slash. Chat uses it with `VITE_API_BASE_URL` and a Clerk or disposable session; diary live refresh retains the existing Clerk-key requirement. Blank keeps request/response only. The testing build sets `https://munjuttu-ws.onrender.com`. |
 | `VITE_SENTRY_DSN` | Public Sentry DSN. Blank disables Sentry so mock and demo mode stay unchanged. |
 | `VITE_SENTRY_ENVIRONMENT` | Sentry environment tag. Blank uses `development` in Vite dev and `testing` in production builds. |
 
@@ -179,6 +194,19 @@ npm run typecheck
 npm run build   # outputs dist/
 npm run preview
 ```
+
+### Phone POC check
+
+For a local two-device test, build with the real API and gateway URLs and a publishable Clerk key (or use an existing disposable session), then serve Vite on the machine's LAN address:
+
+```bash
+VITE_API_BASE_URL=https://your-api.example \
+VITE_WS_BASE_URL=https://your-gateway.example \
+VITE_CLERK_PUBLISHABLE_KEY=pk_test_your_key \
+npm run dev -- --host
+```
+
+Open the displayed LAN URL on each phone. The gateway's `ALLOWED_ORIGINS` must include that exact origin, including the port. On each device choose **Account → Chat → Continue with random disposable**, save the displayed nickname/password, enter the same known `#channel` on both devices, and send messages. Direct messages use the other device's nickname. Switching to Diary and back must keep the session; no channel list or history is expected. Do not put the pasted development secrets in frontend env or commit them.
 
 ## Deployment
 
@@ -220,7 +248,9 @@ Later product ideas, not in this UI: "on this day", mood filters, calendar, impo
 
 ## Files
 
-- `src/App.tsx` — account menu, auth dialogs, diary, editor, Flashback, Discover, and routing.
+- `src/App.tsx` — account menu, auth dialogs, diary, editor, Flashback, Discover, Chat routing, and session handoff.
+- `src/Chat.tsx` — mobile chat transcript, target/message composer, and live socket lifecycle.
+- `src/lib/chat.ts` — chat target validation, message parsing, and direct-message matching.
 - `src/PublicFeed.tsx` — signed-out public collection, refresh, and cursor pagination.
 - `src/PublicPostView.tsx` — `/p/:id`.
 - `src/lib/api.ts` — Worker client and shared types.
