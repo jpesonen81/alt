@@ -1,4 +1,12 @@
-import { For, Show, createEffect, createMemo, createSignal, onCleanup } from "solid-js";
+import {
+  For,
+  Show,
+  createEffect,
+  createMemo,
+  createSignal,
+  onCleanup,
+  onSettled,
+} from "solid-js";
 import {
   MAX_CHAT_TEXT_LENGTH,
   chatMessageMatchesTarget,
@@ -19,8 +27,6 @@ type ChatProps = {
   enabled: boolean;
   sessionKey: string | null;
   getToken: () => Promise<string | null>;
-  revealedCredentials: { username: string; password: string } | null;
-  onClearCredentials: () => void;
   onBack: () => void;
 };
 
@@ -37,16 +43,22 @@ function statusLabel(status: RealtimeStatus): string {
 
 export default function Chat(props: ChatProps) {
   const [target, setTarget] = createSignal("");
+  const [targetDraft, setTargetDraft] = createSignal("");
   const [draft, setDraft] = createSignal("");
   const [messages, setMessages] = createSignal<ChatMessage[]>([]);
   const [status, setStatus] = createSignal<RealtimeStatus>("closed");
   const [error, setError] = createSignal<string | null>(null);
+  const [menuError, setMenuError] = createSignal<string | null>(null);
+  const [menuOpen, setMenuOpen] = createSignal(false);
   const [connection, setConnection] = createSignal<RealtimeConnection | null>(null);
   const normalizedTarget = createMemo(() => normalizeChatTarget(target()));
   let activeConnection: RealtimeConnection | null = null;
   let joinedTarget = "";
   let generation = 0;
   let transcript: HTMLDivElement | undefined;
+  let messageInput: HTMLInputElement | undefined;
+  let targetInput: HTMLInputElement | undefined;
+  let menuRoot: HTMLDivElement | undefined;
 
   createEffect(
     () => messages().length,
@@ -107,16 +119,59 @@ export default function Chat(props: ChatProps) {
     },
   );
 
+  const closeMenu = () => {
+    setMenuOpen(false);
+    setMenuError(null);
+  };
+
+  const openMenu = () => {
+    setTargetDraft(target());
+    setMenuError(null);
+    setMenuOpen(true);
+    queueMicrotask(() => targetInput?.focus());
+  };
+
+  const selectTarget = (event: SubmitEvent) => {
+    event.preventDefault();
+    const nextTarget = normalizeChatTarget(targetDraft());
+    if (!isChatTarget(nextTarget)) {
+      setMenuError("Enter a username or #channel.");
+      return;
+    }
+    setTarget(nextTarget);
+    setTargetDraft(nextTarget);
+    setMessages([]);
+    setError(null);
+    setMenuError(null);
+    setMenuOpen(false);
+    queueMicrotask(() => messageInput?.focus());
+  };
+
+  const onDocumentClick = (event: MouseEvent) => {
+    if (!menuOpen() || !menuRoot || !event.target) return;
+    if (!menuRoot.contains(event.target as Node)) closeMenu();
+  };
+
+  const onDocumentKeyDown = (event: KeyboardEvent) => {
+    if (event.key === "Escape" && menuOpen()) {
+      event.preventDefault();
+      closeMenu();
+    }
+  };
+
+  onSettled(() => {
+    document.addEventListener("click", onDocumentClick);
+    document.addEventListener("keydown", onDocumentKeyDown);
+    return () => {
+      document.removeEventListener("click", onDocumentClick);
+      document.removeEventListener("keydown", onDocumentKeyDown);
+    };
+  });
+
   onCleanup(() => {
     generation += 1;
     activeConnection?.close();
   });
-
-  const updateTarget = (value: string) => {
-    setTarget(value);
-    setMessages([]);
-    setError(null);
-  };
 
   const sendMessage = (event: SubmitEvent) => {
     event.preventDefault();
@@ -128,7 +183,8 @@ export default function Chat(props: ChatProps) {
       return;
     }
     if (!isChatTarget(nextTarget)) {
-      setError("Enter a username or #channel.");
+      setError("Choose a username or #channel from the menu.");
+      openMenu();
       return;
     }
     if (!text) {
@@ -150,44 +206,83 @@ export default function Chat(props: ChatProps) {
   return (
     <section class="chat-home" aria-labelledby="chat-title">
       <header class="chat-header">
-        <div>
-          <p class="eyebrow">Live chat</p>
-          <h1 id="chat-title">Chat</h1>
+        <div class="chat-heading">
+          <h1 id="chat-title">{normalizedTarget() || "Chat"}</h1>
         </div>
-        <button class="link-button" type="button" onClick={props.onBack}>
-          Diary
-        </button>
+        <div class="chat-header-tools" ref={menuRoot}>
+          <Show when={props.enabled}>
+            <p class={`realtime-status realtime-status-${status()}`} role="status">
+              <span class="realtime-status-dot" aria-hidden="true" />
+              {statusLabel(status())}
+            </p>
+          </Show>
+          <button
+            class="chat-menu-button"
+            type="button"
+            aria-label={menuOpen() ? "Close chat menu" : "Open chat menu"}
+            aria-expanded={menuOpen() ? "true" : "false"}
+            aria-controls="chat-menu-panel"
+            onClick={() => menuOpen() ? closeMenu() : openMenu()}
+          >
+            <span class="hamburger-icon" aria-hidden="true">
+              <span />
+              <span />
+              <span />
+            </span>
+          </button>
+          <Show when={menuOpen()}>
+            <div id="chat-menu-panel" class="chat-menu-panel">
+              <button
+                class="chat-menu-item"
+                type="button"
+                onClick={() => {
+                  closeMenu();
+                  props.onBack();
+                }}
+              >
+                Diary
+              </button>
+              <Show when={props.enabled}>
+                <form class="chat-target-form" onSubmit={selectTarget}>
+                  <label for="chat-target">Channel or username</label>
+                  <input
+                    ref={targetInput}
+                    id="chat-target"
+                    name="target"
+                    type="text"
+                    required
+                    maxlength={65}
+                    placeholder="#chan or username"
+                    autocomplete="off"
+                    spellcheck={false}
+                    value={targetDraft()}
+                    onInput={(event) => {
+                      setTargetDraft(event.currentTarget.value);
+                      setMenuError(null);
+                    }}
+                  />
+                  <button class="secondary-button compact-button" type="submit">
+                    Switch chat
+                  </button>
+                  <Show when={menuError()}>
+                    {(message) => <p class="error-note" role="alert">{message()}</p>}
+                  </Show>
+                </form>
+              </Show>
+            </div>
+          </Show>
+        </div>
       </header>
-
-      <Show when={props.revealedCredentials}>
-        {(credentials) => (
-          <section class="credentials-card" aria-labelledby="chat-credentials-title">
-            <h2 id="chat-credentials-title">Write these down</h2>
-            <p class="intro">This password is shown once.</p>
-            <dl class="credential-list">
-              <div><dt>Nickname</dt><dd><code>{credentials().username}</code></dd></div>
-              <div><dt>Password</dt><dd><code>{credentials().password}</code></dd></div>
-            </dl>
-            <button class="secondary-button compact-button" type="button" onClick={props.onClearCredentials}>
-              I saved them
-            </button>
-          </section>
-        )}
-      </Show>
 
       <Show when={!props.enabled}>
         <p class="prototype-note">Chat needs a Clerk or disposable session on the live gateway. Mock mode and demo sign-in do not open sockets.</p>
       </Show>
 
       <Show when={props.enabled}>
-        <p class={`realtime-status realtime-status-${status()}`} role="status">
-          <span class="realtime-status-dot" aria-hidden="true" />
-          {statusLabel(status())}
-        </p>
         <div ref={transcript} class="chat-transcript" role="log" aria-live="polite" aria-relevant="additions">
           <Show
             when={messages().length > 0}
-            fallback={<p class="chat-empty">Messages are live only. Enter a username or #channel you know.</p>}
+            fallback={<p class="chat-empty">Open the menu to choose a username or #channel. Messages are live only.</p>}
           >
             <ul class="chat-messages">
               <For each={messages()}>
@@ -204,46 +299,30 @@ export default function Chat(props: ChatProps) {
             </ul>
           </Show>
         </div>
+        <Show when={error()}>
+          {(message) => <p class="chat-error error-note" role="alert">{message()}</p>}
+        </Show>
         <form class="chat-composer" onSubmit={sendMessage}>
-          <label for="chat-target">To</label>
           <input
-            id="chat-target"
-            name="target"
-            type="text"
-            required
-            maxlength={65}
-            placeholder="#chan or username"
-            autocomplete="off"
-            spellcheck={false}
-            value={target()}
-            onInput={(event) => updateTarget(event.currentTarget.value)}
-          />
-          <label for="chat-message">Message</label>
-          <textarea
+            ref={messageInput}
             id="chat-message"
             name="message"
+            type="text"
+            aria-label="Message"
             required
-            rows={2}
             maxlength={MAX_CHAT_TEXT_LENGTH}
-            placeholder="Say something…"
+            placeholder={normalizedTarget() ? `Message ${normalizedTarget()}` : "Choose a chat first"}
+            autocomplete="off"
             value={draft()}
             onInput={(event) => setDraft(event.currentTarget.value)}
           />
-          <Show when={error()}>
-            {(message) => <p class="error-note" role="alert">{message()}</p>}
-          </Show>
-          <div class="chat-actions">
-            <button
-              class="primary-button compact-button"
-              type="submit"
-              disabled={status() !== "connected" || !draft().trim()}
-            >
-              Send
-            </button>
-            <button class="link-button" type="button" onClick={props.onBack}>
-              Back to diary
-            </button>
-          </div>
+          <button
+            class="primary-button compact-button"
+            type="submit"
+            disabled={status() !== "connected" || !draft().trim() || !isChatTarget(normalizedTarget())}
+          >
+            Send
+          </button>
         </form>
       </Show>
     </section>

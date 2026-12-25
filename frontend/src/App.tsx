@@ -43,6 +43,7 @@ import {
   remainingStreetLabel,
 } from "./lib/username";
 import Chat from "./Chat";
+import CredentialsDialog from "./CredentialsDialog";
 import EntryImages from "./EntryImages";
 import PublicFeed from "./PublicFeed";
 import PublicPostView from "./PublicPostView";
@@ -1248,6 +1249,7 @@ export default function App() {
 
   return (
     <>
+      <CredentialsDialog credentials={revealedCreds()} onClose={() => setRevealedCreds(null)} />
       <Show when={route().kind === "chat" && signedIn() && !accountGate()}>
         <main class="page-shell">
           <Chat
@@ -1255,8 +1257,6 @@ export default function App() {
             enabled={useRealApi && Boolean(wsBaseUrl) && sessionIdentity() !== "demo"}
             sessionKey={sessionIdentity()}
             getToken={getSessionToken}
-            revealedCredentials={revealedCreds()}
-            onClearCredentials={() => setRevealedCreds(null)}
             onBack={() => navigate("/diary")}
           />
         </main>
@@ -1632,28 +1632,6 @@ export default function App() {
                   </div>
                 </Show>
               </div>
-
-              <Show when={revealedCreds()}>
-                {(creds) => (
-                  <section class="credentials-card" aria-labelledby="credentials-title">
-                    <h2 id="credentials-title">Write these down</h2>
-                    <p class="intro">This password is shown once.</p>
-                    <dl class="credential-list">
-                      <div>
-                        <dt>Nickname</dt>
-                        <dd><code>{creds().username}</code></dd>
-                      </div>
-                      <div>
-                        <dt>Password</dt>
-                        <dd><code>{creds().password}</code></dd>
-                      </div>
-                    </dl>
-                    <button class="secondary-button compact-button" type="button" onClick={() => setRevealedCreds(null)}>
-                      I saved them
-                    </button>
-                  </section>
-                )}
-              </Show>
 
               <Show when={status()}>
                 <p class="status-note" role="status">{status()}</p>

@@ -7,7 +7,15 @@ import (
 	"net/url"
 	"strings"
 
+	"time"
+
 	_ "github.com/tursodatabase/libsql-client-go/libsql"
+)
+
+const (
+	maxOpenConns    = 4
+	maxIdleConns    = 2
+	connMaxLifetime = 30 * time.Minute
 )
 
 // Open constructs a Turso/libSQL DSN, opens the database, and verifies
@@ -22,6 +30,7 @@ func Open(ctx context.Context, tursoURL, tursoToken string) (*sql.DB, error) {
 	if err != nil {
 		return nil, fmt.Errorf("open turso: %w", err)
 	}
+	configurePool(db)
 	if err := db.PingContext(ctx); err != nil {
 		_ = db.Close()
 		return nil, fmt.Errorf("ping turso: %w", err)
@@ -44,6 +53,12 @@ func DSN(tursoURL, tursoToken string) (string, error) {
 		sep = "&"
 	}
 	return tursoURL + sep + "authToken=" + url.QueryEscape(tursoToken), nil
+}
+
+func configurePool(db *sql.DB) {
+	db.SetMaxOpenConns(maxOpenConns)
+	db.SetMaxIdleConns(maxIdleConns)
+	db.SetConnMaxLifetime(connMaxLifetime)
 }
 
 // Query is a thin helper around database/sql for future owner-scoped reads.

@@ -6,8 +6,6 @@ import (
 	"time"
 
 	"github.com/coder/websocket"
-
-	"github.com/jpesonen81/alt/ws-service/internal/observe"
 )
 
 const writeTimeout = 5 * time.Second
@@ -19,7 +17,7 @@ type Hub struct {
 	mu      sync.RWMutex
 	clients map[string]map[*websocket.Conn]struct{}
 	chat    *chatRegistry
-	writeMu sync.Map // *websocket.Conn -> *sync.Mutex
+	writers sync.Map // *websocket.Conn -> *connWriter
 }
 
 // New returns an empty Hub.
@@ -41,7 +39,9 @@ func (h *Hub) Register(userID string, conn *websocket.Conn) {
 		h.clients[userID] = conns
 	}
 	conns[conn] = struct{}{}
-	h.mutexFor(conn)
+	writer := newConnWriter(conn)
+	h.writers.Store(conn, writer)
+	writer.start()
 	h.chat.registerUser(userID, conn)
 }
 
@@ -57,7 +57,9 @@ func (h *Hub) Unregister(userID string, conn *websocket.Conn) {
 		}
 	}
 	h.chat.unregister(conn)
-	h.writeMu.Delete(conn)
+	if existing, ok := h.writers.LoadAndDelete(conn); ok {
+		existing.(*connWriter).stop()
+	}
 }
 
 // SendToUser writes payload to every connection registered for userID.
@@ -79,13 +81,10 @@ func (h *Hub) Broadcast(payload []byte) {
 	h.writeAll(conns, payload)
 }
 
-// Ping sends a WebSocket ping on conn using the same per-connection write lock
-// as message delivery so keepalive cannot race with hub writes.
+// Ping sends a WebSocket ping on conn through the same per-connection write
+// queue as message delivery so keepalive cannot race with hub writes.
 func (h *Hub) Ping(ctx context.Context, conn *websocket.Conn) error {
-	mu := h.mutexFor(conn)
-	mu.Lock()
-	defer mu.Unlock()
-	return conn.Ping(ctx)
+	return h.writerFor(conn).ping(ctx)
 }
 
 // CloseAll closes every registered connection. Used during graceful shutdown.
@@ -100,7 +99,9 @@ func (h *Hub) CloseAll(reason string) {
 	h.mu.Unlock()
 
 	for _, conn := range conns {
-		h.writeMu.Delete(conn)
+		if existing, ok := h.writers.LoadAndDelete(conn); ok {
+			existing.(*connWriter).stop()
+		}
 		_ = conn.Close(websocket.StatusGoingAway, reason)
 	}
 }
@@ -137,36 +138,22 @@ func (h *Hub) snapshotLocked(conns map[*websocket.Conn]struct{}) []*websocket.Co
 // SendToConn writes payload only to conn so chat errors and DM echoes stay on
 // the sending tab instead of every socket for that principal.
 func (h *Hub) SendToConn(conn *websocket.Conn, payload []byte) {
-	h.write(conn, payload)
+	h.enqueue(conn, payload)
 }
 
 func (h *Hub) writeAll(conns []*websocket.Conn, payload []byte) {
-	if len(conns) == 0 {
-		return
-	}
-	buf := append([]byte(nil), payload...)
 	for _, conn := range conns {
-		go h.write(conn, buf)
+		h.enqueue(conn, payload)
 	}
 }
 
-func (h *Hub) write(conn *websocket.Conn, payload []byte) {
-	mu := h.mutexFor(conn)
-	mu.Lock()
-	defer mu.Unlock()
-
-	ctx, cancel := context.WithTimeout(context.Background(), writeTimeout)
-	defer cancel()
-	if err := conn.Write(ctx, websocket.MessageText, payload); err != nil {
-		observe.LogWarn(ctx, "hub_write_failed")
-	}
+func (h *Hub) enqueue(conn *websocket.Conn, payload []byte) {
+	h.writerFor(conn).enqueue(payload)
 }
 
-func (h *Hub) mutexFor(conn *websocket.Conn) *sync.Mutex {
-	if existing, ok := h.writeMu.Load(conn); ok {
-		return existing.(*sync.Mutex)
+func (h *Hub) writerFor(conn *websocket.Conn) *connWriter {
+	if existing, ok := h.writers.Load(conn); ok {
+		return existing.(*connWriter)
 	}
-	mu := &sync.Mutex{}
-	actual, _ := h.writeMu.LoadOrStore(conn, mu)
-	return actual.(*sync.Mutex)
+	return nil
 }
