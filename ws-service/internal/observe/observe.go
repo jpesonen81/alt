@@ -3,6 +3,7 @@ package observe
 import (
 	"context"
 	"net/url"
+	"regexp"
 	"strings"
 	"time"
 
@@ -10,6 +11,11 @@ import (
 )
 
 const filtered = "[Filtered]"
+
+var (
+	urlSchemePattern           = regexp.MustCompile(`[A-Za-z][A-Za-z0-9+.-]*://`)
+	sensitiveAssignmentPattern = regexp.MustCompile(`(?i)(token|authToken|auth_token)=([^\s&"']+)`)
+)
 
 // Init starts Sentry when SENTRY_DSN is set. A blank DSN leaves the SDK disabled.
 func Init(dsn, environment string) error {
@@ -131,12 +137,57 @@ func scrubLogBody(raw string) string {
 		return raw
 	}
 	if strings.Contains(raw, "://") {
-		return scrubURL(raw)
+		return scrubSensitiveAssignments(scrubEmbeddedURLs(raw))
 	}
-	if !strings.Contains(raw, "=") {
+	if looksLikeQuery(raw) {
+		return scrubQuery(raw)
+	}
+	return scrubSensitiveAssignments(raw)
+}
+
+func looksLikeQuery(raw string) bool {
+	if !strings.Contains(raw, "=") || strings.ContainsAny(raw, " \t\r\n\"'") {
+		return false
+	}
+	values, err := url.ParseQuery(raw)
+	return err == nil && len(values) > 0
+}
+
+func scrubEmbeddedURLs(raw string) string {
+	matches := urlSchemePattern.FindAllStringIndex(raw, -1)
+	if len(matches) == 0 {
 		return raw
 	}
-	return scrubQuery(raw)
+	var result strings.Builder
+	last := 0
+	for _, match := range matches {
+		start := match[0]
+		if start < last {
+			continue
+		}
+		end := len(raw)
+		for index := start; index < len(raw); index++ {
+			switch raw[index] {
+			case ' ', '\t', '\r', '\n', '"', '\'':
+				end = index
+			}
+			if end != len(raw) {
+				break
+			}
+		}
+		result.WriteString(raw[last:start])
+		result.WriteString(scrubURL(raw[start:end]))
+		last = end
+	}
+	result.WriteString(raw[last:])
+	return result.String()
+}
+
+func scrubSensitiveAssignments(raw string) string {
+	return sensitiveAssignmentPattern.ReplaceAllStringFunc(raw, func(match string) string {
+		parts := strings.SplitN(match, "=", 2)
+		return parts[0] + "=" + url.QueryEscape(filtered)
+	})
 }
 
 func scrubQuery(raw string) string {

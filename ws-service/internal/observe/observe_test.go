@@ -78,3 +78,28 @@ func TestScrubEventRedactsMessageAndException(t *testing.T) {
 		t.Fatalf("exception exposed credentials: %q", event.Exception[0].Value)
 	}
 }
+
+func TestScrubLogBodyPreservesNetworkError(t *testing.T) {
+	raw := `Get "https://example.com/ws": dial tcp 127.0.0.1:443: connect: connection refused`
+	if got := scrubLogBody(raw); got != raw {
+		t.Fatalf("scrubLogBody changed a network error: %q", got)
+	}
+}
+
+func TestScrubLogBodyPreservesUnrelatedAssignmentText(t *testing.T) {
+	raw := "retry after foo=bar baz"
+	if got := scrubLogBody(raw); got != raw {
+		t.Fatalf("scrubLogBody re-encoded unrelated text: %q", got)
+	}
+}
+
+func TestScrubLogBodyRedactsEmbeddedURLWithoutDroppingContext(t *testing.T) {
+	raw := `parse "rediss://default:dummy-redis-secret@example:6379/%zz": invalid`
+	got := scrubLogBody(raw)
+	if strings.Contains(got, "dummy-redis-secret") {
+		t.Fatalf("scrubLogBody exposed credentials: %q", got)
+	}
+	if !strings.Contains(got, "invalid") || !strings.Contains(got, "parse") {
+		t.Fatalf("scrubLogBody dropped error context: %q", got)
+	}
+}
