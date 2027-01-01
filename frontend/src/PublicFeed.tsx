@@ -60,8 +60,9 @@ export default function PublicFeed(props: Props) {
       setNextCursor(result.nextCursor);
     } catch (reason) {
       if (requestId !== request) return;
-      setPosts([]);
-      setNextCursor(null);
+      if (posts().length === 0) {
+        setNextCursor(null);
+      }
       setError(errorMessage(reason));
     } finally {
       if (requestId === request) setLoading(false);
@@ -107,6 +108,9 @@ export default function PublicFeed(props: Props) {
 
       <Show when={error()}>
         {(message) => <p class="error-note" role="alert">{message()}</p>}
+      </Show>
+      <Show when={loading() && posts().length === 0 && !error()}>
+        <p class="status-note" role="status">Loading posts…</p>
       </Show>
       <Show when={!loading() && posts().length === 0 && !error() && !nextCursor()}>
         <p class="status-note" role="status">No public posts yet. Check back soon.</p>
