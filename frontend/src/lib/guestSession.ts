@@ -17,7 +17,9 @@ function isGuestSession(value: unknown): value is GuestSession {
     typeof record.sessionId === "string" &&
     record.sessionId.length > 0 &&
     typeof record.expiresAt === "string" &&
-    record.expiresAt.length > 0
+    Number.isFinite(Date.parse(record.expiresAt)) &&
+    (record.username === undefined || typeof record.username === "string") &&
+    (record.accountExpiresAt === undefined || typeof record.accountExpiresAt === "string")
   );
 }
 
@@ -40,6 +42,7 @@ export function loadGuestSession(): GuestSession | null {
     }
     return parsed;
   } catch {
+    clearGuestSession();
     return null;
   }
 }
