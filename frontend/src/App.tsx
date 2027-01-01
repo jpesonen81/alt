@@ -290,6 +290,12 @@ function apiErrorMessage(error: ApiError): string {
       return "The API is reachable, but this route is not implemented yet (501).";
     case "unauthorized":
       return "Your session is missing or expired. Sign out and sign in again.";
+    case "forbidden":
+      return "You do not have permission to do that.";
+    case "not_found":
+      return "That item no longer exists.";
+    case "payload_too_large":
+      return "That request was too large. Remove an image or shorten the entry and try again.";
     case "rate_limited":
       return "Too many requests. Wait a moment and try again.";
     case "network_error":
@@ -1273,8 +1279,13 @@ export default function App() {
   const copyShareLink = async (entry: Entry) => {
     const url = `${window.location.origin}/p/${encodeURIComponent(entry.id)}`;
     setShareNote(null);
+    const clipboard = navigator.clipboard;
+    if (!clipboard?.writeText) {
+      setShareNote(`Share link: ${url}`);
+      return;
+    }
     try {
-      await navigator.clipboard?.writeText(url);
+      await clipboard.writeText(url);
       setShareNote("Share link copied to clipboard.");
     } catch {
       setShareNote(`Share link: ${url}`);
