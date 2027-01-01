@@ -15,6 +15,8 @@ npm run dev
 
 Open the Vite URL. Default mock mode should render the public feed and demo sign-in without a socket. With real API/gateway env, check signed-in Diary and two-device Chat; see the phone check below.
 
+`npm test` runs Vitest: pure client/logic tests in Node plus mock-mode DOM component tests in `happy-dom` (`test/dom.test.tsx`), with `@solidjs/vite-plugin` compiling TSX for tests.
+
 <details>
 <summary>Detailed product and implementation specification</summary>
 
