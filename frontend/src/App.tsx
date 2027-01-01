@@ -1050,13 +1050,44 @@ export default function App() {
       revealSavedEntry(entryId);
     } catch (error) {
       if (!saveIsCurrent(snapshot)) return;
-      setSaveError(
+      const message =
         error instanceof Error && !(error instanceof ApiError)
           ? error.message
-          : apiErrorMessage(asApiError(error) ?? new ApiError(0, "network_error", "Network error")),
-      );
+          : apiErrorMessage(asApiError(error) ?? new ApiError(0, "network_error", "Network error"));
+      if (pendingCreateId()) {
+        setSaveError(
+          `Post saved, but an image could not be uploaded: ${message} Save again to retry, or discard this draft.`,
+        );
+        void loadEntries();
+      } else {
+        setSaveError(message);
+      }
     } finally {
       if (snapshot.requestId === saveRequest) setSaving(false);
+    }
+  };
+
+  const discardPartialCreate = async () => {
+    const entryId = pendingCreateId();
+    if (!entryId || saving()) return;
+    setSaveError(null);
+    try {
+      try {
+        await api().deleteEntry(entryId);
+      } catch (error) {
+        if (!(error instanceof ApiError) || error.status !== 404) throw error;
+      }
+      createIdempotencyKeys.clear();
+      setPendingCreateId(null);
+      setNewEntry(() => ({ title: "", body: "", mood: "", visibility: "private" }));
+      setNewImages([]);
+      setComposerOpen(false);
+      await loadEntries();
+      refreshPublicPost(entryId);
+    } catch (error) {
+      setSaveError(
+        apiErrorMessage(asApiError(error) ?? new ApiError(0, "network_error", "Network error")),
+      );
     }
   };
 
@@ -2007,6 +2038,16 @@ export default function App() {
                       <div class="composer-actions">
                       <Show when={saveError()}>
                         <p class="error-note" role="alert">{saveError()}</p>
+                      </Show>
+                      <Show when={pendingCreateId()}>
+                        <button
+                          class="secondary-button compact-button"
+                          type="button"
+                          disabled={saving()}
+                          onClick={() => void discardPartialCreate()}
+                        >
+                          Discard draft
+                        </button>
                       </Show>
                       <button class="primary-button" type="submit" disabled={saving()}>
                         {saving() ? "Saving…" : "Save post"}
