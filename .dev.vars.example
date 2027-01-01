@@ -15,7 +15,7 @@ CLERK_SECRET_KEY=
 TURSO_DATABASE_URL=
 TURSO_AUTH_TOKEN=
 
-# Upstash Redis REST (Worker realtime publish; later rate limit/idempotency/cache)
+# Upstash Redis REST (Worker realtime publish; later rate limit/cache)
 UPSTASH_REDIS_REST_URL=
 UPSTASH_REDIS_REST_TOKEN=
 

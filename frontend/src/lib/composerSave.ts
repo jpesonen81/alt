@@ -2,6 +2,7 @@ export type ComposerSaveSnapshot = {
   requestId: number;
   identity: string | null;
   entryId: string | null;
+  idempotencyKey: string | null;
   files: File[];
   removals: string[];
 };
@@ -10,6 +11,7 @@ export function snapshotComposerSave(input: {
   requestId: number;
   identity: string | null;
   entryId: string | null;
+  idempotencyKey?: string | null;
   files: File[];
   removals?: string[];
 }): ComposerSaveSnapshot {
@@ -17,6 +19,7 @@ export function snapshotComposerSave(input: {
     requestId: input.requestId,
     identity: input.identity,
     entryId: input.entryId,
+    idempotencyKey: input.idempotencyKey ?? null,
     files: input.files.slice(),
     removals: (input.removals ?? []).slice(),
   };
@@ -30,4 +33,30 @@ export function composerSaveIsCurrent(
   if (snapshot.identity !== current.identity) return false;
   if (snapshot.entryId) return current.editingId === snapshot.entryId;
   return current.editingId === null;
+}
+
+export type ComposerCreateFields = {
+  title: string;
+  body: string;
+  mood: string | null;
+  visibility: string;
+};
+
+/** Reuse a key for identical create fields, including after editing and reverting. */
+export function composerCreateIdempotencyKey(
+  keys: Map<string, string>,
+  fields: ComposerCreateFields,
+  generate: () => string,
+): string {
+  const fingerprint = JSON.stringify({
+    title: fields.title,
+    body: fields.body,
+    mood: fields.mood,
+    visibility: fields.visibility,
+  });
+  const existing = keys.get(fingerprint);
+  if (existing) return existing;
+  const key = generate();
+  keys.set(fingerprint, key);
+  return key;
 }

@@ -81,6 +81,23 @@ describe("public feed and disposable registration clients", () => {
     vi.unstubAllGlobals();
   });
 
+  it("forwards owner entry cursors", async () => {
+    const fetchMock = vi.fn(async () => new Response(JSON.stringify({ items: [], nextCursor: null }), { status: 200 }));
+    vi.stubGlobal("fetch", fetchMock);
+    try {
+      const client = createApiClient({
+        baseUrl: "https://api.example",
+        getToken: async () => "token_test",
+      });
+      await client.listEntries({ limit: 2, cursor: "next cursor" });
+      expect(String(fetchMock.mock.calls[0]?.[0])).toBe(
+        "https://api.example/api/entries?limit=2&cursor=next+cursor",
+      );
+    } finally {
+      vi.unstubAllGlobals();
+    }
+  });
+
   it("surfaces registration conflicts as ApiError", async () => {
     vi.stubGlobal("fetch", vi.fn(async () => new Response(JSON.stringify({
       error: { code: "conflict", message: "Username is already taken." },

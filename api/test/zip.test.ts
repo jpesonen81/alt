@@ -65,6 +65,8 @@ describe("diary archive projection", () => {
       publishedAt: null,
       createdAt: "2026-01-01T00:00:00.000Z",
       updatedAt: "2026-01-01T00:00:00.000Z",
+      idempotencyKeyHash: "key-hash-secret",
+      idempotencyRequestHash: "request-hash-secret",
     } as Entry;
     const attachment = {
       id: "image-1",
@@ -88,6 +90,9 @@ describe("diary archive projection", () => {
     expect(json).not.toContain("owner-secret");
     expect(json).not.toContain("blobKey");
     expect(json).not.toContain("clerkUserId");
+    expect(json).not.toContain("idempotency");
+    expect(json).not.toContain("key-hash-secret");
+    expect(json).not.toContain("request-hash-secret");
     expect(json).not.toContain("token");
     expect(JSON.parse(decoder.decode(files.get("manifest.json")))).toMatchObject({
       format: "munjuttu-diary",

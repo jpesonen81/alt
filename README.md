@@ -68,7 +68,7 @@ Browser
 | Application API | Cloudflare Workers | Stateless HTTP endpoints for diary operations |
 | Frontend | SolidJS 2 + TypeScript | Static Cloudflare Workers Static Assets deploy |
 | Durable structured data | Turso + Drizzle ORM | Source of truth for entries and attachment metadata |
-| Ephemeral/supporting data | Upstash Redis | Realtime Pub/Sub and disposable mint/login rate limits now; broader write limits, idempotency, and list cache later |
+| Ephemeral/supporting data | Upstash Redis | Realtime Pub/Sub and disposable mint/login rate limits now; broader write limits and list cache later |
 | Realtime fan-out | Go `ws-service` on Render | Authenticated WebSockets (Clerk JWT or disposable session) that deliver Redis events and Chat POC frames to signed-in browsers |
 | Media files | Upstash Blob | Private WebP images, Worker-proxied; video and audio later |
 | Observability | Sentry | Main logs, errors, and traces from the frontend, Worker, and gateway; source maps uploaded at build time |
@@ -98,7 +98,7 @@ The testing deploy is live:
 
 Clerk login works on that frontend. A signed-in session can list private entries from the Worker. The Worker implements authenticated entry CRUD with private-by-default visibility. Unauthenticated `GET /api/posts`, `GET /api/posts/:id`, and `GET /api/posts/random` return sanitized public posts. Chosen-credential disposable registration is available at `POST /api/sessions/disposable/register`. Successful writes publish Redis events. The Cloudflare testing frontend includes `VITE_WS_BASE_URL`, so a signed-in session can open the gateway. The `/chat` POC is also deployed on the testing frontend and gateway; it requires a real API/gateway configuration and a signed-in session, and mock mode remains socket-free.
 
-The entry list defaults to 20 items (maximum 100). Entry cursor pagination is unimplemented; the public post collection supports opaque cursors. Entry writes allow titles up to 100 characters, bodies up to 2,000 characters, and moods up to 50 characters. JSON request bodies are capped at 16 KiB. Image uploads accept WebP only, at most 2 MiB each and 6 images per entry. Disposable mint/login rate limiting is implemented; broader write rate limiting, create idempotency, and recent-list caching remain deferred.
+The entry list defaults to 20 items (maximum 100) and supports owner-scoped opaque cursor pagination using `(createdAt, id)` keyset ordering; the public post collection supports opaque cursors too. Entry writes allow titles up to 100 characters, bodies up to 2,000 characters, and moods up to 50 characters. JSON request bodies are capped at 16 KiB. Image uploads accept WebP only, at most 2 MiB each and 6 images per entry. Disposable mint/login rate limiting and durable, owner-scoped create idempotency are implemented in Turso; Redis is not required for creates. Broader write rate limiting and recent-list caching remain deferred.
 
 Local frontend development still uses a browser-local mock when `VITE_API_BASE_URL` is blank. The public feed, chosen-credential registration/login, sharing, `/p/:id`, and the unified signed-in feed work in that mock and on the testing deploy. The signed-in diary defaults to public posts with randomly interleaved owner entries, including owner-only private entries; new entries remain private by default.
 
@@ -118,7 +118,7 @@ Clerk authenticates application users only. Operator credentials for Cloudflare,
 
 ## Open decisions
 
-- Broader write rate-limit thresholds, idempotency TTL, and cache TTL.
+- Broader write rate-limit thresholds and cache TTL.
 - Redis failure policy for any future broader rate limits if the Redis backend is down.
 - Video and audio upload size, duration, and MIME allowlist.
 - Public feed moderation and public author labels, tracked in [`frontend/README.md`](./frontend/README.md).

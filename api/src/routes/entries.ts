@@ -13,8 +13,10 @@ import {
 import { getPrincipal, touchDisposableExpiry } from "../db/principals";
 import {
   createEntryForUser,
+  createEntryForUserIdempotent,
   deleteEntryForUser,
   getEntryForUser,
+  getEntryForUserByIdempotencyKey,
   getEntryOwnerId,
   listEntriesForUser,
   updateEntryForUser,
@@ -23,8 +25,18 @@ import {
 import type { Attachment, Entry } from "../db/schema";
 import { MAX_ATTACHMENTS_PER_ENTRY, WEBP_MEDIA_TYPE } from "../lib/attachmentLimits";
 import { blobObjectKey, createBlobStore } from "../lib/blob";
+import { decodeEntryCursor, encodeEntryCursor, entryCursor } from "../lib/entryCursor";
 import { getEnv, type EnvBindings } from "../lib/env";
 import { AppError } from "../lib/errors";
+import {
+  hashEntryCreateRequest,
+  hashEntryIdempotencyKey,
+  parseEntryIdempotencyKey,
+} from "../lib/idempotency";
+import {
+  isDatabaseBusyError,
+  isUniqueConstraintError,
+} from "../lib/schemaErrors";
 import {
   entryChangedEvent,
   publicPostChangedEvent,
@@ -78,6 +90,43 @@ function toEntryJson(entry: Entry, items: Attachment[], clerkUserId?: string) {
     ...(clerkUserId ? { clerkUserId } : {}),
     attachments: items.map(toAttachmentSummary),
   };
+}
+
+type CreateAttemptResult =
+  | { status: "created"; entry: Entry }
+  | { status: "existing"; entry: Entry }
+  | { status: "retry" };
+
+type IdempotentEntryResult = {
+  entry: Entry;
+  payload: ReturnType<typeof toEntryJson>;
+};
+
+function idempotencyConflict(): AppError {
+  return new AppError(409, "conflict", "Idempotency key was already used for a different entry.");
+}
+
+async function findIdempotentEntryResult(
+  env: EnvBindings,
+  principalId: string,
+  keyHash: string,
+  requestHash: string,
+  clerkUserId?: string,
+) {
+  return withDb(getEnv(env), async (db) => {
+    await requireExistingPrincipal(db, principalId);
+    const entry = await getEntryForUserByIdempotencyKey(db, principalId, keyHash);
+    if (!entry) return null;
+    if (entry.idempotencyRequestHash !== requestHash) throw idempotencyConflict();
+    return {
+      entry,
+      payload: toEntryJson(entry, await listAttachmentsForEntry(db, entry.id), clerkUserId),
+    };
+  });
+}
+
+async function waitForCreateRetry(attempt: number): Promise<void> {
+  await new Promise<void>((resolve) => setTimeout(resolve, 25 * (attempt + 1)));
 }
 
 function imageResponse(
@@ -137,51 +186,169 @@ async function publishEntryChange(
 }
 
 entryRoutes.get("/", async (c) => {
-  if (c.req.query("cursor") !== undefined) {
-    throw new AppError(400, "validation_error", "Cursor pagination is not implemented yet.");
-  }
   const limit = parseEntryListLimit(c.req.query("limit"));
+  const cursor = decodeEntryCursor(c.req.query("cursor"));
   const clerkUserId = c.get("clerkUserId");
-  const items = await withDb(getEnv(c.env), async (db) => {
-    const entries = await listEntriesForUser(db, c.get("principalId"), limit);
+  const result = await withDb(getEnv(c.env), async (db) => {
+    const found = await listEntriesForUser(db, c.get("principalId"), limit + 1, cursor);
+    const page = found.slice(0, limit);
     const grouped = groupAttachmentsByEntry(
       await listAttachmentsForEntries(
         db,
-        entries.map((entry) => entry.id),
+        page.map((entry) => entry.id),
       ),
     );
-    return entries.map((entry) => toEntryJson(entry, grouped.get(entry.id) ?? [], clerkUserId));
+    const last = page[page.length - 1];
+    return {
+      items: page.map((entry) => toEntryJson(entry, grouped.get(entry.id) ?? [], clerkUserId)),
+      nextCursor: found.length > limit && last ? encodeEntryCursor(entryCursor(last)) : null,
+    };
   });
-  return c.json({ items, nextCursor: null });
+  return c.json(result);
 });
 
 entryRoutes.post("/", async (c) => {
   const input = parseEntryCreateInput(await parseCappedJsonBody(c.req.raw, MAX_ENTRY_JSON_BODY_BYTES));
+  const idempotencyKey = parseEntryIdempotencyKey(c.req.header("idempotency-key"));
   const now = isoTimestamp();
+  const entryId = createEntryId();
   const principalId = c.get("principalId");
   const clerkUserId = c.get("clerkUserId");
-  const entry = await withDb(getEnv(c.env), async (db) => {
-    return db.transaction(async (tx) => {
-      await requireExistingPrincipal(tx, principalId);
-      const created = await createEntryForUser(tx, principalId, {
-        id: createEntryId(),
-        title: input.title,
-        body: input.body,
-        ...(input.mood === undefined ? {} : { mood: input.mood }),
-        visibility: input.visibility ?? "private",
-        publishedAt: input.visibility === "public" ? now : null,
-        createdAt: now,
-        updatedAt: now,
+  const env = getEnv(c.env);
+  const keyHash = idempotencyKey
+    ? await hashEntryIdempotencyKey(principalId, idempotencyKey)
+    : undefined;
+  const requestHash = idempotencyKey ? await hashEntryCreateRequest(input) : undefined;
+  const maxAttempts = keyHash && requestHash ? 3 : 1;
+  const existingResponse = async (existing: IdempotentEntryResult) => {
+    // A lost reply from this request's own committed transaction still needs
+    // its realtime event. A normal replay has a different generated entry id.
+    if (existing.entry.id === entryId) {
+      await publishEntryChange(
+        c.env,
+        realtimeOwnerId(clerkUserId, principalId),
+        existing.entry,
+        "created",
+      );
+    }
+    return c.json(existing.payload, 200);
+  };
+
+  for (let attempt = 0; attempt < maxAttempts; attempt += 1) {
+    let result: CreateAttemptResult;
+    try {
+      result = await withDb(env, async (db) => {
+        return db.transaction(async (tx): Promise<CreateAttemptResult> => {
+          await requireExistingPrincipal(tx, principalId);
+          if (keyHash && requestHash) {
+            const existing = await getEntryForUserByIdempotencyKey(tx, principalId, keyHash);
+            if (existing) {
+              if (existing.idempotencyRequestHash !== requestHash) throw idempotencyConflict();
+              return { status: "existing", entry: existing };
+            }
+
+            const created = await createEntryForUserIdempotent(tx, principalId, {
+              id: entryId,
+              title: input.title,
+              body: input.body,
+              ...(input.mood === undefined ? {} : { mood: input.mood }),
+              visibility: input.visibility ?? "private",
+              publishedAt: input.visibility === "public" ? now : null,
+              createdAt: now,
+              updatedAt: now,
+              idempotencyKeyHash: keyHash,
+              idempotencyRequestHash: requestHash,
+            });
+            if (created) {
+              await slideDisposableClock(tx, principalId, c.get("authKind"));
+              return { status: "created", entry: created };
+            }
+
+            // Another request may have committed the same key while this
+            // insert was waiting. Re-read it before deciding whether this is
+            // a replay or a true payload conflict.
+            const concurrent = await getEntryForUserByIdempotencyKey(tx, principalId, keyHash);
+            if (concurrent) {
+              if (concurrent.idempotencyRequestHash !== requestHash) throw idempotencyConflict();
+              return { status: "existing", entry: concurrent };
+            }
+            return { status: "retry" };
+          }
+
+          const created = await createEntryForUser(tx, principalId, {
+            id: entryId,
+            title: input.title,
+            body: input.body,
+            ...(input.mood === undefined ? {} : { mood: input.mood }),
+            visibility: input.visibility ?? "private",
+            publishedAt: input.visibility === "public" ? now : null,
+            createdAt: now,
+            updatedAt: now,
+          });
+          await slideDisposableClock(tx, principalId, c.get("authKind"));
+          return { status: "created", entry: created };
+        });
       });
-      await slideDisposableClock(tx, principalId, c.get("authKind"));
-      return created;
-    });
-  });
-  await publishRealtimeEvents(c.env, [
-    entryChangedEvent(realtimeOwnerId(clerkUserId, principalId), entry.id, "created"),
-    ...(entry.visibility === "public" ? [publicPostChangedEvent(entry.id, "published")] : []),
-  ]);
-  return c.json(toEntryJson(entry, [], clerkUserId), 201);
+    } catch (error) {
+      if (error instanceof AppError) throw error;
+      if (keyHash && requestHash) {
+        // A database reply can be lost after commit. Reconcile by the durable
+        // key before retrying or returning an error; there is no reservation
+        // to release and no Redis availability requirement.
+        const existing = await findIdempotentEntryResult(
+          env,
+          principalId,
+          keyHash,
+          requestHash,
+          clerkUserId,
+        ).catch((lookupError: unknown) => {
+          if (lookupError instanceof AppError) throw lookupError;
+          return null;
+        });
+        if (existing) return existingResponse(existing);
+        if (
+          attempt + 1 < maxAttempts &&
+          (isUniqueConstraintError(error) || isDatabaseBusyError(error))
+        ) {
+          await waitForCreateRetry(attempt);
+          continue;
+        }
+      }
+      throw error;
+    }
+
+    if (result.status === "existing") {
+      const existing = await findIdempotentEntryResult(
+        env,
+        principalId,
+        keyHash!,
+        requestHash!,
+        clerkUserId,
+      );
+      if (!existing) {
+        throw new AppError(404, "not_found", "Entry not found.");
+      }
+      return existingResponse(existing);
+    }
+    if (result.status === "retry") {
+      if (attempt + 1 < maxAttempts) {
+        await waitForCreateRetry(attempt);
+        continue;
+      }
+      throw new AppError(503, "internal_error", "The create is still in progress. Try again.");
+    }
+
+    const entry = result.entry;
+    await publishEntryChange(
+      c.env,
+      realtimeOwnerId(clerkUserId, principalId),
+      entry,
+      "created",
+    );
+    return c.json(toEntryJson(entry, [], clerkUserId), 201);
+  }
+
+  throw new AppError(500, "internal_error", "Entry could not be created.");
 });
 
 entryRoutes.post("/:id/attachments", async (c) => {

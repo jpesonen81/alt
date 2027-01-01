@@ -29,6 +29,7 @@ import {
 } from "./lib/image";
 import { isComposerBackdropClick } from "./lib/composerDialog";
 import {
+  composerCreateIdempotencyKey,
   composerSaveIsCurrent,
   snapshotComposerSave,
   type ComposerSaveSnapshot,
@@ -470,6 +471,7 @@ export default function App() {
 
   const [saving, setSaving] = createSignal(false);
   let saveRequest = 0;
+  const createIdempotencyKeys = new Map<string, string>();
   const [saveError, setSaveError] = createSignal<string | null>(null);
   const [editingId, setEditingId] = createSignal<string | null>(null);
   const [feed, setFeed] = createSignal<Feed>("public");
@@ -628,6 +630,8 @@ export default function App() {
       clearEntries();
       setEditingId(null);
       saveRequest += 1;
+      createIdempotencyKeys.clear();
+      setPendingCreateId(null);
       setSaving(false);
       setComposerOpen(false);
       if (!identity) return;
@@ -861,18 +865,26 @@ export default function App() {
     const form = event.currentTarget as HTMLFormElement;
     if (!form.reportValidity() || saving()) return;
 
-    const snapshot = snapshotComposerSave({
-      requestId: ++saveRequest,
-      identity: sessionIdentity(),
-      entryId: null,
-      files: newImages(),
-    });
     const write = {
       title: newEntry.title.trim(),
       body: newEntry.body.trim(),
       mood: newEntry.mood.trim() || null,
       visibility: newEntry.visibility,
     };
+    const idempotencyKey = composerCreateIdempotencyKey(
+      createIdempotencyKeys,
+      write,
+      () =>
+        globalThis.crypto?.randomUUID?.() ??
+        `create-${Date.now()}-${Math.random().toString(36).slice(2)}`,
+    );
+    const snapshot = snapshotComposerSave({
+      requestId: ++saveRequest,
+      identity: sessionIdentity(),
+      entryId: null,
+      idempotencyKey,
+      files: newImages(),
+    });
     setSaving(true);
     setSaveError(null);
     setSaveNote(null);
@@ -881,7 +893,7 @@ export default function App() {
       let entryId = pendingCreateId();
       let visibility = write.visibility;
       if (!entryId) {
-        const created = await api().createEntry(write);
+        const created = await api().createEntry(write, idempotencyKey);
         entryId = created.id;
         visibility = created.visibility;
         if (saveIsCurrent(snapshot)) setPendingCreateId(entryId);
@@ -895,6 +907,7 @@ export default function App() {
       });
       if (!saveIsCurrent(snapshot)) return;
       setSaving(false);
+      createIdempotencyKeys.clear();
       setPendingCreateId(null);
       setNewEntry(() => ({ title: "", body: "", mood: "", visibility: "private" }));
       setNewImages([]);
@@ -961,6 +974,7 @@ export default function App() {
     cancelEdit();
     setSaveError(null);
     if (!pendingCreateId() && !newEntry.title && !newEntry.body && !newEntry.mood) {
+      createIdempotencyKeys.clear();
       setNewEntry((draft) => {
         draft.visibility = "private";
       });

@@ -80,7 +80,7 @@ describe("health routes", () => {
 describe("auth middleware", () => {
   beforeEach(() => {
     vi.mocked(withDb).mockReset();
-    vi.mocked(withDb).mockImplementation(async () => [] as never);
+    vi.mocked(withDb).mockImplementation(async () => ({ items: [], nextCursor: null }) as never);
   });
 
   it("rejects missing bearer token on /api/*", async () => {

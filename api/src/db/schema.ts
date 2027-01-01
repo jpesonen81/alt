@@ -74,10 +74,16 @@ export const entries = sqliteTable(
     publishedAt: text("published_at"),
     createdAt: text("created_at").notNull(),
     updatedAt: text("updated_at").notNull(),
+    idempotencyKeyHash: text("idempotency_key_hash"),
+    idempotencyRequestHash: text("idempotency_request_hash"),
   },
   (table) => [
     index("idx_entries_owner_created_at").on(table.ownerPrincipalId, sql`${table.createdAt} desc`),
     index("idx_entries_visibility_published_at").on(table.visibility, sql`${table.publishedAt} desc`),
+    uniqueIndex("idx_entries_owner_idempotency_key").on(
+      table.ownerPrincipalId,
+      table.idempotencyKeyHash,
+    ),
   ],
 );
 

@@ -1,4 +1,5 @@
 import { and, desc, eq, gt, isNotNull, isNull, lt, lte, notInArray, or, sql } from "drizzle-orm";
+import type { EntryCursor } from "../lib/entryCursor";
 import { MAX_ENTRY_LIST_LIMIT } from "../lib/entryLimits";
 import { isoTimestamp } from "../lib/ids";
 import type { LibSQLDatabase } from "drizzle-orm/libsql";
@@ -15,7 +16,12 @@ export type CreateEntryInput = Pick<
   NewEntry,
   "id" | "title" | "body" | "mood" | "createdAt" | "updatedAt"
 > &
-  Partial<Pick<NewEntry, "visibility" | "publishedAt">>;
+  Partial<
+    Pick<
+      NewEntry,
+      "visibility" | "publishedAt" | "idempotencyKeyHash" | "idempotencyRequestHash"
+    >
+  >;
 export type EntryPatch = Partial<Pick<Entry, "title" | "body" | "mood" | "visibility" | "publishedAt">> &
   Pick<Entry, "updatedAt">;
 
@@ -33,16 +39,27 @@ export function listEntriesForUser(
   db: EntryDatabase,
   ownerPrincipalId: string,
   limit: number,
+  cursor?: EntryCursor,
 ) {
-  if (!Number.isInteger(limit) || limit < 1 || limit > MAX_ENTRY_LIST_LIMIT) {
-    throw new RangeError(`limit must be an integer between 1 and ${MAX_ENTRY_LIST_LIMIT}.`);
+  if (!Number.isInteger(limit) || limit < 1 || limit > MAX_ENTRY_LIST_LIMIT + 1) {
+    throw new RangeError(`limit must be an integer between 1 and ${MAX_ENTRY_LIST_LIMIT + 1}.`);
+  }
+
+  const conditions = [eq(entries.ownerPrincipalId, ownerPrincipalId)];
+  if (cursor) {
+    conditions.push(
+      or(
+        lt(entries.createdAt, cursor.createdAt),
+        and(eq(entries.createdAt, cursor.createdAt), lt(entries.id, cursor.id)),
+      )!,
+    );
   }
 
   return db
     .select()
     .from(entries)
-    .where(eq(entries.ownerPrincipalId, ownerPrincipalId))
-    .orderBy(desc(entries.createdAt))
+    .where(and(...conditions))
+    .orderBy(desc(entries.createdAt), desc(entries.id))
     .limit(limit);
 }
 
@@ -63,6 +80,24 @@ export async function getEntryForUser(
     .select()
     .from(entries)
     .where(and(eq(entries.id, id), eq(entries.ownerPrincipalId, ownerPrincipalId)))
+    .limit(1);
+  return entry;
+}
+
+export async function getEntryForUserByIdempotencyKey(
+  db: Pick<EntryDatabase, "select">,
+  ownerPrincipalId: string,
+  keyHash: string,
+): Promise<Entry | undefined> {
+  const [entry] = await db
+    .select()
+    .from(entries)
+    .where(
+      and(
+        eq(entries.ownerPrincipalId, ownerPrincipalId),
+        eq(entries.idempotencyKeyHash, keyHash),
+      ),
+    )
     .limit(1);
   return entry;
 }
@@ -91,6 +126,26 @@ export async function createEntryForUser(
       ownerPrincipalId,
       visibility: input.visibility ?? "private",
       publishedAt: input.publishedAt ?? null,
+    })
+    .returning();
+  return entry;
+}
+
+export async function createEntryForUserIdempotent(
+  db: Pick<EntryDatabase, "insert">,
+  ownerPrincipalId: string,
+  input: CreateEntryInput & { idempotencyKeyHash: string; idempotencyRequestHash: string },
+): Promise<Entry | undefined> {
+  const [entry] = await db
+    .insert(entries)
+    .values({
+      ...input,
+      ownerPrincipalId,
+      visibility: input.visibility ?? "private",
+      publishedAt: input.publishedAt ?? null,
+    })
+    .onConflictDoNothing({
+      target: [entries.ownerPrincipalId, entries.idempotencyKeyHash],
     })
     .returning();
   return entry;

@@ -20,12 +20,14 @@ const PRINCIPALS_MIGRATION = "20261224161549_principals";
 const PAYLOAD_MIGRATION = "20261224162142_payload";
 const RELATIONSHIPS_MIGRATION = "20261224163040_relationships";
 const STREET_NAMES_MIGRATION = "20261224185132_street_names";
+const ENTRY_IDEMPOTENCY_MIGRATION = "20270101165323_entry_idempotency";
 const ALL_MIGRATIONS = [
   INIT_MIGRATION,
   PRINCIPALS_MIGRATION,
   PAYLOAD_MIGRATION,
   RELATIONSHIPS_MIGRATION,
   STREET_NAMES_MIGRATION,
+  ENTRY_IDEMPOTENCY_MIGRATION,
 ];
 
 const schemaSql = readFileSync(
@@ -106,6 +108,7 @@ describe("Turso migrations", () => {
       PAYLOAD_MIGRATION,
       RELATIONSHIPS_MIGRATION,
       STREET_NAMES_MIGRATION,
+      ENTRY_IDEMPOTENCY_MIGRATION,
     ]);
 
     const kept = await client.execute("SELECT id, title, body FROM entries");
@@ -125,6 +128,9 @@ describe("Turso migrations", () => {
     expect(Number(afterMigrate.rows[0]?.count)).toBe(1);
     const columns = await tableColumns(client, "entries");
     expect(columns).toContain("owner_principal_id");
+    expect(columns).toEqual(
+      expect.arrayContaining(["idempotency_key_hash", "idempotency_request_hash"]),
+    );
     expect(columns).not.toContain("clerk_user_id");
     const owners = await client.execute("SELECT id, kind FROM principals");
     expect(owners.rows).toEqual([expect.objectContaining({ id: "user_1", kind: "linked" })]);
@@ -339,7 +345,13 @@ describe("Turso migrations", () => {
 
     await expect(getMigrationStatus(client)).resolves.toMatchObject({
       applied: [INIT_MIGRATION],
-      pending: [PRINCIPALS_MIGRATION, PAYLOAD_MIGRATION, RELATIONSHIPS_MIGRATION, STREET_NAMES_MIGRATION],
+      pending: [
+        PRINCIPALS_MIGRATION,
+        PAYLOAD_MIGRATION,
+        RELATIONSHIPS_MIGRATION,
+        STREET_NAMES_MIGRATION,
+        ENTRY_IDEMPOTENCY_MIGRATION,
+      ],
     });
 
     await expect(migrateDatabase(client)).resolves.toMatchObject({
@@ -366,6 +378,9 @@ describe("Turso migrations", () => {
       }),
       expect.objectContaining({
         name: STREET_NAMES_MIGRATION,
+      }),
+      expect.objectContaining({
+        name: ENTRY_IDEMPOTENCY_MIGRATION,
       }),
     ]);
     const kept = await client.execute("SELECT COUNT(*) AS count FROM entries");
