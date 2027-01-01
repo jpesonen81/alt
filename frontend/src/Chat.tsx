@@ -90,7 +90,9 @@ export default function Chat(props: ChatProps) {
     const currentTarget = normalizedTarget();
     if (!currentTarget) return "Open the menu to choose a username or #channel. Messages are live only.";
     if (isChatChannel(currentTarget) && !confirmedChannels().includes(currentTarget)) {
-      return `Joining ${currentTarget}…`;
+      return desiredChannels().includes(currentTarget)
+        ? `Joining ${currentTarget}…`
+        : `Not joined to ${currentTarget}. Open the menu to join again.`;
     }
     return `No live messages in ${currentTarget} yet.`;
   });
@@ -101,6 +103,7 @@ export default function Chat(props: ChatProps) {
   let messageInput: HTMLInputElement | undefined;
   let targetInput: HTMLInputElement | undefined;
   let menuRoot: HTMLDivElement | undefined;
+  let menuButton: HTMLButtonElement | undefined;
 
   // Payload is transport-only. It is never used for membership, routing,
   // identity, authorization, or rendering in this component.
@@ -140,15 +143,11 @@ export default function Chat(props: ChatProps) {
     const target = frame.target;
     if (target) {
       setPendingChannels((current) => removeChannel(current, target));
-      if (frame.error === "channel_limit") {
-        setDesiredChannels((current) => removeChannel(current, target));
-        setConfirmedChannels((current) => removeChannel(current, target));
-        if (normalizedTarget() === target) {
-          setTarget(confirmedChannels().filter((channel) => channel !== target)[0] ?? "");
-        }
-      }
-      if (frame.error === "not_joined") {
-        setConfirmedChannels((current) => removeChannel(current, target));
+      setDesiredChannels((current) => removeChannel(current, target));
+      const remaining = removeChannel(confirmedChannels(), target);
+      setConfirmedChannels(remaining);
+      if (normalizedTarget() === target && frame.error === "channel_limit") {
+        setTarget(remaining[0] ?? "");
       }
     }
     setError(chatErrorMessage(frame.error, target));
@@ -249,9 +248,10 @@ export default function Chat(props: ChatProps) {
     },
   );
 
-  const closeMenu = () => {
+  const closeMenu = (restoreFocus = false) => {
     setMenuOpen(false);
     setMenuError(null);
+    if (restoreFocus) queueMicrotask(() => menuButton?.focus());
   };
 
   const openMenu = () => {
@@ -313,7 +313,7 @@ export default function Chat(props: ChatProps) {
   const onDocumentKeyDown = (event: KeyboardEvent) => {
     if (event.key === "Escape" && menuOpen()) {
       event.preventDefault();
-      closeMenu();
+      closeMenu(true);
     }
   };
 
@@ -381,6 +381,7 @@ export default function Chat(props: ChatProps) {
             </p>
           </Show>
           <button
+            ref={menuButton}
             class="chat-menu-button"
             type="button"
             aria-label={menuOpen() ? "Close chat menu" : "Open chat menu"}
