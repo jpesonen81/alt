@@ -113,6 +113,27 @@ describe("public feed and disposable registration clients", () => {
     }
   });
 
+  it("notifies on 401 only for authenticated requests", async () => {
+    const fetchMock = vi.fn(async () => new Response(JSON.stringify({
+      error: { code: "unauthorized", message: "Invalid token." },
+    }), { status: 401 }));
+    vi.stubGlobal("fetch", fetchMock);
+    try {
+      const onUnauthorized = vi.fn();
+      const client = createApiClient({
+        baseUrl: "https://api.example",
+        getToken: async () => "token_test",
+        onUnauthorized,
+      });
+      await expect(client.listPublicPosts()).rejects.toMatchObject({ code: "unauthorized" });
+      expect(onUnauthorized).not.toHaveBeenCalled();
+      await expect(client.listEntries()).rejects.toMatchObject({ code: "unauthorized" });
+      expect(onUnauthorized).toHaveBeenCalledTimes(1);
+    } finally {
+      vi.unstubAllGlobals();
+    }
+  });
+
   it("surfaces registration conflicts as ApiError", async () => {
     vi.stubGlobal("fetch", vi.fn(async () => new Response(JSON.stringify({
       error: { code: "conflict", message: "Username is already taken." },

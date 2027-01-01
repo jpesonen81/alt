@@ -164,6 +164,8 @@ export type ApiClientConfig = {
   baseUrl?: string;
   /** Returns a fresh Clerk or Worker disposable session token, or null when signed out. */
   getToken: () => Promise<string | null>;
+  /** Called when an authenticated request is rejected with 401. */
+  onUnauthorized?: () => void;
 };
 
 export type ListEntriesOptions = {
@@ -340,15 +342,27 @@ export function createApiClient(config: ApiClientConfig): ApiClient {
         body: options.json === undefined ? undefined : JSON.stringify(options.json),
         signal: AbortSignal.timeout(8_000),
       });
-    } catch {
+    } catch (error) {
       logFrontendWarning("api_network_error", { method, path });
-      throw new ApiError(0, "network_error", "Could not reach the API. Check your connection.");
+      const timedOut =
+        error instanceof DOMException && (error.name === "TimeoutError" || error.name === "AbortError");
+      throw new ApiError(
+        0,
+        "network_error",
+        timedOut
+          ? "The request timed out. Check your connection and try again."
+          : "Could not reach the API. Check your connection.",
+      );
     }
 
-    return parseResponse<T>(response, requestId);
+    return parseResponse<T>(response, requestId, options.auth !== false);
   }
 
-  async function parseResponse<T>(response: Response, requestId: string): Promise<T> {
+  async function parseResponse<T>(
+    response: Response,
+    requestId: string,
+    notifyUnauthorized = true,
+  ): Promise<T> {
 
     const responseRequestId = response.headers.get("x-request-id") ?? requestId;
 
@@ -378,6 +392,9 @@ export function createApiClient(config: ApiClientConfig): ApiClient {
           code,
           requestId: responseRequestId,
         });
+      }
+      if (response.status === 401 && notifyUnauthorized) {
+        config.onUnauthorized?.();
       }
       throw new ApiError(response.status, code, message, details, responseRequestId);
     }
@@ -413,13 +430,22 @@ export function createApiClient(config: ApiClientConfig): ApiClient {
         method,
         headers,
         body: options.body,
-        signal: options.timeoutMs === undefined ? undefined : AbortSignal.timeout(options.timeoutMs),
+        signal: AbortSignal.timeout(options.timeoutMs ?? 20_000),
       });
-    } catch {
-      throw new ApiError(0, "network_error", "Could not reach the API. Check your connection.");
+    } catch (error) {
+      logFrontendWarning("api_network_error", { method, path });
+      const timedOut =
+        error instanceof DOMException && (error.name === "TimeoutError" || error.name === "AbortError");
+      throw new ApiError(
+        0,
+        "network_error",
+        timedOut
+          ? "The request timed out. Check your connection and try again."
+          : "Could not reach the API. Check your connection.",
+      );
     }
     if (!response.ok) {
-      await parseResponse(response, requestId);
+      await parseResponse(response, requestId, options.auth !== false);
     }
     return response;
   }

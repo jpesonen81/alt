@@ -362,9 +362,29 @@ export default function App() {
     return (await clerk()?.session?.getToken()) ?? null;
   };
 
+  const handleUnauthorized = () => {
+    const guest = guestSession();
+    if (guest) {
+      clearGuestSession();
+      setGuestSession(null);
+      setStreetPassword("");
+      setRevealedCreds(null);
+      setGuestError("Your disposable session expired. Sign in again to continue.");
+      applyLocation("/sign-in", { replace: true, scroll: false });
+      return;
+    }
+    if (clerkUser()) {
+      setStatus("Your session expired. Sign in again.");
+    }
+  };
+
   const [api, setApi] = createSignal<ApiClient>(
     useRealApi
-      ? createApiClient({ baseUrl: apiBaseUrl, getToken: getSessionToken })
+      ? createApiClient({
+          baseUrl: apiBaseUrl,
+          getToken: getSessionToken,
+          onUnauthorized: handleUnauthorized,
+        })
       : createMockApiClient(),
   );
 
@@ -717,6 +737,7 @@ export default function App() {
             createApiClient({
               baseUrl: apiBaseUrl,
               getToken: getSessionToken,
+              onUnauthorized: handleUnauthorized,
             }),
           );
         }
