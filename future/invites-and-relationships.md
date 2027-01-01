@@ -11,7 +11,7 @@ The desired starting point is:
 - The invitee does not automatically receive the inviter's entries, attachments, contacts, or identity.
 - An invite may optionally represent a narrower relationship, such as permission to communicate with one specific inviter, rather than general friendship.
 
-No invite or relationship implementation currently exists.
+Invite redemption is still future. One-way friend grants, their HTTP routes, and the Own-feed UI are implemented; they use the existing `private`/`public` visibility values.
 
 ## Identity model
 
@@ -53,13 +53,13 @@ The current application has no query, memo, or reply system. Query permission, m
 
 ## v1 friend grants (chosen)
 
-v1 friendship is **asymmetric**. Putting someone on your list grants them read access to your `friends` posts. It does not subscribe you to theirs. They see your friends-only posts only if you listed them; you see theirs only if they listed you.
+v1 friendship is **asymmetric**. Putting someone on your list grants them read access to all of your non-public posts (`private`; there is no separate `friends` visibility). It does not subscribe you to theirs. They see your non-public posts only if you listed them; you see theirs only if they listed you.
 
 That is an allowlist of readers, not Facebook-style mutual friendship and not a follow graph. English "friend" implies reciprocity, so keep the product copy honest later; the database row is a one-way grant.
 
 ```text
-Alice lists Bob  ->  Bob may read Alice's friends-only posts
-Bob lists Alice  ->  Alice may read Bob's friends-only posts
+Alice lists Bob  ->  Bob may read Alice's non-public posts
+Bob lists Alice  ->  Alice may read Bob's non-public posts
 Either edge can exist without the other
 ```
 
@@ -82,9 +82,9 @@ CREATE INDEX idx_relationships_to_kind
   ON relationships (to_principal_id, kind);
 ```
 
-`idx_relationships_to_kind` is the feed index: posts where `visibility = 'friends'` and a `kind = 'friend'` row has `to_principal_id = me`. `kind` keeps later memo or invite-only grants off this index. Queries use the living `friend` grant and never get their own table. The query frame is sender principal id, target principal id, payload; see [`realtime-queries.md`](./realtime-queries.md).
+`idx_relationships_to_kind` is the feed index: the friend feed reads entries with `visibility != 'public'` when a `kind = 'friend'` row has `to_principal_id = me`. `kind` keeps later memo or invite-only grants off this index. Queries use the living `friend` grant and never get their own table. The query frame is sender principal id, target principal id, payload; see [`realtime-queries.md`](./realtime-queries.md).
 
-The empty `relationships` table is in `api/src/db/schema.ts` and [`turso/drizzle/20261224163040_relationships/`](../turso/drizzle/20261224163040_relationships/) so the graph is not jammed into `payload` later. No HTTP routes, no `visibility = 'friends'` on entries, and no UI yet. Entry writes still reject `friends`. Public post routes must keep ignoring any future friends-only rows.
+The `relationships` table is in `api/src/db/schema.ts` and [`turso/drizzle/20261224163040_relationships/`](../turso/drizzle/20261224163040_relationships/) and now backs the friend HTTP routes and Friends dialog. Entry writes still accept only `private` and `public`; there is no `visibility = 'friends'` value. Public post routes remain public-only, and friend reads require a living grant. Invite redemption is not implemented.
 
 How a grant is created: look up a **living** unique username, write owner ids only inside Turso. See [`accounts.md`](./accounts.md). Street death deletes grants in both directions, plus that user’s comments on other people’s posts, and frees the name; a later `bakaneko` is a different owner. Do not leave deleted-user stubs. Invites remain useful for first contact without a typed name. The frontend must not send or store owner ids on HTTP. Query frames are the exception (sender and target principal ids). Reject `from = to`. Mutual friendship, pending requests, and block lists stay later.
 
@@ -119,7 +119,7 @@ These concepts should remain separate:
 - **Identity linking** answers whether two authentication methods belong to the same person. It requires verified ownership and may merge sessions or recovery methods, but should not silently merge diaries.
 - **Social linking** answers whether two distinct principals may see or interact with each other's content. It does not merge their accounts or identities.
 
-For example, a future userA and userB could be distinct principals with a friendship relationship. userB could then see userA's friends-only posts without userA becoming public and without merging their accounts.
+For example, userA and userB can be distinct principals with a one-way friendship grant. userB can then see userA's non-public posts without userA becoming public or their accounts being merged.
 
 Anonymous users need a persistent internal identity and a verified claim flow if friendships or other relationships are expected to survive session loss.
 
@@ -131,10 +131,10 @@ Candidate visibility levels include:
 
 - `private`: owner only.
 - `inviter-only`: owner and a specifically authorized inviter relationship, if that grant is explicitly chosen.
-- `friends`: owner and principals they listed as `kind = 'friend'` grants (one-directional; not mutual).
+- `friends`: a candidate future visibility value, not used by the current friend grants. Current grants read all non-public entries instead.
 - `public`: the existing sanitized, unauthenticated public-post projection, plus optional `username` when the author opts in on that post (default off).
 
-Friend-only and inviter-only posts must not leak through public routes. Public `username` is the living handle, never an owner id. Friends-only responses may show username to granted readers.
+Any future friends-only or inviter-only posts must not leak through public routes. Current friend-granted reads are limited to non-public entries and never use public routes. Public `username` is the living handle, never an owner id. Friend-granted responses may show the living username to the granted reader.
 
 Possible relationship states to evaluate:
 
