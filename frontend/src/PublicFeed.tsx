@@ -5,7 +5,6 @@ import type { ApiClient, PublicPost } from "./lib/api";
 
 type Props = {
   api: ApiClient;
-  onOpen: (id: string) => void;
 };
 
 function formatDate(value: string): string {
@@ -141,9 +140,9 @@ export default function PublicFeed(props: Props) {
                     </Show>
                     <Show when={post.mood}><span class="entry-mood">{post.mood}</span></Show>
                   </div>
-                  <button class="link-button" type="button" onClick={() => props.onOpen(post.id)}>
+                  <a class="link-button" href={`/p/${encodeURIComponent(post.id)}`}>
                     Open post →
-                  </button>
+                  </a>
                 </div>
               </article>
             </li>

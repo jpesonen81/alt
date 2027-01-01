@@ -749,6 +749,34 @@ export default function App() {
     if (mobileNavOpen() && diaryNavRoot && !diaryNavRoot.contains(event.target)) {
       setMobileNavOpen(false);
     }
+    if (
+      event.defaultPrevented ||
+      event.button !== 0 ||
+      event.metaKey ||
+      event.ctrlKey ||
+      event.shiftKey ||
+      event.altKey ||
+      !(event.target instanceof Element)
+    ) {
+      return;
+    }
+    const anchor = event.target.closest("a[href]");
+    if (!(anchor instanceof HTMLAnchorElement) || anchor.target || anchor.hasAttribute("download")) {
+      return;
+    }
+    const url = new URL(anchor.href, window.location.href);
+    if (url.origin !== window.location.origin) return;
+    if (
+      url.pathname === window.location.pathname &&
+      url.search === window.location.search &&
+      url.hash
+    ) {
+      return;
+    }
+    event.preventDefault();
+    setAccountMenuOpen(false);
+    setMobileNavOpen(false);
+    applyLocation(`${url.pathname}${url.search}${url.hash}`);
   };
 
   const onDocumentKeyDown = (event: KeyboardEvent) => {
@@ -1602,7 +1630,6 @@ export default function App() {
             sessionKey={sessionIdentity()}
             localUsername={guestSession()?.username ?? account()?.username ?? null}
             getToken={getSessionToken}
-            onBack={() => navigate("/diary")}
           />
         </main>
       </Show>
@@ -1683,9 +1710,9 @@ export default function App() {
             fallback={
               <Show when={!signedIn()}>
                 <header class="site-header">
-                  <button class="wordmark link-button" type="button" onClick={() => navigate("/")}>
+                  <a class="wordmark link-button" href="/">
                     munjuttu
-                  </button>
+                  </a>
                   <div class="account-menu" ref={accountMenuRoot}>
                     <button
                       id="account-menu-button"
@@ -1716,23 +1743,23 @@ export default function App() {
                         role="menu"
                         onKeyDown={handleMenuKeyDown}
                       >
-                        <button type="button" role="menuitem" onClick={() => { setAccountMenuOpen(false); navigate("/"); }}>
+                        <a href="/" role="menuitem">
                           Public posts
-                        </button>
-                        <button type="button" role="menuitem" onClick={() => { setAccountMenuOpen(false); navigate("/chat"); }}>
+                        </a>
+                        <a href="/chat" role="menuitem">
                           Chat
-                        </button>
-                        <button type="button" role="menuitem" onClick={() => { setAccountMenuOpen(false); navigate("/sign-in"); }}>
+                        </a>
+                        <a href="/sign-in" role="menuitem">
                           Log in
-                        </button>
-                        <button type="button" role="menuitem" onClick={() => { setAccountMenuOpen(false); navigate("/sign-up"); }}>
+                        </a>
+                        <a href="/sign-up" role="menuitem">
                           Create account
-                        </button>
+                        </a>
                       </div>
                     </Show>
                   </div>
                 </header>
-                <PublicFeed api={api()} onOpen={(id) => navigate(`/p/${encodeURIComponent(id)}`)} />
+                <PublicFeed api={api()} />
                 <dialog
                   ref={authDialog}
                   class="auth-dialog"
@@ -1974,16 +2001,13 @@ export default function App() {
                     <MenuIcon />
                   </button>
                   <div id="diary-mobile-nav" class="diary-head-tools" onKeyDown={handleMenuKeyDown}>
-                    <button
+                    <a
                       class="link-button"
-                      type="button"
-                      onClick={() => {
-                        setMobileNavOpen(false);
-                        navigate("/chat");
-                      }}
+                      href="/chat"
+                      onClick={() => setMobileNavOpen(false)}
                     >
                       Chat
-                    </button>
+                    </a>
                     <Show when={diaryUnlocked()}>
                       <button
                         class="link-button"
@@ -2105,7 +2129,6 @@ export default function App() {
                   onEdit={startEdit}
                   onDelete={(entry) => void handleDelete(entry)}
                   onShare={(entry) => void copyShareLink(entry)}
-                  onOpen={(id) => navigate(`/p/${encodeURIComponent(id)}`)}
                 />
               </section>
               </Show>
@@ -2402,7 +2425,6 @@ export default function App() {
           api={api()}
           id={id()}
           refreshKey={postRefreshKey()}
-          onHome={() => navigate("/")}
         />
       )}
     </Show>

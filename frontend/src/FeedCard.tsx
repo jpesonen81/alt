@@ -12,7 +12,6 @@ type Props = {
   onEdit: (entry: Entry) => void;
   onDelete: (entry: Entry) => void;
   onShare: (entry: Entry) => void;
-  onOpen: (id: string) => void;
 };
 
 function formatDate(value: string): string {
@@ -28,7 +27,6 @@ function EntryCard(props: {
   onEdit: (entry: Entry) => void;
   onDelete: (entry: Entry) => void;
   onShare: (entry: Entry) => void;
-  onOpen: (id: string) => void;
 }) {
   return (
     <>
@@ -64,13 +62,9 @@ function EntryCard(props: {
             <button class="link-button" type="button" onClick={() => props.onShare(props.entry)}>
               Share
             </button>
-            <button
-              class="link-button"
-              type="button"
-              onClick={() => props.onOpen(props.entry.id)}
-            >
+            <a class="link-button" href={`/p/${encodeURIComponent(props.entry.id)}`}>
               View
-            </button>
+            </a>
           </Show>
           <Show when={!props.entry.authorUsername}>
             <button
@@ -95,7 +89,7 @@ function EntryCard(props: {
   );
 }
 
-function PublicCard(props: { post: PublicPost; api: ApiClient; onOpen: (id: string) => void }) {
+function PublicCard(props: { post: PublicPost; api: ApiClient }) {
   return (
     <>
       <div class="entry-item-head">
@@ -121,9 +115,9 @@ function PublicCard(props: { post: PublicPost; api: ApiClient; onOpen: (id: stri
             <span class="entry-mood">{props.post.mood}</span>
           </Show>
         </div>
-        <button class="link-button" type="button" onClick={() => props.onOpen(props.post.id)}>
+        <a class="link-button" href={`/p/${encodeURIComponent(props.post.id)}`}>
           Open post →
-        </button>
+        </a>
       </div>
     </>
   );
@@ -147,12 +141,11 @@ export default function FeedCard(props: Props) {
               onEdit={props.onEdit}
               onDelete={props.onDelete}
               onShare={props.onShare}
-              onOpen={props.onOpen}
             />
           )}
         </Match>
         <Match when={post()}>
-          {(post) => <PublicCard post={post()} api={props.api} onOpen={props.onOpen} />}
+          {(post) => <PublicCard post={post()} api={props.api} />}
         </Match>
       </Switch>
     </article>

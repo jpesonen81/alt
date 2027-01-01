@@ -31,7 +31,6 @@ type ChatProps = {
   sessionKey: string | null;
   localUsername: string | null;
   getToken: () => Promise<string | null>;
-  onBack: () => void;
 };
 
 function statusLabel(status: RealtimeStatus): string {
@@ -397,16 +396,9 @@ export default function Chat(props: ChatProps) {
           </button>
           <Show when={menuOpen()}>
             <div id="chat-menu-panel" class="chat-menu-panel">
-              <button
-                class="chat-menu-item"
-                type="button"
-                onClick={() => {
-                  closeMenu();
-                  props.onBack();
-                }}
-              >
+              <a class="chat-menu-item" href="/diary">
                 Diary
-              </button>
+              </a>
               <Show when={props.enabled}>
                 <Show when={desiredChannels().length > 0}>
                   <div class="chat-channel-list" aria-label="Your channels">

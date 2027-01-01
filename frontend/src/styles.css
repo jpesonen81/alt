@@ -1069,7 +1069,10 @@ a:hover {
   box-shadow: var(--shadow-3);
 }
 
-.account-menu-items button {
+.account-menu-items button,
+.account-menu-items a {
+  display: flex;
+  align-items: center;
   min-height: var(--size-8);
   padding-inline: var(--size-3);
   border: 0;
@@ -1081,7 +1084,9 @@ a:hover {
 }
 
 .account-menu-items button:hover,
-.account-menu-items button:focus-visible {
+.account-menu-items button:focus-visible,
+.account-menu-items a:hover,
+.account-menu-items a:focus-visible {
   background: var(--pink-tint);
   color: var(--brown-dark);
 }
@@ -1332,6 +1337,8 @@ a:hover {
 }
 
 .chat-menu-item {
+  display: flex;
+  align-items: center;
   min-height: var(--size-8);
   padding-inline: var(--size-3);
   border: 0;

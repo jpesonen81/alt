@@ -7,7 +7,6 @@ type Props = {
   api: ApiClient;
   id: string;
   refreshKey?: number;
-  onHome: () => void;
 };
 
 const DEFAULT_TITLE = "munjuttu — your private diary";
@@ -131,9 +130,9 @@ export default function PublicPostView(props: Props) {
           </p>
         </Show>
 
-        <button class="link-button back-link" type="button" onClick={props.onHome}>
+        <a class="link-button back-link" href="/">
           ← Back to Munjuttu
-        </button>
+        </a>
       </section>
 
       <footer class="page-footer">

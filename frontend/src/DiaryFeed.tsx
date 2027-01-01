@@ -28,7 +28,6 @@ type Props = {
   onEdit: (entry: Entry) => void;
   onDelete: (entry: Entry) => void;
   onShare: (entry: Entry) => void;
-  onOpen: (id: string) => void;
 };
 
 function publicErrorMessage(error: unknown): string {
@@ -245,7 +244,6 @@ export default function DiaryFeed(props: Props) {
                     onEdit={props.onEdit}
                     onDelete={props.onDelete}
                     onShare={props.onShare}
-                    onOpen={props.onOpen}
                   />
                 </li>
               )}
