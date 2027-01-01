@@ -106,14 +106,6 @@ export type PublicPostListResponse = {
   nextCursor: string | null;
 };
 
-export type HealthResponse = {
-  status: string;
-  ready?: boolean;
-  service?: string;
-  now?: string;
-  checks?: Record<string, unknown>;
-};
-
 export type CreateEntryInput = {
   title: string;
   body: string;
@@ -200,8 +192,6 @@ export type AccountProfile = {
 };
 
 export type ApiClient = {
-  healthLive: () => Promise<HealthResponse>;
-  healthReady: () => Promise<HealthResponse>;
   createDisposableRandomSession: () => Promise<DisposableRandomSession>;
   loginDisposableSession: (username: string, password: string) => Promise<GuestSession>;
   registerDisposableSession: (username: string, password: string) => Promise<DisposableRegistration>;
@@ -210,12 +200,10 @@ export type ApiClient = {
   revokeCurrentSession: (token?: string) => Promise<void>;
   exportDiary: () => Promise<Blob>;
   listEntries: (options?: ListEntriesOptions) => Promise<EntryListResponse>;
-  getEntry: (id: string) => Promise<Entry>;
   listFriends: () => Promise<FriendListResponse>;
   grantFriend: (username: string) => Promise<FriendPrincipal>;
   revokeFriend: (username: string) => Promise<void>;
   listFriendEntries: (options?: ListEntriesOptions) => Promise<EntryListResponse>;
-  getFriendEntry: (id: string) => Promise<Entry>;
   getFriendAttachmentObjectUrl: (entryId: string, attachmentId: string) => Promise<string>;
   listPublicPosts: (options?: ListEntriesOptions) => Promise<PublicPostListResponse>;
   getPublicPost: (id: string) => Promise<PublicPost>;
@@ -451,8 +439,6 @@ export function createApiClient(config: ApiClientConfig): ApiClient {
   }
 
   return {
-    healthLive: () => request<HealthResponse>("GET", "/health/live", { auth: false }),
-    healthReady: () => request<HealthResponse>("GET", "/health/ready", { auth: false }),
     createDisposableRandomSession: () =>
       request<DisposableRandomSession>("POST", "/api/sessions/disposable/random", { auth: false }),
     loginDisposableSession: (username, password) =>
@@ -502,9 +488,6 @@ export function createApiClient(config: ApiClientConfig): ApiClient {
       return { items: data.items.map(toEntry), nextCursor: data.nextCursor };
     },
 
-    getEntry: async (id) =>
-      toEntry(await request<WorkerEntry>("GET", `/api/entries/${encodeURIComponent(id)}`)),
-
     listFriends: () => request<FriendListResponse>("GET", "/api/friends"),
     grantFriend: (username) =>
       request<FriendPrincipal>("PUT", `/api/friends/grants/${encodeURIComponent(username)}`),
@@ -522,9 +505,6 @@ export function createApiClient(config: ApiClientConfig): ApiClient {
       );
       return { items: data.items.map(toEntry), nextCursor: data.nextCursor };
     },
-
-    getFriendEntry: async (id) =>
-      toEntry(await request<WorkerEntry>("GET", `/api/friends/entries/${encodeURIComponent(id)}`)),
 
     getFriendAttachmentObjectUrl: async (entryId, attachmentId) => {
       const response = await authorizedFetch(

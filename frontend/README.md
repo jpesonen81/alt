@@ -121,7 +121,7 @@ type PublicPostListResponse = {
 
 Protected calls send `Authorization: Bearer <Clerk session token or disposable session token>`. Health checks, public post reads, and disposable session create/login/registration are unauthenticated. Request headers stay inside the Worker CORS allowlist: `Authorization`, `Content-Type`, `Idempotency-Key`, `X-Request-Id`. `POST /api/entries` sends a UUID `Idempotency-Key`; the composer keeps that key stable across retries of the same create fields.
 
-Client routes:
+Worker routes (the client wraps the subset the UI needs; health and single-entry reads stay API-only):
 
 - `GET /health/live`, `GET /health/ready`
 - `POST /api/sessions/disposable/random` (unauthenticated Generate at random)

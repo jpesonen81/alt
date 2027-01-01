@@ -18,7 +18,6 @@ import type {
   Entry,
   EntryAttachment,
   EntryListResponse,
-  HealthResponse,
   ListEntriesOptions,
   PatchEntryInput,
   PublicPost,
@@ -504,16 +503,6 @@ export function createMockApiClient(options: MockApiOptions = {}): MockApiClient
   }
 
   const client: MockApiClient = {
-    healthLive: async () => {
-      await wait();
-      return { status: "ok", service: "munjuttu-frontend-mock", now: nowIso() };
-    },
-
-    healthReady: async () => {
-      await wait();
-      return { status: "ok", ready: true, service: "munjuttu-frontend-mock", now: nowIso() };
-    },
-
     createDisposableRandomSession: async () => {
       await wait();
       return await mintDisposableSession();
@@ -645,17 +634,6 @@ export function createMockApiClient(options: MockApiOptions = {}): MockApiClient
       return { items: page, nextCursor: next };
     },
 
-    getEntry: async (id) => {
-      await wait();
-      if (isExpiredDisposableAccount()) {
-        burnMockDisposable();
-        throw new ApiError(401, "unauthorized", "Invalid or expired authentication token.");
-      }
-      const entry = findEntry(id);
-      if (!entry) throw new ApiError(404, "not_found", "Entry not found.");
-      return entry;
-    },
-
     listFriends: async () => {
       await wait();
       if (isExpiredDisposableAccount()) {
@@ -712,17 +690,6 @@ export function createMockApiClient(options: MockApiOptions = {}): MockApiClient
       const page = sorted.slice(start, start + limit);
       const next = start + limit < sorted.length ? String(start + limit) : null;
       return { items: page, nextCursor: next };
-    },
-
-    getFriendEntry: async (id) => {
-      await wait();
-      if (isExpiredDisposableAccount()) {
-        burnMockDisposable();
-        throw new ApiError(401, "unauthorized", "Invalid or expired authentication token.");
-      }
-      const entry = friendEntries.find((item) => item.id === id && canReadFriendEntry(item));
-      if (!entry) throw new ApiError(404, "not_found", "Entry not found.");
-      return entry;
     },
 
     getFriendAttachmentObjectUrl: async (entryId, attachmentId) => {
