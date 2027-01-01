@@ -713,57 +713,85 @@ export default function App() {
     };
   });
 
+  let startClerk: (() => void) | undefined;
+
   onSettled(() => {
     if (!publishableKey) return;
+    let cancelled = false;
+    let started = false;
+    let idleHandle: number | undefined;
+    let timeoutHandle: number | undefined;
 
-    void (async () => {
-      try {
-        const encodedDomain = publishableKey.split("_")[2];
-        if (!encodedDomain) {
-          throw new Error("The Clerk publishable key is malformed.");
+    const begin = () => {
+      if (started || cancelled) return;
+      started = true;
+      void (async () => {
+        try {
+          const encodedDomain = publishableKey.split("_")[2];
+          if (!encodedDomain) {
+            throw new Error("The Clerk publishable key is malformed.");
+          }
+
+          const clerkDomain = atob(encodedDomain).slice(0, -1);
+          await loadClerkUI(clerkDomain);
+          if (cancelled) return;
+          if (!window.__internal_ClerkUICtor) {
+            throw new Error("The Clerk UI bundle loaded without its component constructor.");
+          }
+
+          const { Clerk } = await import("@clerk/clerk-js");
+          if (cancelled) return;
+          const instance = new Clerk(publishableKey);
+          const loadOptions = {
+            appearance: clerkAppearance,
+            ui: { ClerkUI: window.__internal_ClerkUICtor },
+            ...clerkRedirectOptions(route().kind === "chat" ? "/chat" : "/"),
+            routerPush: (to: string) => applyLocation(to, { scroll: false }),
+            routerReplace: (to: string) => applyLocation(to, { replace: true, scroll: false }),
+          };
+          await instance.load(loadOptions);
+          if (cancelled) return;
+          setClerk(instance);
+          if (useRealApi) {
+            setApi(
+              createApiClient({
+                baseUrl: apiBaseUrl,
+                getToken: getSessionToken,
+                onUnauthorized: handleUnauthorized,
+              }),
+            );
+          }
+          setClerkUser(instance.user ?? null);
+          setClerkError(null);
+
+          unsubscribe = instance.addListener?.(({ user }) => {
+            setClerkUser(user ?? null);
+          });
+        } catch (error) {
+          if (cancelled) return;
+          const message = error instanceof Error ? error.message : "Clerk could not be initialized.";
+          setClerkError(message);
+        } finally {
+          if (!cancelled) setClerkLoading(false);
         }
+      })();
+    };
 
-        const clerkDomain = atob(encodedDomain).slice(0, -1);
-        await loadClerkUI(clerkDomain);
-        if (!window.__internal_ClerkUICtor) {
-          throw new Error("The Clerk UI bundle loaded without its component constructor.");
-        }
-
-        const { Clerk } = await import("@clerk/clerk-js");
-        const instance = new Clerk(publishableKey);
-        const loadOptions = {
-          appearance: clerkAppearance,
-          ui: { ClerkUI: window.__internal_ClerkUICtor },
-          ...clerkRedirectOptions(route().kind === "chat" ? "/chat" : "/"),
-          routerPush: (to: string) => applyLocation(to, { scroll: false }),
-          routerReplace: (to: string) => applyLocation(to, { replace: true, scroll: false }),
-        };
-        await instance.load(loadOptions);
-        setClerk(instance);
-        if (useRealApi) {
-          setApi(
-            createApiClient({
-              baseUrl: apiBaseUrl,
-              getToken: getSessionToken,
-              onUnauthorized: handleUnauthorized,
-            }),
-          );
-        }
-        setClerkUser(instance.user ?? null);
-        setClerkError(null);
-
-        unsubscribe = instance.addListener?.(({ user }) => {
-          setClerkUser(user ?? null);
-        });
-      } catch (error) {
-        const message = error instanceof Error ? error.message : "Clerk could not be initialized.";
-        setClerkError(message);
-      } finally {
-        setClerkLoading(false);
-      }
-    })();
+    startClerk = begin;
+    const needsClerkNow = route().kind !== "home" || authDialogOpen();
+    if (needsClerkNow) {
+      begin();
+    } else if (typeof window.requestIdleCallback === "function") {
+      idleHandle = window.requestIdleCallback(() => begin(), { timeout: 2000 });
+    } else {
+      timeoutHandle = window.setTimeout(begin, 1200);
+    }
 
     return () => {
+      cancelled = true;
+      startClerk = undefined;
+      if (idleHandle !== undefined) window.cancelIdleCallback(idleHandle);
+      if (timeoutHandle !== undefined) window.clearTimeout(timeoutHandle);
       unsubscribe?.();
       const instance = clerk();
       if (signInMount && clerkMounted === "sign-in" && instance?.unmountSignIn) {
@@ -774,6 +802,13 @@ export default function App() {
       }
     };
   });
+
+  createEffect(
+    () => ({ kind: route().kind, dialogOpen: authDialogOpen() }),
+    ({ kind, dialogOpen }) => {
+      if (kind !== "home" || dialogOpen) startClerk?.();
+    },
+  );
 
   createEffect(
     () => [sessionIdentity(), api()] as const,
