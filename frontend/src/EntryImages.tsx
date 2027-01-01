@@ -1,4 +1,4 @@
-import { For, Show, createEffect, createMemo, createSignal } from "solid-js";
+import { For, Show, createEffect, createMemo, createSignal, onSettled } from "solid-js";
 import type { ApiClient } from "./lib/api";
 
 type Props = {
@@ -83,24 +83,54 @@ function releaseObjectUrl(key: string): void {
 
 export default function EntryImages(props: Props) {
   const [sources, setSources] = createSignal<string[]>([]);
+  const [finished, setFinished] = createSignal(false);
+  const [loadRequested, setLoadRequested] = createSignal(false);
+  let root: HTMLDivElement | undefined;
   const idsKey = createMemo(
     () => [...new Set(props.attachments.map((item) => item.id))].join("\u0000"),
   );
 
+  onSettled(() => {
+    if (typeof IntersectionObserver === "undefined" || !root) {
+      setLoadRequested(true);
+      return;
+    }
+    const target = root;
+    const observer = new IntersectionObserver(
+      (entries) => {
+        if (!entries.some((entry) => entry.isIntersecting)) return;
+        setLoadRequested(true);
+        observer.disconnect();
+      },
+      { rootMargin: "300px 0px" },
+    );
+    observer.observe(target);
+    return () => observer.disconnect();
+  });
+
   createEffect(
     () => ({
+      load: loadRequested(),
       api: props.api,
       entryId: props.entryId,
       idsKey: idsKey(),
       kind: props.kind,
       identity: props.identity ?? "",
     }),
-    ({ api, entryId, idsKey, kind, identity }) => {
+    ({ load, api, entryId, idsKey, kind, identity }) => {
+      const uniqueIds = idsKey ? idsKey.split("\u0000") : [];
+      if (!load || uniqueIds.length === 0) {
+        if (uniqueIds.length === 0) {
+          setSources([]);
+          setFinished(true);
+        }
+        return;
+      }
       let cancelled = false;
       const acquiredKeys = new Map<string, string>();
       const publicBlobUrls = new Set<string>();
-      const uniqueIds = idsKey ? idsKey.split("\u0000") : [];
       setSources([]);
+      setFinished(false);
 
       const now = Date.now();
       pruneExpiredObjectUrls(now);
@@ -151,6 +181,7 @@ export default function EntryImages(props: Props) {
         const loaded = await Promise.all(uniqueIds.map((id) => loadOne(id)));
         if (cancelled) return;
         setSources(loaded.filter((src): src is string => Boolean(src)));
+        setFinished(true);
       })();
 
       return () => {
@@ -164,21 +195,32 @@ export default function EntryImages(props: Props) {
   );
 
   return (
-    <Show when={sources().length > 0}>
-      <ul class="entry-images">
-        <For each={sources()}>
-          {(src, index) => (
-            <li>
-              <img
-                src={src}
-                alt={`${props.alt} image ${index() + 1}`}
-                loading="lazy"
-                decoding="async"
-              />
-            </li>
-          )}
-        </For>
-      </ul>
+    <Show when={idsKey()}>
+      <div ref={root} class="entry-images-shell">
+        <Show
+          when={sources().length > 0}
+          fallback={
+            <Show when={!finished()}>
+              <div class="entry-images-placeholder" aria-hidden="true" />
+            </Show>
+          }
+        >
+          <ul class="entry-images">
+            <For each={sources()}>
+              {(src, index) => (
+                <li>
+                  <img
+                    src={src}
+                    alt={`${props.alt} image ${index() + 1}`}
+                    loading="lazy"
+                    decoding="async"
+                  />
+                </li>
+              )}
+            </For>
+          </ul>
+        </Show>
+      </div>
     </Show>
   );
 }

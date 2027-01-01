@@ -933,6 +933,17 @@ a:hover {
   white-space: nowrap;
 }
 
+.entry-images-shell {
+  min-width: 0;
+}
+
+.entry-images-placeholder {
+  min-height: var(--size-10);
+  margin-top: var(--size-3);
+  border-radius: var(--radius-2);
+  background: var(--purple-tint);
+}
+
 .entry-images {
   display: grid;
   grid-template-columns: repeat(auto-fill, minmax(var(--size-12), 1fr));
