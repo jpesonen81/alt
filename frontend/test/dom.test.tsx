@@ -6,7 +6,7 @@ import FeedCard from "../src/FeedCard";
 import PublicFeed from "../src/PublicFeed";
 import PublicPostView from "../src/PublicPostView";
 import DiaryFeed from "../src/DiaryFeed";
-import type { Entry } from "../src/lib/api";
+import type { Entry, PublicPost, PublicPostListResponse } from "../src/lib/api";
 import { createMockApiClient } from "../src/lib/mockApi";
 
 let dispose: (() => void) | undefined;
@@ -29,6 +29,55 @@ async function waitFor(check: () => boolean, timeout = 1000): Promise<void> {
     }
     await new Promise((resolve) => setTimeout(resolve, 5));
   }
+}
+
+function publicPost(id: string, title: string, publishedAt: string): PublicPost {
+  return {
+    id,
+    title,
+    body: title,
+    mood: null,
+    published_at: publishedAt,
+    attachments: [],
+  };
+}
+
+function renderDiaryFeed(
+  api: ReturnType<typeof createMockApiClient>,
+  patch: () => { id: string; generation: number } | null,
+) {
+  const root = document.createElement("div");
+  document.body.append(root);
+  dispose = render(
+    () => (
+      <DiaryFeed
+        api={api}
+        feed="public"
+        identity="bob"
+        entries={[]}
+        entriesLoading={false}
+        entriesLoadingMore={false}
+        entriesError={null}
+        entryNextCursor={null}
+        onLoadMoreEntries={() => {}}
+        friendEntries={[]}
+        friendEntriesLoading={false}
+        friendEntriesLoadingMore={false}
+        friendEntriesError={null}
+        friendNextCursor={null}
+        onLoadMoreFriends={() => {}}
+        refreshKey={0}
+        publicPostPatch={patch()}
+        saving={false}
+        deletingIds={[]}
+        onEdit={() => {}}
+        onDelete={() => {}}
+        onShare={() => {}}
+      />
+    ),
+    root,
+  );
+  return root;
 }
 
 describe("DOM components in mock mode", () => {
@@ -131,37 +180,7 @@ describe("DOM components in mock mode", () => {
     api.reset();
     await api.registerDisposableSession("bob", "pw");
     const [patch, setPatch] = createSignal<{ id: string; generation: number } | null>(null);
-    const root = document.createElement("div");
-    document.body.append(root);
-    dispose = render(
-      () => (
-        <DiaryFeed
-          api={api}
-          feed="public"
-          identity="bob"
-          entries={[]}
-          entriesLoading={false}
-          entriesLoadingMore={false}
-          entriesError={null}
-          entryNextCursor={null}
-          onLoadMoreEntries={() => {}}
-          friendEntries={[]}
-          friendEntriesLoading={false}
-          friendEntriesLoadingMore={false}
-          friendEntriesError={null}
-          friendNextCursor={null}
-          onLoadMoreFriends={() => {}}
-          refreshKey={0}
-          publicPostPatch={patch()}
-          saving={false}
-          deletingIds={[]}
-          onEdit={() => {}}
-          onDelete={() => {}}
-          onShare={() => {}}
-        />
-      ),
-      root,
-    );
+    const root = renderDiaryFeed(api, patch);
 
     await waitFor(() => root.textContent?.includes("No public posts yet") ?? false);
     const created = await api.createEntry({
@@ -171,5 +190,47 @@ describe("DOM components in mock mode", () => {
     });
     setPatch({ id: created.id, generation: 1 });
     await waitFor(() => root.textContent?.includes("Newly public") ?? false);
+  });
+
+  it("keeps a patched post when an earlier collection request finishes", async () => {
+    const api = createMockApiClient({ latencyMs: 0, seed: false, storageKey: "dom-public-race" });
+    api.reset();
+    await api.registerDisposableSession("bob", "pw");
+    let resolveList!: (value: PublicPostListResponse) => void;
+    const pending = new Promise<PublicPostListResponse>((resolve) => {
+      resolveList = resolve;
+    });
+    vi.spyOn(api, "listPublicPosts").mockReturnValue(pending);
+    const [patch, setPatch] = createSignal<{ id: string; generation: number } | null>(null);
+    const root = renderDiaryFeed(api, patch);
+
+    const created = await api.createEntry({
+      title: "Newly public",
+      body: "Survives the collection response",
+      visibility: "public",
+    });
+    setPatch({ id: created.id, generation: 1 });
+    await waitFor(() => root.textContent?.includes("Newly public") ?? false);
+    resolveList({ items: [], nextCursor: null });
+    await waitFor(() => !root.textContent?.includes("Loading posts") ?? false);
+    expect(root.textContent).toContain("Newly public");
+  });
+
+  it("does not insert an older post beyond the loaded cursor", async () => {
+    const api = createMockApiClient({ latencyMs: 0, seed: false, storageKey: "dom-public-cursor" });
+    api.reset();
+    await api.registerDisposableSession("bob", "pw");
+    const loaded = publicPost("loaded", "Loaded", "2026-01-02T00:00:00.000Z");
+    vi.spyOn(api, "listPublicPosts").mockResolvedValue({ items: [loaded], nextCursor: "next" });
+    const older = publicPost("older", "Older unloaded", "2025-01-01T00:00:00.000Z");
+    const getPost = vi.spyOn(api, "getPublicPost").mockResolvedValue(older);
+    const [patch, setPatch] = createSignal<{ id: string; generation: number } | null>(null);
+    const root = renderDiaryFeed(api, patch);
+
+    await waitFor(() => root.textContent?.includes("Loaded") ?? false);
+    setPatch({ id: "older", generation: 1 });
+    await waitFor(() => getPost.mock.calls.length === 1);
+    await new Promise((resolve) => setTimeout(resolve, 20));
+    expect(root.textContent).not.toContain("Older unloaded");
   });
 });

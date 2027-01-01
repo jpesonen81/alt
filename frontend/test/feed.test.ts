@@ -75,4 +75,11 @@ describe("signed-in diary feed", () => {
     expect(second.map(feedItemId)).toEqual(first.map(feedItemId));
     expect(second[0]?.kind === "entry" && second[0].entry.title).toBe("changed");
   });
+
+  it("places a prioritized new post by date without moving shown rows", () => {
+    const first = makeSignedInFeedItems([], [post("a")], () => 0);
+    const newer = { ...post("new"), published_at: "2026-01-02T00:00:00.000Z" };
+    const second = makeSignedInFeedItems([], [newer, post("a")], () => 0, first, ["new"]);
+    expect(second.map(feedItemId)).toEqual(["new", "a"]);
+  });
 });

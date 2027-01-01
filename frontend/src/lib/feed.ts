@@ -19,6 +19,11 @@ export function feedItemId(item: FeedItem): string {
   return item.kind === "entry" ? item.entry.id : item.post.id;
 }
 
+/** Sort public posts newest first, with id as the deterministic tie-breaker. */
+export function comparePublicPosts(left: PublicPost, right: PublicPost): number {
+  return right.published_at.localeCompare(left.published_at) || right.id.localeCompare(left.id);
+}
+
 /** Remove repeated entry rows by id while keeping the first occurrence in order. */
 export function dedupeEntriesById(entries: Entry[]): Entry[] {
   const seen = new Set<string>();
@@ -59,6 +64,7 @@ export function makeSignedInFeedItems(
   posts: PublicPost[],
   random: () => number = Math.random,
   previous: FeedItem[] = [],
+  priorityPostIds: readonly string[] = [],
 ): FeedItem[] {
   const uniqueEntries = dedupeEntriesById(entries);
   const ownIds = new Set(uniqueEntries.map((entry) => entry.id));
@@ -83,12 +89,29 @@ export function makeSignedInFeedItems(
     seen.add(post.id);
   }
 
-  const items: FeedItem[] = [
-    ...kept,
-    ...posts
-      .filter((post) => !ownIds.has(post.id) && !seen.has(post.id))
+  const unseenPosts = posts.filter((post) => !ownIds.has(post.id) && !seen.has(post.id));
+  const priority = new Set(priorityPostIds);
+  const priorityPosts = unseenPosts.filter((post) => priority.has(post.id));
+  const items: FeedItem[] = [...kept];
+  if (priorityPosts.length > 0) {
+    if (!items.some((item) => item.kind === "post")) {
+      items.unshift(...priorityPosts.map((post) => ({ kind: "post" as const, post })));
+    } else {
+      for (const post of priorityPosts) {
+        const item: FeedItem = { kind: "post", post };
+        const index = items.findIndex((existing) =>
+          existing.kind === "post" && comparePublicPosts(post, existing.post) < 0,
+        );
+        if (index >= 0) items.splice(index, 0, item);
+        else items.push(item);
+      }
+    }
+  }
+  items.push(
+    ...unseenPosts
+      .filter((post) => !priority.has(post.id))
       .map((post) => ({ kind: "post" as const, post })),
-  ];
+  );
 
   for (const entry of shuffled(uniqueEntries.filter((entry) => !seen.has(entry.id)), random)) {
     const index = Math.max(0, Math.min(items.length, Math.floor(random() * (items.length + 1))));

@@ -2,7 +2,13 @@ import { For, Match, Show, Switch, createEffect, createMemo, createSignal } from
 import FeedCard from "./FeedCard";
 import { ApiError } from "./lib/api";
 import type { ApiClient, Entry, PublicPost } from "./lib/api";
-import { feedItemId, makeOwnFeedItems, makeSignedInFeedItems, type FeedItem } from "./lib/feed";
+import {
+  comparePublicPosts,
+  feedItemId,
+  makeOwnFeedItems,
+  makeSignedInFeedItems,
+  type FeedItem,
+} from "./lib/feed";
 
 type Feed = "own" | "public";
 
@@ -31,6 +37,12 @@ type Props = {
   onShare: (entry: Entry) => void;
 };
 
+type PatchedPublicPost = {
+  post: PublicPost | null;
+  version: number;
+  insert: boolean;
+};
+
 function publicErrorMessage(error: unknown): string {
   if (error instanceof ApiError) {
     if (error.code === "network_error") return "Could not reach the public feed. Check your connection.";
@@ -55,6 +67,27 @@ export default function DiaryFeed(props: Props) {
   let request = 0;
   let resetLayout = true;
   let previousItems: FeedItem[] = [];
+  let patchVersion = 0;
+  const patchedPosts = new Map<string, PatchedPublicPost>();
+  const prioritizedPostIds = new Set<string>();
+
+  const mergePatchedPosts = (items: PublicPost[], requestPatchVersion: number) => {
+    const byId = new Map(items.map((post) => [post.id, post]));
+    for (const [id, patch] of patchedPosts) {
+      if (patch.version <= requestPatchVersion) continue;
+      if (!patch.post) {
+        byId.delete(id);
+      } else if (byId.has(id) || patch.insert) {
+        byId.set(id, patch.post);
+      }
+    }
+    return [...byId.values()].sort(comparePublicPosts);
+  };
+
+  const shouldInsertPublicPost = (post: PublicPost, current: PublicPost[], cursor: string | null) => {
+    if (cursor === null || current.length === 0) return true;
+    return comparePublicPosts(post, current[current.length - 1]!) <= 0;
+  };
 
   const fillLivingPage = async (
     client: ApiClient,
@@ -82,13 +115,15 @@ export default function DiaryFeed(props: Props) {
 
   const loadFirst = async (client: ApiClient) => {
     const requestId = ++request;
+    const requestPatchVersion = patchVersion;
+    prioritizedPostIds.clear();
     setPublicLoading(true);
     setPublicError(null);
     try {
       const result = await fillLivingPage(client, null, []);
       if (requestId !== request) return;
       resetLayout = true;
-      setPosts(result.items);
+      setPosts(mergePatchedPosts(result.items, requestPatchVersion));
       setNextCursor(result.nextCursor);
     } catch (reason) {
       if (requestId !== request) return;
@@ -124,6 +159,8 @@ export default function DiaryFeed(props: Props) {
     () => {
       patchEpoch += 1;
       requestedPatches.clear();
+      patchedPosts.clear();
+      prioritizedPostIds.clear();
     },
   );
 
@@ -149,20 +186,29 @@ export default function DiaryFeed(props: Props) {
         try {
           const updated = await client.getPublicPost(patch.id);
           if (!isFresh()) return;
+          const version = ++patchVersion;
+          const currentPosts = posts();
+          const index = currentPosts.findIndex((post) => post.id === patch.id);
+          const insert = index !== -1 || shouldInsertPublicPost(updated, currentPosts, nextCursor());
+          patchedPosts.set(patch.id, { post: updated, version, insert });
+          if (!insert) {
+            prioritizedPostIds.delete(patch.id);
+            return;
+          }
+          if (index === -1) prioritizedPostIds.add(patch.id);
           setPosts((current) => {
-            const index = current.findIndex((post) => post.id === patch.id);
-            if (index === -1) {
-              return [...current, updated].sort((left, right) =>
-                right.published_at.localeCompare(left.published_at) || right.id.localeCompare(left.id),
-              );
-            }
+            const currentIndex = current.findIndex((post) => post.id === patch.id);
+            if (currentIndex === -1) return [...current, updated].sort(comparePublicPosts);
             const next = [...current];
-            next[index] = updated;
+            next[currentIndex] = updated;
             return next;
           });
         } catch (reason) {
           if (!isFresh()) return;
           if (reason instanceof ApiError && reason.code === "not_found") {
+            const version = ++patchVersion;
+            patchedPosts.set(patch.id, { post: null, version, insert: false });
+            prioritizedPostIds.delete(patch.id);
             setPosts((current) => current.filter((post) => post.id !== patch.id));
           }
         }
@@ -179,7 +225,7 @@ export default function DiaryFeed(props: Props) {
         return;
       }
       const previous = resetLayout ? [] : previousItems;
-      previousItems = makeSignedInFeedItems(entries, loaded, Math.random, previous);
+      previousItems = makeSignedInFeedItems(entries, loaded, Math.random, previous, [...prioritizedPostIds]);
       resetLayout = false;
       setItems(previousItems);
     },
@@ -189,12 +235,13 @@ export default function DiaryFeed(props: Props) {
     const cursor = nextCursor();
     if (!cursor || publicLoading() || props.feed !== "public") return;
     const requestId = ++request;
+    const requestPatchVersion = patchVersion;
     setPublicLoading(true);
     setPublicError(null);
     try {
       const result = await fillLivingPage(props.api, cursor, posts());
       if (requestId !== request) return;
-      setPosts(result.items);
+      setPosts(mergePatchedPosts(result.items, requestPatchVersion));
       setNextCursor(result.nextCursor);
     } catch (reason) {
       if (requestId === request) setPublicError(publicErrorMessage(reason));
