@@ -596,6 +596,7 @@ export default function App() {
   let saveRequest = 0;
   const createIdempotencyKeys = new Map<string, string>();
   const [saveError, setSaveError] = createSignal<string | null>(null);
+  const [imageNotice, setImageNotice] = createSignal<string | null>(null);
   const [editingId, setEditingId] = createSignal<string | null>(null);
   const [editingEntrySnapshot, setEditingEntrySnapshot] = createSignal<Entry | null>(null);
   const [feed, setFeed] = createSignal<Feed>("public");
@@ -621,6 +622,7 @@ export default function App() {
     setPendingCreateId(null);
     createIdempotencyKeys.clear();
     setSaveError(null);
+    setImageNotice(null);
     setSaveNote(null);
     setShareNote(null);
     setDeleteError(null);
@@ -979,10 +981,26 @@ export default function App() {
     setDemoSignedIn(true);
   };
 
-  const addPendingImages = (current: File[], existingCount: number, incoming: File[]) => {
+  const addPendingImages = (
+    current: File[],
+    existingCount: number,
+    incoming: File[],
+    apply: (files: File[]) => void,
+  ) => {
     const accepted = incoming.filter(isAcceptedImage);
+    const skippedType = incoming.length - accepted.length;
     const room = Math.max(0, MAX_IMAGES_PER_ENTRY - existingCount - current.length);
-    return [...current, ...accepted.slice(0, room)];
+    const added = accepted.slice(0, room);
+    const dropped = accepted.length - added.length;
+    apply([...current, ...added]);
+    const notices: string[] = [];
+    if (skippedType > 0) {
+      notices.push("Skipped files that are not JPEG, PNG, WebP, or GIF.");
+    }
+    if (dropped > 0) {
+      notices.push(`Only ${MAX_IMAGES_PER_ENTRY} images are allowed, so ${dropped} were skipped.`);
+    }
+    setImageNotice(notices.length > 0 ? notices.join(" ") : null);
   };
 
   const uploadPendingImages = async (
@@ -1126,6 +1144,7 @@ export default function App() {
     setEditImages([]);
     setRemovedAttachmentIds([]);
     setSaveError(null);
+    setImageNotice(null);
     setSaveNote(null);
     setShareNote(null);
     setComposerOpen(true);
@@ -1137,6 +1156,7 @@ export default function App() {
     setEditImages([]);
     setRemovedAttachmentIds([]);
     setSaveError(null);
+    setImageNotice(null);
   };
 
   const closeComposer = () => {
@@ -1159,6 +1179,7 @@ export default function App() {
     saveRequest += 1;
     cancelEdit();
     setSaveError(null);
+    setImageNotice(null);
     if (!pendingCreateId() && !newEntry.title && !newEntry.body && !newEntry.mood) {
       createIdempotencyKeys.clear();
       setNewEntry((draft) => {
@@ -2025,11 +2046,17 @@ export default function App() {
                         onChange={(value) => setNewEntry((draft) => { draft.visibility = value; })}
                       />
                       <ImageFilePicker
-                        disabled={saving()}
+                        disabled={saving() || newImages().length >= MAX_IMAGES_PER_ENTRY}
                         onFiles={(picked) => {
-                          setNewImages((files) => addPendingImages(files, 0, picked));
+                          addPendingImages(newImages(), 0, picked, setNewImages);
                         }}
                       />
+                      <Show when={imageNotice()}>
+                        {(message) => <p class="quiet-note" role="status">{message()}</p>}
+                      </Show>
+                      <Show when={newImages().length >= MAX_IMAGES_PER_ENTRY}>
+                        <p class="quiet-note">Image limit reached. Remove one to choose another.</p>
+                      </Show>
                       <Show when={newImages().length > 0}>
                         <ul class="pending-images">
                           <For each={newImages()}>
@@ -2144,13 +2171,28 @@ export default function App() {
                         </ul>
                       </Show>
                       <ImageFilePicker
-                        disabled={saving()}
+                        disabled={
+                          saving() ||
+                          entry().attachments.length - removedAttachmentIds().length + editImages().length >=
+                            MAX_IMAGES_PER_ENTRY
+                        }
                         onFiles={(picked) => {
                           const remaining =
                             entry().attachments.length - removedAttachmentIds().length;
-                          setEditImages((files) => addPendingImages(files, remaining, picked));
+                          addPendingImages(editImages(), remaining, picked, setEditImages);
                         }}
                       />
+                      <Show when={imageNotice()}>
+                        {(message) => <p class="quiet-note" role="status">{message()}</p>}
+                      </Show>
+                      <Show
+                        when={
+                          entry().attachments.length - removedAttachmentIds().length + editImages().length >=
+                          MAX_IMAGES_PER_ENTRY
+                        }
+                      >
+                        <p class="quiet-note">Image limit reached. Remove one to choose another.</p>
+                      </Show>
                       <Show when={editImages().length > 0}>
                         <ul class="pending-images">
                           <For each={editImages()}>
