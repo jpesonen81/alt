@@ -131,7 +131,12 @@ export default function PublicFeed(props: Props) {
                   alt={post.title}
                 />
                 <div class="entry-item-foot">
-                  <Show when={post.mood}><span class="entry-mood">{post.mood}</span></Show>
+                  <div class="entry-badges">
+                    <Show when={post.author_label}>
+                      <span class="entry-author quiet-note">by {post.author_label}</span>
+                    </Show>
+                    <Show when={post.mood}><span class="entry-mood">{post.mood}</span></Show>
+                  </div>
                   <button class="link-button" type="button" onClick={() => props.onOpen(post.id)}>
                     Open post →
                   </button>

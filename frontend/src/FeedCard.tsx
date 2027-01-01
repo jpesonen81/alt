@@ -113,9 +113,14 @@ function PublicCard(props: { post: PublicPost; api: ApiClient; onOpen: (id: stri
         alt={props.post.title}
       />
       <div class="entry-item-foot">
-        <Show when={props.post.mood}>
-          <span class="entry-mood">{props.post.mood}</span>
-        </Show>
+        <div class="entry-badges">
+          <Show when={props.post.author_label}>
+            <span class="entry-author quiet-note">by {props.post.author_label}</span>
+          </Show>
+          <Show when={props.post.mood}>
+            <span class="entry-mood">{props.post.mood}</span>
+          </Show>
+        </div>
         <button class="link-button" type="button" onClick={() => props.onOpen(props.post.id)}>
           Open post →
         </button>

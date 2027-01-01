@@ -112,15 +112,39 @@ export default function DiaryFeed(props: Props) {
     },
   );
 
+  const requestedPatches = new Map<string, number>();
+  let patchEpoch = 0;
+
   createEffect(
-    () => ({ patch: props.publicPostPatch, feed: props.feed, client: props.api }),
-    ({ patch, feed, client }) => {
+    () => ({ api: props.api, identity: props.identity, feed: props.feed }),
+    () => {
+      patchEpoch += 1;
+      requestedPatches.clear();
+    },
+  );
+
+  createEffect(
+    () => ({
+      patch: props.publicPostPatch,
+      feed: props.feed,
+      client: props.api,
+      identity: props.identity,
+    }),
+    ({ patch, feed, client, identity }) => {
       if (!patch || feed !== "public") return;
+      const epoch = patchEpoch;
       const generation = patch.generation;
+      requestedPatches.set(patch.id, generation);
       void (async () => {
+        const isFresh = () =>
+          epoch === patchEpoch &&
+          props.feed === "public" &&
+          props.api === client &&
+          props.identity === identity &&
+          requestedPatches.get(patch.id) === generation;
         try {
           const updated = await client.getPublicPost(patch.id);
-          if (props.publicPostPatch?.generation !== generation) return;
+          if (!isFresh()) return;
           setPosts((current) => {
             const index = current.findIndex((post) => post.id === patch.id);
             if (index === -1) return current;
@@ -129,7 +153,7 @@ export default function DiaryFeed(props: Props) {
             return next;
           });
         } catch (reason) {
-          if (props.publicPostPatch?.generation !== generation) return;
+          if (!isFresh()) return;
           if (reason instanceof ApiError && reason.code === "not_found") {
             setPosts((current) => current.filter((post) => post.id !== patch.id));
           }
@@ -183,6 +207,14 @@ export default function DiaryFeed(props: Props) {
       ? props.entriesLoading || props.entriesLoadingMore || props.friendEntriesLoading || props.friendEntriesLoadingMore
       : publicLoading() || props.entriesLoading,
   );
+  const emptyMessage = createMemo(() => {
+    if (props.feed === "public") {
+      return nextCursor() ? null : "No public posts yet. Mark one Public, or write a new one.";
+    }
+    return props.entryNextCursor || props.friendNextCursor
+      ? null
+      : "No posts yet. Tap + to write one.";
+  });
 
   return (
     <div>
@@ -192,13 +224,9 @@ export default function DiaryFeed(props: Props) {
 
       <Switch
         fallback={
-          <Show when={!error()}>
+          <Show when={!error() && (loading() || emptyMessage())}>
             <p class="status-note" role="status">
-              {loading()
-                ? "Loading posts…"
-                : props.feed === "public"
-                  ? "No public posts yet. Mark one Public, or write a new one."
-                  : "No posts yet. Tap + to write one."}
+              {loading() ? "Loading posts…" : emptyMessage()}
             </p>
           </Show>
         }

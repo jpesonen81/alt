@@ -1018,6 +1018,7 @@ export default function App() {
       setSaveNote(visibility === "public" ? "Public entry saved." : "Entry saved.");
       await loadEntries();
       if (sessionIdentity() !== snapshot.identity) return;
+      refreshPublicPost(entryId);
       revealSavedEntry(entryId);
     } catch (error) {
       if (!saveIsCurrent(snapshot)) return;
@@ -1132,6 +1133,7 @@ export default function App() {
       setSaveNote(updated.visibility === "public" ? "Public entry updated." : "Entry updated.");
       await loadEntries();
       if (sessionIdentity() !== snapshot.identity) return;
+      refreshPublicPost(updated.id);
       revealSavedEntry(updated.id);
     } catch (error) {
       if (!saveIsCurrent(snapshot)) return;
@@ -1152,6 +1154,7 @@ export default function App() {
     try {
       await api().deleteEntry(entry.id);
       await loadEntries();
+      refreshPublicPost(entry.id);
     } catch (error) {
       setDeleteError(
         apiErrorMessage(asApiError(error) ?? new ApiError(0, "network_error", "Network error")),
