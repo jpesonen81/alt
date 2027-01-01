@@ -230,7 +230,7 @@ function VisibilitySwitch(props: {
 function clerkRedirectOptions(returnTo = "/") {
   const homeUrl = clerkAppUrl(returnTo);
   return {
-    signInUrl: homeUrl,
+    signInUrl: clerkAppUrl("/sign-in"),
     signUpUrl: clerkAppUrl("/sign-up"),
     signInFallbackRedirectUrl: homeUrl,
     signUpFallbackRedirectUrl: homeUrl,
