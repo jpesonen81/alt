@@ -27,7 +27,7 @@ export default function PublicPostView(props: Props) {
   const [postLoading, setPostLoading] = createSignal(true);
   let postRequest = 0;
   let loadedId: string | null = null;
-  let previousTitle = DEFAULT_TITLE;
+  const previousTitle = document.title;
 
   createEffect(
     () => ({ id: props.id, api: props.api, refreshKey: props.refreshKey ?? 0 }),
@@ -59,7 +59,6 @@ export default function PublicPostView(props: Props) {
   );
 
   onSettled(() => {
-    previousTitle = document.title;
     let meta = document.querySelector('meta[name="robots"]');
     const existingContent = meta?.getAttribute("content") ?? null;
     const created = !meta;
