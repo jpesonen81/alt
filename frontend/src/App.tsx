@@ -147,6 +147,47 @@ function MenuIcon() {
   );
 }
 
+function handleSegmentedKeyDown<T extends string>(
+  event: KeyboardEvent,
+  values: readonly T[],
+  current: T,
+  onChange: (value: T) => void,
+) {
+  if (!["ArrowLeft", "ArrowRight", "ArrowUp", "ArrowDown", "Home", "End"].includes(event.key)) return;
+  event.preventDefault();
+  const index = Math.max(0, values.indexOf(current));
+  let nextIndex = index;
+  if (event.key === "Home") nextIndex = 0;
+  else if (event.key === "End") nextIndex = values.length - 1;
+  else if (event.key === "ArrowLeft" || event.key === "ArrowUp") {
+    nextIndex = (index - 1 + values.length) % values.length;
+  } else nextIndex = (index + 1) % values.length;
+  onChange(values[nextIndex]!);
+  const container = event.currentTarget instanceof HTMLElement
+    ? event.currentTarget.closest(".segmented-switch")
+    : null;
+  queueMicrotask(() => {
+    container?.querySelectorAll<HTMLButtonElement>("button")[nextIndex]?.focus();
+  });
+}
+
+function handleMenuKeyDown(event: KeyboardEvent) {
+  if (!["ArrowDown", "ArrowUp", "Home", "End"].includes(event.key)) return;
+  const container = event.currentTarget instanceof HTMLElement ? event.currentTarget : null;
+  if (!container) return;
+  const items = [
+    ...container.querySelectorAll<HTMLElement>('[role="menuitem"], a[href], button:not([disabled])'),
+  ].filter((item) => !item.hasAttribute("disabled"));
+  if (items.length === 0) return;
+  event.preventDefault();
+  const currentIndex = items.indexOf(document.activeElement as HTMLElement);
+  let nextIndex = 0;
+  if (event.key === "End") nextIndex = items.length - 1;
+  else if (event.key === "ArrowUp") nextIndex = currentIndex <= 0 ? items.length - 1 : currentIndex - 1;
+  else if (event.key === "ArrowDown") nextIndex = currentIndex < 0 ? 0 : (currentIndex + 1) % items.length;
+  items[nextIndex]?.focus();
+}
+
 function LoginSwitch(props: { value: LoginTab; onChange: (value: LoginTab) => void }) {
   return (
     <div class="segmented-switch login-switch" role="tablist" aria-label="Account type">
@@ -156,6 +197,9 @@ function LoginSwitch(props: { value: LoginTab; onChange: (value: LoginTab) => vo
         role="tab"
         aria-controls="login-panel-disposable"
         aria-selected={props.value === "disposable" ? "true" : "false"}
+        tabindex={props.value === "disposable" ? 0 : -1}
+        onKeyDown={(event) =>
+          handleSegmentedKeyDown(event, ["disposable", "linked"] as const, props.value, props.onChange)}
         onClick={() => props.onChange("disposable")}
       >
         Disposable
@@ -166,6 +210,9 @@ function LoginSwitch(props: { value: LoginTab; onChange: (value: LoginTab) => vo
         role="tab"
         aria-controls="login-panel-linked"
         aria-selected={props.value === "linked" ? "true" : "false"}
+        tabindex={props.value === "linked" ? 0 : -1}
+        onKeyDown={(event) =>
+          handleSegmentedKeyDown(event, ["disposable", "linked"] as const, props.value, props.onChange)}
         onClick={() => props.onChange("linked")}
       >
         Linked
@@ -181,6 +228,9 @@ function FeedSwitch(props: { value: Feed; onChange: (value: Feed) => void }) {
         type="button"
         role="radio"
         aria-checked={props.value === "own" ? "true" : "false"}
+        tabindex={props.value === "own" ? 0 : -1}
+        onKeyDown={(event) =>
+          handleSegmentedKeyDown(event, ["own", "public"] as const, props.value, props.onChange)}
         onClick={() => props.onChange("own")}
       >
         Own
@@ -189,6 +239,9 @@ function FeedSwitch(props: { value: Feed; onChange: (value: Feed) => void }) {
         type="button"
         role="radio"
         aria-checked={props.value === "public" ? "true" : "false"}
+        tabindex={props.value === "public" ? 0 : -1}
+        onKeyDown={(event) =>
+          handleSegmentedKeyDown(event, ["own", "public"] as const, props.value, props.onChange)}
         onClick={() => props.onChange("public")}
       >
         Public
@@ -209,7 +262,12 @@ function VisibilitySwitch(props: {
         type="button"
         role="radio"
         aria-checked={props.value === "private" ? "true" : "false"}
+        tabindex={props.value === "private" ? 0 : -1}
         disabled={props.disabled}
+        onKeyDown={(event) => {
+          if (props.disabled) return;
+          handleSegmentedKeyDown(event, ["private", "public"] as const, props.value, props.onChange);
+        }}
         onClick={() => props.onChange("private")}
       >
         Own
@@ -218,7 +276,12 @@ function VisibilitySwitch(props: {
         type="button"
         role="radio"
         aria-checked={props.value === "public" ? "true" : "false"}
+        tabindex={props.value === "public" ? 0 : -1}
         disabled={props.disabled}
+        onKeyDown={(event) => {
+          if (props.disabled) return;
+          handleSegmentedKeyDown(event, ["private", "public"] as const, props.value, props.onChange);
+        }}
         onClick={() => props.onChange("public")}
       >
         Public
@@ -1631,13 +1694,28 @@ export default function App() {
                       aria-label={accountMenuOpen() ? "Close account menu" : "Open account menu"}
                       aria-expanded={accountMenuOpen() ? "true" : "false"}
                       aria-controls="account-menu-items"
+                      onKeyDown={(event) => {
+                        if (event.key !== "ArrowDown" && event.key !== "ArrowUp") return;
+                        event.preventDefault();
+                        setAccountMenuOpen(true);
+                        queueMicrotask(() => {
+                          const items = accountMenuRoot?.querySelectorAll<HTMLElement>('[role="menuitem"]');
+                          if (!items || items.length === 0) return;
+                          items[event.key === "ArrowUp" ? items.length - 1 : 0]?.focus();
+                        });
+                      }}
                       onClick={() => setAccountMenuOpen((open) => !open)}
                     >
                       <span class="account-menu-label">Account</span>
                       <span class="mobile-nav-icon"><MenuIcon /></span>
                     </button>
                     <Show when={accountMenuOpen()}>
-                      <div id="account-menu-items" class="account-menu-items" role="menu">
+                      <div
+                        id="account-menu-items"
+                        class="account-menu-items"
+                        role="menu"
+                        onKeyDown={handleMenuKeyDown}
+                      >
                         <button type="button" role="menuitem" onClick={() => { setAccountMenuOpen(false); navigate("/"); }}>
                           Public posts
                         </button>
@@ -1849,7 +1927,7 @@ export default function App() {
               </Show>
           }
           >
-            <section class="diary-home" aria-labelledby="welcome-title" aria-live="polite">
+            <section class="diary-home" aria-labelledby="welcome-title">
               <div class="diary-chrome">
                 <header class={`diary-head ${mobileNavOpen() ? "mobile-nav-open" : ""}`} ref={diaryNavRoot}>
                   <div class="diary-title">
@@ -1879,11 +1957,23 @@ export default function App() {
                     aria-label={mobileNavOpen() ? "Close diary menu" : "Open diary menu"}
                     aria-expanded={mobileNavOpen() ? "true" : "false"}
                     aria-controls="diary-mobile-nav"
+                    onKeyDown={(event) => {
+                      if (event.key !== "ArrowDown" && event.key !== "ArrowUp") return;
+                      event.preventDefault();
+                      setMobileNavOpen(true);
+                      queueMicrotask(() => {
+                        const items = diaryNavRoot?.querySelectorAll<HTMLElement>(
+                          "a[href], button:not([disabled])",
+                        );
+                        if (!items || items.length === 0) return;
+                        items[event.key === "ArrowUp" ? items.length - 1 : 0]?.focus();
+                      });
+                    }}
                     onClick={() => setMobileNavOpen((open) => !open)}
                   >
                     <MenuIcon />
                   </button>
-                  <div id="diary-mobile-nav" class="diary-head-tools">
+                  <div id="diary-mobile-nav" class="diary-head-tools" onKeyDown={handleMenuKeyDown}>
                     <button
                       class="link-button"
                       type="button"
