@@ -1,4 +1,3 @@
-import * as Sentry from "@sentry/cloudflare";
 import { Bucket, BlobError } from "@upstash/blob";
 import { MAX_ATTACHMENT_BYTES, WEBP_MEDIA_TYPE } from "./attachmentLimits";
 import type { AppEnv } from "./env";
@@ -79,8 +78,8 @@ export async function checkBlobConnection(env: AppEnv, requestId?: string): Prom
     logApi("warn", "blob_readiness_failed", {
       ...(requestId ? { requestId } : {}),
       errorName: error instanceof Error ? error.name : "Error",
+      ...(BlobError.is(error) ? { errorCode: error.code } : {}),
     });
-    Sentry.captureException(error, { level: "warning" });
     return false;
   }
 }
