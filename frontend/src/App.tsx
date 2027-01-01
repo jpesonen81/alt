@@ -678,6 +678,7 @@ export default function App() {
   const [shareNote, setShareNote] = createSignal<string | null>(null);
   const [saveNote, setSaveNote] = createSignal<string | null>(null);
   const [deleteError, setDeleteError] = createSignal<string | null>(null);
+  const [deletingIds, setDeletingIds] = createSignal<string[]>([]);
   const [postRefreshKey, setPostRefreshKey] = createSignal(0);
 
   const resetDiaryDrafts = () => {
@@ -695,6 +696,7 @@ export default function App() {
     setSaveNote(null);
     setShareNote(null);
     setDeleteError(null);
+    setDeletingIds([]);
     setFeed("public");
     setComposerOpen(false);
   };
@@ -1449,9 +1451,11 @@ export default function App() {
   };
 
   const handleDelete = async (entry: Entry) => {
+    if (saving() || deletingIds().includes(entry.id)) return;
     if (!window.confirm(`Delete "${entry.title}"? This cannot be undone.`)) return;
     setShareNote(null);
     setDeleteError(null);
+    setDeletingIds((ids) => [...ids, entry.id]);
     try {
       await api().deleteEntry(entry.id);
       await loadEntries();
@@ -1460,6 +1464,8 @@ export default function App() {
       setDeleteError(
         apiErrorMessage(asApiError(error) ?? new ApiError(0, "network_error", "Network error")),
       );
+    } finally {
+      setDeletingIds((ids) => ids.filter((id) => id !== entry.id));
     }
   };
 
@@ -2172,6 +2178,7 @@ export default function App() {
                   refreshKey={publicFeedRefreshKey()}
                   publicPostPatch={publicPostPatch()}
                   saving={saving()}
+                  deletingIds={deletingIds()}
                   onEdit={startEdit}
                   onDelete={(entry) => void handleDelete(entry)}
                   onShare={(entry) => void copyShareLink(entry)}

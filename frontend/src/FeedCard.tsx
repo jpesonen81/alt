@@ -9,6 +9,7 @@ type Props = {
   api: ApiClient;
   identity: string;
   saving: boolean;
+  deleting: boolean;
   onEdit: (entry: Entry) => void;
   onDelete: (entry: Entry) => void;
   onShare: (entry: Entry) => void;
@@ -24,6 +25,7 @@ function EntryCard(props: {
   api: ApiClient;
   identity: string;
   saving: boolean;
+  deleting: boolean;
   onEdit: (entry: Entry) => void;
   onDelete: (entry: Entry) => void;
   onShare: (entry: Entry) => void;
@@ -70,7 +72,7 @@ function EntryCard(props: {
             <button
               class="link-button"
               type="button"
-              disabled={props.saving}
+              disabled={props.saving || props.deleting}
               onClick={() => props.onEdit(props.entry)}
             >
               Edit
@@ -78,9 +80,10 @@ function EntryCard(props: {
             <button
               class="link-button danger-link"
               type="button"
+              disabled={props.saving || props.deleting}
               onClick={() => props.onDelete(props.entry)}
             >
-              Delete
+              {props.deleting ? "Deleting…" : "Delete"}
             </button>
           </Show>
         </div>
@@ -138,6 +141,7 @@ export default function FeedCard(props: Props) {
               api={props.api}
               identity={props.identity}
               saving={props.saving}
+              deleting={props.deleting}
               onEdit={props.onEdit}
               onDelete={props.onDelete}
               onShare={props.onShare}

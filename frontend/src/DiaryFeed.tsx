@@ -25,6 +25,7 @@ type Props = {
   refreshKey: number;
   publicPostPatch?: { id: string; generation: number } | null;
   saving: boolean;
+  deletingIds: string[];
   onEdit: (entry: Entry) => void;
   onDelete: (entry: Entry) => void;
   onShare: (entry: Entry) => void;
@@ -241,6 +242,7 @@ export default function DiaryFeed(props: Props) {
                     api={props.api}
                     identity={props.identity}
                     saving={props.saving}
+                    deleting={props.deletingIds.includes(feedItemId(item()))}
                     onEdit={props.onEdit}
                     onDelete={props.onDelete}
                     onShare={props.onShare}
