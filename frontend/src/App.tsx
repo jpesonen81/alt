@@ -1256,6 +1256,9 @@ export default function App() {
   const discardPartialCreate = async () => {
     const entryId = pendingCreateId();
     if (!entryId || saving()) return;
+    if (!window.confirm("Discard this draft? The saved post and its uploaded images will be deleted.")) {
+      return;
+    }
     setSaveError(null);
     try {
       try {
@@ -1267,6 +1270,7 @@ export default function App() {
       setPendingCreateId(null);
       setNewEntry(() => ({ title: "", body: "", mood: "", visibility: "private" }));
       setNewImages([]);
+      setImageNotice(null);
       setComposerOpen(false);
       await loadEntries();
       refreshPublicPost(entryId);
@@ -1275,6 +1279,32 @@ export default function App() {
         apiErrorMessage(asApiError(error) ?? new ApiError(0, "network_error", "Network error")),
       );
     }
+  };
+
+  const hasNewDraft = () =>
+    Boolean(
+      pendingCreateId() ||
+      newEntry.title ||
+      newEntry.body ||
+      newEntry.mood ||
+      newImages().length > 0,
+    );
+
+  const discardNewDraft = () => {
+    if (saving()) return;
+    if (pendingCreateId()) {
+      void discardPartialCreate();
+      return;
+    }
+    if (!hasNewDraft()) return;
+    if (!window.confirm("Discard this draft?")) return;
+    saveRequest += 1;
+    createIdempotencyKeys.clear();
+    setNewEntry(() => ({ title: "", body: "", mood: "", visibility: "private" }));
+    setNewImages([]);
+    setImageNotice(null);
+    setSaveError(null);
+    setComposerOpen(false);
   };
 
   const startEdit = (entry: Entry) => {
@@ -1306,6 +1336,19 @@ export default function App() {
     setImageNotice(null);
   };
 
+  const editHasChanges = () => {
+    const entry = editingEntry();
+    if (!entry) return false;
+    return (
+      editEntry.title !== entry.title ||
+      editEntry.body !== entry.body ||
+      editEntry.mood !== (entry.mood ?? "") ||
+      editEntry.visibility !== entry.visibility ||
+      editImages().length > 0 ||
+      removedAttachmentIds().length > 0
+    );
+  };
+
   const closeComposer = () => {
     if (saving()) {
       if (!composerOpen()) return;
@@ -1314,6 +1357,9 @@ export default function App() {
           composerDialog.showModal();
         }
       });
+      return;
+    }
+    if (editingId() && editHasChanges() && !window.confirm("Discard your unsaved changes?")) {
       return;
     }
     saveRequest += 1;
@@ -2261,12 +2307,12 @@ export default function App() {
                       <Show when={saveError()}>
                         <p class="error-note" role="alert">{saveError()}</p>
                       </Show>
-                      <Show when={pendingCreateId()}>
+                      <Show when={hasNewDraft()}>
                         <button
                           class="secondary-button compact-button"
                           type="button"
                           disabled={saving()}
-                          onClick={() => void discardPartialCreate()}
+                          onClick={discardNewDraft}
                         >
                           Discard draft
                         </button>
