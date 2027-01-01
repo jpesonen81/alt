@@ -842,6 +842,21 @@ export default function App() {
   );
 
   createEffect(
+    () => ({ kind: route().kind, signedIn: signedIn() }),
+    ({ kind, signedIn: isSignedIn }) => {
+      const titles: Record<Exclude<Route["kind"], "post">, string> = {
+        home: "munjuttu — your private diary",
+        diary: isSignedIn ? "Your diary — munjuttu" : "munjuttu — your private diary",
+        chat: "Chat — munjuttu",
+        "sign-in": "Log in — munjuttu",
+        "sign-up": "Create account — munjuttu",
+      };
+      if (kind === "post") return;
+      document.title = titles[kind];
+    },
+  );
+
+  createEffect(
     () => [clerk(), clerkUser(), clerkLoading(), route(), loginTab(), authDialogOpen()] as const,
     ([instance, user, loading, currentRoute, tab, open]) => {
       const node = signInMount;
