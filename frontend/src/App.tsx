@@ -45,6 +45,7 @@ import {
 } from "./lib/username";
 import Chat from "./Chat";
 import CredentialsDialog from "./CredentialsDialog";
+import FriendsDialog from "./FriendsDialog";
 import DiaryFeed from "./DiaryFeed";
 import PublicFeed from "./PublicFeed";
 import PublicPostView from "./PublicPostView";
@@ -325,6 +326,7 @@ export default function App() {
   const [route, setRoute] = createSignal<Route>(parseRoute(window.location.pathname));
   const [accountMenuOpen, setAccountMenuOpen] = createSignal(false);
   const [mobileNavOpen, setMobileNavOpen] = createSignal(false);
+  const [friendsOpen, setFriendsOpen] = createSignal(false);
   const [email, setEmail] = createSignal("");
   const [password, setPassword] = createSignal("");
   const [demoSignedIn, setDemoSignedIn] = createSignal(false);
@@ -406,15 +408,28 @@ export default function App() {
   const [entries, setEntries] = createSignal<Entry[]>([]);
   const [entriesLoading, setEntriesLoading] = createSignal(false);
   const [entriesError, setEntriesError] = createSignal<ApiError | null>(null);
+  const [friendEntries, setFriendEntries] = createSignal<Entry[]>([]);
+  const [friendEntriesLoading, setFriendEntriesLoading] = createSignal(false);
+  const [friendEntriesLoadingMore, setFriendEntriesLoadingMore] = createSignal(false);
+  const [friendEntriesError, setFriendEntriesError] = createSignal<ApiError | null>(null);
+  const [friendNextCursor, setFriendNextCursor] = createSignal<string | null>(null);
   const [publicFeedRefreshKey, setPublicFeedRefreshKey] = createSignal(0);
   const [publicPostPatch, setPublicPostPatch] = createSignal<{ id: string; generation: number } | null>(null);
   let entriesRequest = 0;
+  let friendFeedRequest = 0;
 
   const clearEntries = () => {
     entriesRequest += 1;
+    friendFeedRequest += 1;
+    setFriendsOpen(false);
     setEntries([]);
     setEntriesError(null);
     setEntriesLoading(false);
+    setFriendEntries([]);
+    setFriendEntriesError(null);
+    setFriendEntriesLoading(false);
+    setFriendEntriesLoadingMore(false);
+    setFriendNextCursor(null);
   };
 
   const loadEntries = async (client: ApiClient | null = sessionIdentity() ? api() : null) => {
@@ -425,18 +440,70 @@ export default function App() {
     }
 
     const requestId = ++entriesRequest;
+    friendFeedRequest += 1;
     setEntriesLoading(true);
+    setFriendEntriesLoading(true);
+    setFriendEntriesLoadingMore(false);
+    setFriendNextCursor(null);
+    const loadOwn = async () => {
+      try {
+        const result = await client.listEntries();
+        if (requestId !== entriesRequest || identity !== sessionIdentity()) return;
+        setEntries(result.items);
+        setEntriesError(null);
+      } catch (error) {
+        if (requestId !== entriesRequest || identity !== sessionIdentity()) return;
+        setEntriesError(asApiError(error));
+      } finally {
+        if (requestId === entriesRequest && identity === sessionIdentity()) {
+          setEntriesLoading(false);
+        }
+      }
+    };
+    const loadFriends = async () => {
+      try {
+        const result = await client.listFriendEntries({ limit: 100 });
+        if (requestId !== entriesRequest || identity !== sessionIdentity()) return;
+        setFriendEntries(result.items);
+        setFriendNextCursor(result.nextCursor);
+        setFriendEntriesError(null);
+      } catch (error) {
+        if (requestId !== entriesRequest || identity !== sessionIdentity()) return;
+        setFriendEntriesError(asApiError(error));
+      } finally {
+        if (requestId === entriesRequest && identity === sessionIdentity()) {
+          setFriendEntriesLoading(false);
+        }
+      }
+    };
+    await Promise.all([loadOwn(), loadFriends()]);
+  };
+
+  const loadMoreFriends = async () => {
+    const identity = sessionIdentity();
+    const client = identity ? api() : null;
+    const cursor = friendNextCursor();
+    if (!client || !identity || !cursor || friendEntriesLoadingMore()) return;
+
+    const requestId = ++friendFeedRequest;
+    setFriendEntriesLoadingMore(true);
+    setFriendEntriesError(null);
     try {
-      const result = await client.listEntries();
-      if (requestId !== entriesRequest || identity !== sessionIdentity()) return;
-      setEntries(result.items);
-      setEntriesError(null);
+      const result = await client.listFriendEntries({ limit: 100, cursor });
+      if (requestId !== friendFeedRequest || identity !== sessionIdentity()) return;
+      setFriendEntries((current) => {
+        const byId = new Map(current.map((entry) => [entry.id, entry]));
+        for (const entry of result.items) byId.set(entry.id, entry);
+        return [...byId.values()];
+      });
+      setFriendNextCursor(result.nextCursor);
     } catch (error) {
-      if (requestId !== entriesRequest || identity !== sessionIdentity()) return;
-      setEntriesError(asApiError(error));
+      if (requestId === friendFeedRequest && identity === sessionIdentity()) {
+        setFriendEntriesError(asApiError(error));
+      }
     } finally {
-      if (requestId === entriesRequest && identity === sessionIdentity()) {
-        setEntriesLoading(false);
+      if (requestId === friendFeedRequest && identity === sessionIdentity()) {
+        setFriendEntriesLoadingMore(false);
       }
     }
   };
@@ -1250,6 +1317,12 @@ export default function App() {
   return (
     <>
       <CredentialsDialog credentials={revealedCreds()} onClose={() => setRevealedCreds(null)} />
+      <FriendsDialog
+        api={api()}
+        open={friendsOpen()}
+        onClose={() => setFriendsOpen(false)}
+        onChanged={() => loadEntries()}
+      />
       <Show when={route().kind === "chat" && signedIn() && !accountGate()}>
         <main class="page-shell">
           <Chat
@@ -1617,6 +1690,18 @@ export default function App() {
                       <button
                         class="link-button"
                         type="button"
+                        onClick={() => {
+                          setMobileNavOpen(false);
+                          setFriendsOpen(true);
+                        }}
+                      >
+                        Friends
+                      </button>
+                    </Show>
+                    <Show when={diaryUnlocked()}>
+                      <button
+                        class="link-button"
+                        type="button"
                         aria-label="Download diary archive"
                         onClick={() => {
                           setMobileNavOpen(false);
@@ -1636,9 +1721,9 @@ export default function App() {
                           setPublicFeedRefreshKey((value) => value + 1);
                           void loadEntries();
                         }}
-                        disabled={entriesLoading()}
+                        disabled={entriesLoading() || friendEntriesLoading() || friendEntriesLoadingMore()}
                       >
-                        {entriesLoading() ? "Loading…" : "Refresh"}
+                        {entriesLoading() || friendEntriesLoading() || friendEntriesLoadingMore() ? "Loading…" : "Refresh"}
                       </button>
                     </Show>
                     <button
@@ -1707,6 +1792,12 @@ export default function App() {
                   entries={entries()}
                   entriesLoading={entriesLoading()}
                   entriesError={entriesError()}
+                  friendEntries={friendEntries()}
+                  friendEntriesLoading={friendEntriesLoading()}
+                  friendEntriesLoadingMore={friendEntriesLoadingMore()}
+                  friendEntriesError={friendEntriesError()}
+                  friendNextCursor={friendNextCursor()}
+                  onLoadMoreFriends={() => void loadMoreFriends()}
                   refreshKey={publicFeedRefreshKey()}
                   publicPostPatch={publicPostPatch()}
                   saving={saving()}

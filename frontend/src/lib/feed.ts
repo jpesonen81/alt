@@ -19,6 +19,22 @@ export function feedItemId(item: FeedItem): string {
   return item.kind === "entry" ? item.entry.id : item.post.id;
 }
 
+/** Own entries plus non-public entries from incoming friend grants, newest first. */
+export function makeOwnFeedItems(ownEntries: Entry[], friendEntries: Entry[]): FeedItem[] {
+  const seen = new Set<string>();
+  const items: FeedItem[] = [];
+  for (const entry of [...ownEntries, ...friendEntries]) {
+    if (seen.has(entry.id)) continue;
+    seen.add(entry.id);
+    items.push({ kind: "entry", entry });
+  }
+  return items.sort((left, right) => {
+    if (left.kind !== "entry" || right.kind !== "entry") return 0;
+    const dateOrder = right.entry.created_at.localeCompare(left.entry.created_at);
+    return dateOrder || right.entry.id.localeCompare(left.entry.id);
+  });
+}
+
 /**
  * Combine the global public collection with the signed-in owner's entries.
  * Own entries replace their public API counterparts. New owner rows are

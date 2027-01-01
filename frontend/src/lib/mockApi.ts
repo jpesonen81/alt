@@ -44,6 +44,8 @@ export type MockApiClient = ApiClient & {
   reset: () => void;
   /** Remove all entries. */
   clear: () => void;
+  /** Test/demo helper for an incoming grant and its author's entries. */
+  seedIncomingFriend: (username: string, entries?: Entry[]) => void;
 };
 
 const DEFAULT_STORAGE_KEY = "munjuttu.mock.entries.v1";
@@ -156,6 +158,7 @@ function normalizeEntry(raw: unknown): Entry | null {
     created_at: item.created_at,
     updated_at: item.updated_at,
     attachments: normalizeAttachments(item.attachments),
+    ...(typeof item.authorUsername === "string" ? { authorUsername: item.authorUsername } : {}),
   };
 }
 
@@ -285,6 +288,9 @@ export function createMockApiClient(options: MockApiOptions = {}): MockApiClient
 
   const idempotency = new Map<string, Entry>();
   const streetPasswords = new Map<string, string>();
+  const outgoingFriends = new Set<string>();
+  const incomingFriends = new Set<string>();
+  let friendEntries: Entry[] = [];
   let mockAccount: AccountProfile = {
     username: null,
     kind: "linked",
@@ -300,11 +306,18 @@ export function createMockApiClient(options: MockApiOptions = {}): MockApiClient
     return mockAccount.kind === "disposable" && Boolean(expiresAt) && Date.parse(expiresAt ?? "") <= Date.now();
   }
 
+  function clearFriends(): void {
+    outgoingFriends.clear();
+    incomingFriends.clear();
+    friendEntries = [];
+  }
+
   function burnMockDisposable(): void {
     const name = mockAccount.username;
     if (name) streetPasswords.delete(name);
     entries = [];
     idempotency.clear();
+    clearFriends();
     mockAccount = { username: null, kind: "linked", accountExpiresAt: null, needsUsername: true };
     void clearImages();
     save();
@@ -361,6 +374,22 @@ export function createMockApiClient(options: MockApiOptions = {}): MockApiClient
 
   function findEntry(id: string): Entry | undefined {
     return entries.find((entry) => entry.id === id);
+  }
+
+  function canReadFriendEntry(entry: Entry): boolean {
+    return Boolean(
+      entry.authorUsername &&
+      incomingFriends.has(entry.authorUsername) &&
+      entry.visibility !== "public",
+    );
+  }
+
+  function friendUsernames(names: Set<string>): { username: string }[] {
+    return [...names].sort().map((username) => ({ username }));
+  }
+
+  function readableFriendEntries(): Entry[] {
+    return sortEntries(friendEntries.filter(canReadFriendEntry));
   }
 
   function validateText(value: string, field: string): void {
@@ -511,6 +540,85 @@ export function createMockApiClient(options: MockApiOptions = {}): MockApiClient
       const entry = findEntry(id);
       if (!entry) throw new ApiError(404, "not_found", "Entry not found.");
       return entry;
+    },
+
+    listFriends: async () => {
+      await wait();
+      if (isExpiredDisposableAccount()) {
+        burnMockDisposable();
+        throw new ApiError(401, "unauthorized", "Invalid or expired authentication token.");
+      }
+      return { outgoing: friendUsernames(outgoingFriends), incoming: friendUsernames(incomingFriends) };
+    },
+
+    grantFriend: async (username) => {
+      await wait();
+      if (isExpiredDisposableAccount()) {
+        burnMockDisposable();
+        throw new ApiError(401, "unauthorized", "Invalid or expired authentication token.");
+      }
+      const name = normalizeUsername(username);
+      if (!isValidUsername(name)) {
+        throw new ApiError(400, "validation_error", "Choose a valid username.");
+      }
+      if (name === mockAccount.username) {
+        throw new ApiError(400, "validation_error", "You cannot add yourself as a friend.");
+      }
+      outgoingFriends.add(name);
+      return { username: name };
+    },
+
+    revokeFriend: async (username) => {
+      await wait();
+      if (isExpiredDisposableAccount()) {
+        burnMockDisposable();
+        throw new ApiError(401, "unauthorized", "Invalid or expired authentication token.");
+      }
+      const name = normalizeUsername(username);
+      if (!outgoingFriends.delete(name)) {
+        throw new ApiError(404, "not_found", "Friend grant not found.");
+      }
+    },
+
+    listFriendEntries: async (listOptions: ListEntriesOptions = {}): Promise<EntryListResponse> => {
+      await wait();
+      if (isExpiredDisposableAccount()) {
+        burnMockDisposable();
+        throw new ApiError(401, "unauthorized", "Invalid or expired authentication token.");
+      }
+      const sorted = readableFriendEntries();
+      const offset = listOptions.cursor ? Number.parseInt(listOptions.cursor, 10) : 0;
+      const start = Number.isFinite(offset) && offset > 0 ? offset : 0;
+      const limit = listOptions.limit && listOptions.limit > 0 ? listOptions.limit : 20;
+      const page = sorted.slice(start, start + limit);
+      const next = start + limit < sorted.length ? String(start + limit) : null;
+      return { items: page, nextCursor: next };
+    },
+
+    getFriendEntry: async (id) => {
+      await wait();
+      if (isExpiredDisposableAccount()) {
+        burnMockDisposable();
+        throw new ApiError(401, "unauthorized", "Invalid or expired authentication token.");
+      }
+      const entry = friendEntries.find((item) => item.id === id && canReadFriendEntry(item));
+      if (!entry) throw new ApiError(404, "not_found", "Entry not found.");
+      return entry;
+    },
+
+    getFriendAttachmentObjectUrl: async (entryId, attachmentId) => {
+      await wait();
+      if (isExpiredDisposableAccount()) {
+        burnMockDisposable();
+        throw new ApiError(401, "unauthorized", "Invalid or expired authentication token.");
+      }
+      const entry = friendEntries.find((item) => item.id === entryId && canReadFriendEntry(item));
+      if (!entry || !entry.attachments.some((item) => item.id === attachmentId)) {
+        throw new ApiError(404, "not_found", "Image not found.");
+      }
+      const blob = await getImage(attachmentId);
+      if (!blob) throw new ApiError(404, "not_found", "Image not found.");
+      return URL.createObjectURL(blob);
     },
 
     listPublicPosts: async (listOptions: ListEntriesOptions = {}): Promise<PublicPostListResponse> => {
@@ -709,10 +817,19 @@ export function createMockApiClient(options: MockApiOptions = {}): MockApiClient
       return URL.createObjectURL(blob);
     },
 
+    seedIncomingFriend: (username, items = []) => {
+      const name = normalizeUsername(username);
+      if (!isValidUsername(name)) throw new ApiError(400, "validation_error", "Choose a valid username.");
+      incomingFriends.add(name);
+      const normalized = items.map((item) => ({ ...item, authorUsername: name }));
+      friendEntries = [...friendEntries.filter((item) => item.authorUsername !== name), ...normalized];
+    },
+
     reset: () => {
       entries = seed ? seedEntries() : [];
       idempotency.clear();
       streetPasswords.clear();
+      clearFriends();
       mockAccount = { username: null, kind: "linked", accountExpiresAt: null, needsUsername: true };
       void clearImages();
       save();
@@ -722,6 +839,7 @@ export function createMockApiClient(options: MockApiOptions = {}): MockApiClient
       entries = [];
       idempotency.clear();
       streetPasswords.clear();
+      clearFriends();
       mockAccount = { username: null, kind: "linked", accountExpiresAt: null, needsUsername: true };
       void clearImages();
       save();

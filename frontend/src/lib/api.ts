@@ -45,6 +45,8 @@ export type Entry = {
   created_at: string;
   updated_at: string;
   attachments: EntryAttachment[];
+  /** Present only on friend-readable rows; never an owner or Clerk ID. */
+  authorUsername?: string;
 };
 
 /** Worker entry JSON. Ownership stays on the server; the UI never stores clerkUserId. */
@@ -65,6 +67,7 @@ type WorkerEntry = {
   createdAt: string;
   updatedAt: string;
   attachments?: WorkerAttachment[];
+  authorUsername?: string;
 };
 
 type WorkerPublicPost = {
@@ -87,6 +90,15 @@ type WorkerEntryWrite = {
 export type EntryListResponse = {
   items: Entry[];
   nextCursor: string | null;
+};
+
+export type FriendPrincipal = {
+  username: string;
+};
+
+export type FriendListResponse = {
+  outgoing: FriendPrincipal[];
+  incoming: FriendPrincipal[];
 };
 
 export type PublicPostListResponse = {
@@ -197,6 +209,12 @@ export type ApiClient = {
   exportDiary: () => Promise<Blob>;
   listEntries: (options?: ListEntriesOptions) => Promise<EntryListResponse>;
   getEntry: (id: string) => Promise<Entry>;
+  listFriends: () => Promise<FriendListResponse>;
+  grantFriend: (username: string) => Promise<FriendPrincipal>;
+  revokeFriend: (username: string) => Promise<void>;
+  listFriendEntries: (options?: ListEntriesOptions) => Promise<EntryListResponse>;
+  getFriendEntry: (id: string) => Promise<Entry>;
+  getFriendAttachmentObjectUrl: (entryId: string, attachmentId: string) => Promise<string>;
   listPublicPosts: (options?: ListEntriesOptions) => Promise<PublicPostListResponse>;
   getPublicPost: (id: string) => Promise<PublicPost>;
   createEntry: (input: CreateEntryInput, idempotencyKey?: string) => Promise<Entry>;
@@ -261,6 +279,7 @@ function toEntry(raw: WorkerEntry): Entry {
     created_at: raw.createdAt,
     updated_at: raw.updatedAt,
     attachments: (raw.attachments ?? []).map(toAttachment),
+    ...(raw.authorUsername === undefined ? {} : { authorUsername: raw.authorUsername }),
   };
 }
 
@@ -459,6 +478,35 @@ export function createApiClient(config: ApiClientConfig): ApiClient {
 
     getEntry: async (id) =>
       toEntry(await request<WorkerEntry>("GET", `/api/entries/${encodeURIComponent(id)}`)),
+
+    listFriends: () => request<FriendListResponse>("GET", "/api/friends"),
+    grantFriend: (username) =>
+      request<FriendPrincipal>("PUT", `/api/friends/grants/${encodeURIComponent(username)}`),
+    revokeFriend: (username) =>
+      request<void>("DELETE", `/api/friends/grants/${encodeURIComponent(username)}`),
+
+    listFriendEntries: async (options = {}) => {
+      const params = new URLSearchParams();
+      if (options.limit !== undefined) params.set("limit", String(options.limit));
+      if (options.cursor !== undefined) params.set("cursor", options.cursor);
+      const query = params.toString();
+      const data = await request<{ items: WorkerEntry[]; nextCursor: string | null }>(
+        "GET",
+        `/api/friends/feed${query ? `?${query}` : ""}`,
+      );
+      return { items: data.items.map(toEntry), nextCursor: data.nextCursor };
+    },
+
+    getFriendEntry: async (id) =>
+      toEntry(await request<WorkerEntry>("GET", `/api/friends/entries/${encodeURIComponent(id)}`)),
+
+    getFriendAttachmentObjectUrl: async (entryId, attachmentId) => {
+      const response = await authorizedFetch(
+        "GET",
+        `/api/friends/entries/${encodeURIComponent(entryId)}/attachments/${encodeURIComponent(attachmentId)}`,
+      );
+      return URL.createObjectURL(await response.blob());
+    },
 
     listPublicPosts: async (options = {}) => {
       const params = new URLSearchParams();

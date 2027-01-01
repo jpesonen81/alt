@@ -5,14 +5,33 @@ type Props = {
   api: ApiClient;
   entryId: string;
   attachments: { id: string }[];
-  kind: "owner" | "public";
+  kind: "owner" | "friend" | "public";
   alt: string;
+  identity?: string;
 };
 
 const ownerObjectUrls = new Map<string, string>();
+const ownerObjectUrlReferences = new Map<string, number>();
 
-function ownerCacheKey(entryId: string, attachmentId: string): string {
-  return `${entryId}:${attachmentId}`;
+function ownerCacheKey(
+  kind: "owner" | "friend",
+  identity: string,
+  entryId: string,
+  attachmentId: string,
+): string {
+  return JSON.stringify([kind, identity, entryId, attachmentId]);
+}
+
+function releaseOwnerObjectUrl(key: string): void {
+  const references = (ownerObjectUrlReferences.get(key) ?? 1) - 1;
+  if (references > 0) {
+    ownerObjectUrlReferences.set(key, references);
+    return;
+  }
+  const src = ownerObjectUrls.get(key);
+  if (src) URL.revokeObjectURL(src);
+  ownerObjectUrls.delete(key);
+  ownerObjectUrlReferences.delete(key);
 }
 
 export default function EntryImages(props: Props) {
@@ -24,46 +43,69 @@ export default function EntryImages(props: Props) {
       entryId: props.entryId,
       ids: props.attachments.map((item) => item.id),
       kind: props.kind,
+      identity: props.identity ?? "",
     }),
-    ({ api, entryId, ids, kind }) => {
+    ({ api, entryId, ids, kind, identity }) => {
       let cancelled = false;
+      const acquiredKeys = new Set<string>();
+      const uniqueIds = [...new Set(ids)];
+      setSources([]);
+
+      const retain = (key: string, src: string) => {
+        ownerObjectUrls.set(key, src);
+        ownerObjectUrlReferences.set(key, 1);
+        acquiredKeys.add(key);
+      };
 
       void (async () => {
         const next: string[] = [];
-        const liveKeys = new Set(ids.map((id) => ownerCacheKey(entryId, id)));
-        if (kind === "owner") {
-          for (const [key, src] of ownerObjectUrls) {
-            if (key.startsWith(`${entryId}:`) && !liveKeys.has(key)) {
-              URL.revokeObjectURL(src);
-              ownerObjectUrls.delete(key);
-            }
-          }
-        }
-        for (const id of ids) {
+        const authenticatedKind = kind === "public" ? null : kind;
+        for (const id of uniqueIds) {
+          if (cancelled) return;
           try {
-            if (kind === "owner") {
-              const key = ownerCacheKey(entryId, id);
+            if (authenticatedKind) {
+              const key = ownerCacheKey(authenticatedKind, identity, entryId, id);
               const cached = ownerObjectUrls.get(key);
               if (cached) {
+                ownerObjectUrlReferences.set(key, (ownerObjectUrlReferences.get(key) ?? 0) + 1);
+                acquiredKeys.add(key);
                 next.push(cached);
                 continue;
               }
-              const src = await api.getOwnerAttachmentObjectUrl(entryId, id);
-              ownerObjectUrls.set(key, src);
-              next.push(src);
+              const src = authenticatedKind === "friend"
+                ? await api.getFriendAttachmentObjectUrl(entryId, id)
+                : await api.getOwnerAttachmentObjectUrl(entryId, id);
+              if (cancelled) {
+                URL.revokeObjectURL(src);
+                return;
+              }
+              const existing = ownerObjectUrls.get(key);
+              if (existing) {
+                URL.revokeObjectURL(src);
+                ownerObjectUrlReferences.set(key, (ownerObjectUrlReferences.get(key) ?? 0) + 1);
+                acquiredKeys.add(key);
+                next.push(existing);
+              } else {
+                retain(key, src);
+                next.push(src);
+              }
             } else {
-              next.push(await api.getPublicAttachmentSrc(entryId, id));
+              const src = await api.getPublicAttachmentSrc(entryId, id);
+              if (cancelled) return;
+              next.push(src);
             }
           } catch {
+            if (cancelled) return;
             // Skip a missing image rather than failing the whole entry.
           }
         }
-        if (cancelled) return;
-        setSources(next);
+        if (!cancelled) setSources(next);
       })();
 
       return () => {
         cancelled = true;
+        for (const key of acquiredKeys) releaseOwnerObjectUrl(key);
+        acquiredKeys.clear();
       };
     },
   );

@@ -2,7 +2,7 @@ import { For, Match, Show, Switch, createEffect, createMemo, createSignal } from
 import FeedCard from "./FeedCard";
 import { ApiError } from "./lib/api";
 import type { ApiClient, Entry, PublicPost } from "./lib/api";
-import { feedItemId, makeSignedInFeedItems, type FeedItem } from "./lib/feed";
+import { feedItemId, makeOwnFeedItems, makeSignedInFeedItems, type FeedItem } from "./lib/feed";
 
 type Feed = "own" | "public";
 
@@ -13,6 +13,12 @@ type Props = {
   entries: Entry[];
   entriesLoading: boolean;
   entriesError: ApiError | null;
+  friendEntries: Entry[];
+  friendEntriesLoading: boolean;
+  friendEntriesLoadingMore: boolean;
+  friendEntriesError: ApiError | null;
+  friendNextCursor: string | null;
+  onLoadMoreFriends: () => void;
   refreshKey: number;
   publicPostPatch?: { id: string; generation: number } | null;
   saving: boolean;
@@ -130,11 +136,10 @@ export default function DiaryFeed(props: Props) {
   );
 
   createEffect(
-    () => ({ feed: props.feed, entries: props.entries, loaded: posts() }),
-    ({ feed, entries, loaded }) => {
+    () => ({ feed: props.feed, entries: props.entries, friendEntries: props.friendEntries, loaded: posts() }),
+    ({ feed, entries, friendEntries, loaded }) => {
       if (feed === "own") {
-        resetLayout = true;
-        previousItems = entries.map((entry) => ({ kind: "entry" as const, entry }));
+        previousItems = makeOwnFeedItems(entries, friendEntries);
         setItems(previousItems);
         return;
       }
@@ -165,12 +170,15 @@ export default function DiaryFeed(props: Props) {
 
   const error = createMemo(() => {
     if (props.feed === "own") {
-      return props.entriesError ? entriesErrorMessage(props.entriesError) : null;
+      const reason = props.entriesError ?? props.friendEntriesError;
+      return reason ? entriesErrorMessage(reason) : null;
     }
     return publicError() ?? (props.entriesError ? entriesErrorMessage(props.entriesError) : null);
   });
   const loading = createMemo(() =>
-    props.feed === "own" ? props.entriesLoading : publicLoading() || props.entriesLoading,
+    props.feed === "own"
+      ? props.entriesLoading || props.friendEntriesLoading || props.friendEntriesLoadingMore
+      : publicLoading() || props.entriesLoading,
   );
 
   return (
@@ -201,6 +209,7 @@ export default function DiaryFeed(props: Props) {
                     id={`entry-${feedItemId(item())}`}
                     item={item()}
                     api={props.api}
+                    identity={props.identity}
                     saving={props.saving}
                     onEdit={props.onEdit}
                     onDelete={props.onDelete}
@@ -214,8 +223,21 @@ export default function DiaryFeed(props: Props) {
         </Match>
       </Switch>
 
+      <Show when={props.feed === "own" && props.friendEntriesLoadingMore && items().length > 0}>
+        <p class="status-note" role="status">Loading more friends…</p>
+      </Show>
       <Show when={props.feed === "public" && publicLoading() && items().length > 0}>
         <p class="status-note" role="status">Loading more posts…</p>
+      </Show>
+      <Show when={props.feed === "own" && props.friendNextCursor}>
+        <button
+          class="secondary-button compact-button"
+          type="button"
+          disabled={props.friendEntriesLoading || props.friendEntriesLoadingMore}
+          onClick={props.onLoadMoreFriends}
+        >
+          {props.friendEntriesLoadingMore ? "Loading more friends…" : "Load more friends"}
+        </button>
       </Show>
       <Show when={props.feed === "public" && nextCursor()}>
         <button

@@ -7,6 +7,7 @@ type Props = {
   id: string;
   item: FeedItem;
   api: ApiClient;
+  identity: string;
   saving: boolean;
   onEdit: (entry: Entry) => void;
   onDelete: (entry: Entry) => void;
@@ -22,6 +23,7 @@ function formatDate(value: string): string {
 function EntryCard(props: {
   entry: Entry;
   api: ApiClient;
+  identity: string;
   saving: boolean;
   onEdit: (entry: Entry) => void;
   onDelete: (entry: Entry) => void;
@@ -36,18 +38,22 @@ function EntryCard(props: {
           {formatDate(props.entry.created_at)}
         </time>
       </div>
-      <p class="entry-preview">{props.entry.body}</p>
+      <p class={props.entry.authorUsername ? "friend-entry-body" : "entry-preview"}>{props.entry.body}</p>
       <EntryImages
         api={props.api}
         entryId={props.entry.id}
         attachments={props.entry.attachments}
-        kind="owner"
+        kind={props.entry.authorUsername ? "friend" : "owner"}
         alt={props.entry.title}
+        identity={props.identity}
       />
       <div class="entry-item-foot">
         <div class="entry-badges">
+          <Show when={props.entry.authorUsername}>
+            <span class="entry-author quiet-note">by {props.entry.authorUsername}</span>
+          </Show>
           <span class={`visibility-badge ${props.entry.visibility}`}>
-            {props.entry.visibility === "public" ? "Public" : "Own"}
+            {props.entry.visibility === "public" ? "Public" : props.entry.authorUsername ? "Friend" : "Own"}
           </span>
           <Show when={props.entry.mood}>
             <span class="entry-mood">{props.entry.mood}</span>
@@ -66,21 +72,23 @@ function EntryCard(props: {
               View
             </button>
           </Show>
-          <button
-            class="link-button"
-            type="button"
-            disabled={props.saving}
-            onClick={() => props.onEdit(props.entry)}
-          >
-            Edit
-          </button>
-          <button
-            class="link-button danger-link"
-            type="button"
-            onClick={() => props.onDelete(props.entry)}
-          >
-            Delete
-          </button>
+          <Show when={!props.entry.authorUsername}>
+            <button
+              class="link-button"
+              type="button"
+              disabled={props.saving}
+              onClick={() => props.onEdit(props.entry)}
+            >
+              Edit
+            </button>
+            <button
+              class="link-button danger-link"
+              type="button"
+              onClick={() => props.onDelete(props.entry)}
+            >
+              Delete
+            </button>
+          </Show>
         </div>
       </div>
     </>
@@ -129,6 +137,7 @@ export default function FeedCard(props: Props) {
             <EntryCard
               entry={entry()}
               api={props.api}
+              identity={props.identity}
               saving={props.saving}
               onEdit={props.onEdit}
               onDelete={props.onDelete}

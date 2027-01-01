@@ -1107,10 +1107,12 @@ a:hover {
   font-size: var(--font-size-2);
 }
 
-.public-feed-body {
+.public-feed-body,
+.friend-entry-body {
   margin: var(--size-3) 0 0;
   color: var(--body-ink);
   white-space: pre-wrap;
+  overflow-wrap: anywhere;
 }
 
 .public-feed .entry-item-foot {
@@ -1534,6 +1536,40 @@ a:hover {
     min-height: var(--size-8);
     text-align: start;
   }
+}
+
+.friends-form {
+  margin-top: var(--size-4);
+}
+
+.friend-section {
+  display: grid;
+  gap: var(--size-2);
+  margin-top: var(--size-4);
+}
+
+.friend-section h3 {
+  margin: 0;
+  font-size: var(--font-size-1);
+}
+
+.friend-list {
+  display: grid;
+  gap: var(--size-2);
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+
+.friend-list li {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: var(--size-3);
+}
+
+.entry-author {
+  overflow-wrap: anywhere;
 }
 
 @media (prefers-reduced-motion: reduce) {
