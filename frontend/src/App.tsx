@@ -431,9 +431,10 @@ export default function App() {
     return (await clerk()?.session?.getToken()) ?? null;
   };
 
-  const handleUnauthorized = () => {
+  const handleUnauthorized = (token: string) => {
     const guest = guestSession();
     if (guest) {
+      if (guest.token !== token) return;
       clearGuestSession();
       setGuestSession(null);
       setStreetPassword("");
@@ -442,9 +443,13 @@ export default function App() {
       applyLocation("/sign-in", { replace: true, scroll: false });
       return;
     }
-    if (clerkUser()) {
-      setStatus("Your session expired. Sign in again.");
-    }
+    void getSessionToken()
+      .then((currentToken) => {
+        if (currentToken === token && clerkUser()) {
+          setStatus("Your session expired. Sign in again.");
+        }
+      })
+      .catch(() => {});
   };
 
   const [api, setApi] = createSignal<ApiClient>(
@@ -1156,13 +1161,19 @@ export default function App() {
     entryId: string,
     files: File[],
     onUploaded: (file: File) => void,
+    onUploadFailed: (file: File) => void,
     isCurrent: () => boolean,
   ) => {
     for (const file of files) {
       if (!isCurrent()) return;
-      const webp = await convertImageToWebp(file);
-      if (!isCurrent()) return;
-      await api().uploadAttachment(entryId, webp);
+      try {
+        const webp = await convertImageToWebp(file);
+        if (!isCurrent()) return;
+        await api().uploadAttachment(entryId, webp);
+      } catch (error) {
+        onUploadFailed(file);
+        throw error;
+      }
       onUploaded(file);
     }
   };
@@ -1222,6 +1233,11 @@ export default function App() {
           if (!saveIsCurrent(snapshot)) return;
           setNewImages((current) => current.filter((item) => item !== file));
         },
+        (file) => {
+          if (!saveIsCurrent(snapshot)) return;
+          setNewImages((current) => current.filter((item) => item !== file));
+          setImageNotice("An image could not be uploaded. Choose it again before saving again.");
+        },
         () => saveIsCurrent(snapshot),
       );
       if (!saveIsCurrent(snapshot)) return;
@@ -1244,7 +1260,7 @@ export default function App() {
           : apiErrorMessage(asApiError(error) ?? new ApiError(0, "network_error", "Network error"));
       if (pendingCreateId()) {
         setSaveError(
-          `Post saved, but an image could not be uploaded: ${message} Save again to retry, or discard this draft.`,
+          `Post saved, but an image could not be uploaded: ${message} Choose the image again to retry, or discard this draft.`,
         );
         void loadEntries();
       } else {
@@ -1425,6 +1441,11 @@ export default function App() {
           if (!saveIsCurrent(snapshot)) return;
           setEditImages((current) => current.filter((item) => item !== file));
         },
+        (file) => {
+          if (!saveIsCurrent(snapshot)) return;
+          setEditImages((current) => current.filter((item) => item !== file));
+          setImageNotice("An image could not be uploaded. Choose it again before saving again.");
+        },
         () => saveIsCurrent(snapshot),
       );
       if (!saveIsCurrent(snapshot)) return;
@@ -1458,6 +1479,10 @@ export default function App() {
     setDeletingIds((ids) => [...ids, entry.id]);
     try {
       await api().deleteEntry(entry.id);
+      if (pendingCreateId() === entry.id) {
+        createIdempotencyKeys.clear();
+        setPendingCreateId(null);
+      }
       await loadEntries();
       refreshPublicPost(entry.id);
     } catch (error) {

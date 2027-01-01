@@ -73,7 +73,11 @@ export default function DiaryFeed(props: Props) {
       next = result.nextCursor;
       hops += 1;
     } while (added.length === 0 && next && hops < 8);
-    return { items: [...existing, ...added], nextCursor: next };
+    const byId = new Map<string, PublicPost>();
+    for (const post of [...existing, ...added]) {
+      if (!byId.has(post.id)) byId.set(post.id, post);
+    }
+    return { items: [...byId.values()], nextCursor: next };
   };
 
   const loadFirst = async (client: ApiClient) => {
@@ -147,7 +151,11 @@ export default function DiaryFeed(props: Props) {
           if (!isFresh()) return;
           setPosts((current) => {
             const index = current.findIndex((post) => post.id === patch.id);
-            if (index === -1) return current;
+            if (index === -1) {
+              return [...current, updated].sort((left, right) =>
+                right.published_at.localeCompare(left.published_at) || right.id.localeCompare(left.id),
+              );
+            }
             const next = [...current];
             next[index] = updated;
             return next;

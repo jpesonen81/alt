@@ -136,11 +136,13 @@ describe("mock friends and Own feed", () => {
     });
     const first = createMockApiClient({ latencyMs: 0, seed: false, storageKey: "persisted-mock-test" });
     await first.registerDisposableSession("bob", "secret-word");
+    first.seedIncomingFriend("alice", [entry("friend-persisted", "private", "alice")]);
     const saved = [...storage.values()].join("\n");
     expect(saved).not.toContain("secret-word");
 
     const reloaded = createMockApiClient({ latencyMs: 0, seed: false, storageKey: "persisted-mock-test" });
     expect(await reloaded.getAccount()).toMatchObject({ username: "bob", kind: "disposable" });
+    expect((await reloaded.listFriendEntries()).items.map((item) => item.id)).toEqual(["friend-persisted"]);
     await expect(reloaded.loginDisposableSession("bob", "wrong-password")).rejects.toMatchObject({
       code: "unauthorized",
     });

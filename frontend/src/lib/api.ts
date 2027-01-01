@@ -156,8 +156,8 @@ export type ApiClientConfig = {
   baseUrl?: string;
   /** Returns a fresh Clerk or Worker disposable session token, or null when signed out. */
   getToken: () => Promise<string | null>;
-  /** Called when an authenticated request is rejected with 401. */
-  onUnauthorized?: () => void;
+  /** Called with the token used by an authenticated request rejected with 401. */
+  onUnauthorized?: (token: string) => void;
 };
 
 export type ListEntriesOptions = {
@@ -314,11 +314,13 @@ export function createApiClient(config: ApiClientConfig): ApiClient {
     if (options.idempotencyKey) {
       headers["Idempotency-Key"] = options.idempotencyKey;
     }
+    let requestToken: string | null = null;
     if (options.auth !== false) {
       const token = options.token ?? (await config.getToken());
       if (!token) {
         throw new ApiError(401, "unauthorized", "Sign in to continue.");
       }
+      requestToken = token;
       headers["Authorization"] = `Bearer ${token}`;
     }
 
@@ -343,13 +345,14 @@ export function createApiClient(config: ApiClientConfig): ApiClient {
       );
     }
 
-    return parseResponse<T>(response, requestId, options.auth !== false);
+    return parseResponse<T>(response, requestId, options.auth !== false, requestToken);
   }
 
   async function parseResponse<T>(
     response: Response,
     requestId: string,
     notifyUnauthorized = true,
+    token: string | null = null,
   ): Promise<T> {
 
     const responseRequestId = response.headers.get("x-request-id") ?? requestId;
@@ -381,8 +384,8 @@ export function createApiClient(config: ApiClientConfig): ApiClient {
           requestId: responseRequestId,
         });
       }
-      if (response.status === 401 && notifyUnauthorized) {
-        config.onUnauthorized?.();
+      if (response.status === 401 && notifyUnauthorized && token) {
+        config.onUnauthorized?.(token);
       }
       throw new ApiError(response.status, code, message, details, responseRequestId);
     }
@@ -404,11 +407,13 @@ export function createApiClient(config: ApiClientConfig): ApiClient {
     };
     if (options.contentType) headers["Content-Type"] = options.contentType;
     if (options.accept) headers.Accept = options.accept;
+    let requestToken: string | null = null;
     if (options.auth !== false) {
       const token = await config.getToken();
       if (!token) {
         throw new ApiError(401, "unauthorized", "Sign in to continue.");
       }
+      requestToken = token;
       headers["Authorization"] = `Bearer ${token}`;
     }
 
@@ -433,7 +438,7 @@ export function createApiClient(config: ApiClientConfig): ApiClient {
       );
     }
     if (!response.ok) {
-      await parseResponse(response, requestId, options.auth !== false);
+      await parseResponse(response, requestId, options.auth !== false, requestToken);
     }
     return response;
   }

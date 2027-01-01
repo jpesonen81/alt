@@ -284,6 +284,7 @@ type MockPersistedState = {
   living: string[];
   outgoing: string[];
   incoming: string[];
+  friendEntries: Entry[];
 };
 
 const DEFAULT_MOCK_ACCOUNT: AccountProfile = {
@@ -329,12 +330,16 @@ function readMockState(key: string): MockPersistedState | null {
     }
     const strings = (value: unknown): string[] =>
       Array.isArray(value) ? value.filter((item): item is string => typeof item === "string") : [];
+    const friendEntries = Array.isArray(record.friendEntries)
+      ? record.friendEntries.map(normalizeEntry).filter((item): item is Entry => item !== null)
+      : [];
     return {
       account,
       credentials,
       living: strings(record.living),
       outgoing: strings(record.outgoing),
       incoming: strings(record.incoming),
+      friendEntries,
     };
   } catch {
     return null;
@@ -382,7 +387,7 @@ export function createMockApiClient(options: MockApiOptions = {}): MockApiClient
   const outgoingFriends = new Set<string>(persisted?.outgoing ?? []);
   const incomingFriends = new Set<string>(persisted?.incoming ?? []);
   for (const name of incomingFriends) livingUsernames.add(name);
-  let friendEntries: Entry[] = [];
+  let friendEntries: Entry[] = persisted?.friendEntries ?? [];
   let mockAccount: AccountProfile = persisted?.account ?? { ...DEFAULT_MOCK_ACCOUNT };
 
   function saveState(): void {
@@ -392,6 +397,7 @@ export function createMockApiClient(options: MockApiOptions = {}): MockApiClient
       living: [...livingUsernames],
       outgoing: [...outgoingFriends],
       incoming: [...incomingFriends],
+      friendEntries,
     });
   }
 

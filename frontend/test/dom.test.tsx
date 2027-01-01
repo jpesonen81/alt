@@ -5,6 +5,7 @@ import { afterEach, describe, expect, it, vi } from "vitest";
 import FeedCard from "../src/FeedCard";
 import PublicFeed from "../src/PublicFeed";
 import PublicPostView from "../src/PublicPostView";
+import DiaryFeed from "../src/DiaryFeed";
 import type { Entry } from "../src/lib/api";
 import { createMockApiClient } from "../src/lib/mockApi";
 
@@ -123,5 +124,52 @@ describe("DOM components in mock mode", () => {
     expect(edit?.disabled).toBe(true);
     expect(remove?.disabled).toBe(true);
     expect(remove?.textContent).toBe("Deleting…");
+  });
+
+  it("adds a newly public post when its patch arrives", async () => {
+    const api = createMockApiClient({ latencyMs: 0, seed: false, storageKey: "dom-public-patch" });
+    api.reset();
+    await api.registerDisposableSession("bob", "pw");
+    const [patch, setPatch] = createSignal<{ id: string; generation: number } | null>(null);
+    const root = document.createElement("div");
+    document.body.append(root);
+    dispose = render(
+      () => (
+        <DiaryFeed
+          api={api}
+          feed="public"
+          identity="bob"
+          entries={[]}
+          entriesLoading={false}
+          entriesLoadingMore={false}
+          entriesError={null}
+          entryNextCursor={null}
+          onLoadMoreEntries={() => {}}
+          friendEntries={[]}
+          friendEntriesLoading={false}
+          friendEntriesLoadingMore={false}
+          friendEntriesError={null}
+          friendNextCursor={null}
+          onLoadMoreFriends={() => {}}
+          refreshKey={0}
+          publicPostPatch={patch()}
+          saving={false}
+          deletingIds={[]}
+          onEdit={() => {}}
+          onDelete={() => {}}
+          onShare={() => {}}
+        />
+      ),
+      root,
+    );
+
+    await waitFor(() => root.textContent?.includes("No public posts yet") ?? false);
+    const created = await api.createEntry({
+      title: "Newly public",
+      body: "Visible after the patch",
+      visibility: "public",
+    });
+    setPatch({ id: created.id, generation: 1 });
+    await waitFor(() => root.textContent?.includes("Newly public") ?? false);
   });
 });

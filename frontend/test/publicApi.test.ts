@@ -129,6 +129,10 @@ describe("public feed and disposable registration clients", () => {
       expect(onUnauthorized).not.toHaveBeenCalled();
       await expect(client.listEntries()).rejects.toMatchObject({ code: "unauthorized" });
       expect(onUnauthorized).toHaveBeenCalledTimes(1);
+      expect(onUnauthorized).toHaveBeenLastCalledWith("token_test");
+      await expect(client.exportDiary()).rejects.toMatchObject({ code: "unauthorized" });
+      expect(onUnauthorized).toHaveBeenCalledTimes(2);
+      expect(onUnauthorized).toHaveBeenLastCalledWith("token_test");
     } finally {
       vi.unstubAllGlobals();
     }
