@@ -12,7 +12,10 @@ type Props = {
   identity: string;
   entries: Entry[];
   entriesLoading: boolean;
+  entriesLoadingMore: boolean;
   entriesError: ApiError | null;
+  entryNextCursor: string | null;
+  onLoadMoreEntries: () => void;
   friendEntries: Entry[];
   friendEntriesLoading: boolean;
   friendEntriesLoadingMore: boolean;
@@ -177,7 +180,7 @@ export default function DiaryFeed(props: Props) {
   });
   const loading = createMemo(() =>
     props.feed === "own"
-      ? props.entriesLoading || props.friendEntriesLoading || props.friendEntriesLoadingMore
+      ? props.entriesLoading || props.entriesLoadingMore || props.friendEntriesLoading || props.friendEntriesLoadingMore
       : publicLoading() || props.entriesLoading,
   );
 
@@ -223,11 +226,24 @@ export default function DiaryFeed(props: Props) {
         </Match>
       </Switch>
 
+      <Show when={props.feed === "own" && props.entriesLoadingMore && items().length > 0}>
+        <p class="status-note" role="status">Loading more posts…</p>
+      </Show>
       <Show when={props.feed === "own" && props.friendEntriesLoadingMore && items().length > 0}>
         <p class="status-note" role="status">Loading more friends…</p>
       </Show>
       <Show when={props.feed === "public" && publicLoading() && items().length > 0}>
         <p class="status-note" role="status">Loading more posts…</p>
+      </Show>
+      <Show when={props.feed === "own" && props.entryNextCursor}>
+        <button
+          class="secondary-button compact-button"
+          type="button"
+          disabled={props.entriesLoading || props.entriesLoadingMore}
+          onClick={props.onLoadMoreEntries}
+        >
+          {props.entriesLoadingMore ? "Loading more posts…" : "Load more posts"}
+        </button>
       </Show>
       <Show when={props.feed === "own" && props.friendNextCursor}>
         <button

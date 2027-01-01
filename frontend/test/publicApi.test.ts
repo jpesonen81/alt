@@ -35,6 +35,21 @@ describe("public feed and disposable registration clients", () => {
     });
   });
 
+  it("uses the Worker default page size for mock owner entries", async () => {
+    const client = createMockApiClient({
+      latencyMs: 0,
+      seed: false,
+      storageKey: "munjuttu.mock.owner-page-size",
+    });
+    client.reset();
+    for (let index = 0; index < 21; index += 1) {
+      await client.createEntry({ title: `Entry ${index}`, body: "Body" });
+    }
+    const first = await client.listEntries();
+    expect(first.items).toHaveLength(20);
+    expect(first.nextCursor).toEqual("20");
+  });
+
   it("burns an expired mock disposable account before listing public posts", async () => {
     vi.useFakeTimers();
     vi.setSystemTime(new Date("2026-12-24T00:00:00Z"));

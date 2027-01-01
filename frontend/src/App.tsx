@@ -28,6 +28,7 @@ import {
   isAcceptedImage,
 } from "./lib/image";
 import { isComposerBackdropClick } from "./lib/composerDialog";
+import { dedupeEntriesById } from "./lib/feed";
 import {
   composerCreateIdempotencyKey,
   composerSaveIsCurrent,
@@ -407,7 +408,9 @@ export default function App() {
   // Entry list loads for the current identity and clears when that identity changes.
   const [entries, setEntries] = createSignal<Entry[]>([]);
   const [entriesLoading, setEntriesLoading] = createSignal(false);
+  const [entriesLoadingMore, setEntriesLoadingMore] = createSignal(false);
   const [entriesError, setEntriesError] = createSignal<ApiError | null>(null);
+  const [entryNextCursor, setEntryNextCursor] = createSignal<string | null>(null);
   const [friendEntries, setFriendEntries] = createSignal<Entry[]>([]);
   const [friendEntriesLoading, setFriendEntriesLoading] = createSignal(false);
   const [friendEntriesLoadingMore, setFriendEntriesLoadingMore] = createSignal(false);
@@ -416,15 +419,19 @@ export default function App() {
   const [publicFeedRefreshKey, setPublicFeedRefreshKey] = createSignal(0);
   const [publicPostPatch, setPublicPostPatch] = createSignal<{ id: string; generation: number } | null>(null);
   let entriesRequest = 0;
+  let entriesMoreRequest = 0;
   let friendFeedRequest = 0;
 
   const clearEntries = () => {
     entriesRequest += 1;
+    entriesMoreRequest += 1;
     friendFeedRequest += 1;
     setFriendsOpen(false);
     setEntries([]);
     setEntriesError(null);
     setEntriesLoading(false);
+    setEntriesLoadingMore(false);
+    setEntryNextCursor(null);
     setFriendEntries([]);
     setFriendEntriesError(null);
     setFriendEntriesLoading(false);
@@ -440,16 +447,20 @@ export default function App() {
     }
 
     const requestId = ++entriesRequest;
+    entriesMoreRequest += 1;
     friendFeedRequest += 1;
     setEntriesLoading(true);
+    setEntriesLoadingMore(false);
+    setEntryNextCursor(null);
     setFriendEntriesLoading(true);
     setFriendEntriesLoadingMore(false);
     setFriendNextCursor(null);
     const loadOwn = async () => {
       try {
-        const result = await client.listEntries();
+        const result = await client.listEntries({ limit: 20 });
         if (requestId !== entriesRequest || identity !== sessionIdentity()) return;
-        setEntries(result.items);
+        setEntries(dedupeEntriesById(result.items));
+        setEntryNextCursor(result.nextCursor);
         setEntriesError(null);
       } catch (error) {
         if (requestId !== entriesRequest || identity !== sessionIdentity()) return;
@@ -464,7 +475,7 @@ export default function App() {
       try {
         const result = await client.listFriendEntries({ limit: 100 });
         if (requestId !== entriesRequest || identity !== sessionIdentity()) return;
-        setFriendEntries(result.items);
+        setFriendEntries(dedupeEntriesById(result.items));
         setFriendNextCursor(result.nextCursor);
         setFriendEntriesError(null);
       } catch (error) {
@@ -477,6 +488,31 @@ export default function App() {
       }
     };
     await Promise.all([loadOwn(), loadFriends()]);
+  };
+
+  const loadMoreEntries = async () => {
+    const identity = sessionIdentity();
+    const client = identity ? api() : null;
+    const cursor = entryNextCursor();
+    if (!client || !identity || !cursor || entriesLoadingMore()) return;
+
+    const requestId = ++entriesMoreRequest;
+    setEntriesLoadingMore(true);
+    setEntriesError(null);
+    try {
+      const result = await client.listEntries({ limit: 20, cursor });
+      if (requestId !== entriesMoreRequest || identity !== sessionIdentity()) return;
+      setEntries((current) => dedupeEntriesById([...current, ...result.items]));
+      setEntryNextCursor(result.nextCursor);
+    } catch (error) {
+      if (requestId === entriesMoreRequest && identity === sessionIdentity()) {
+        setEntriesError(asApiError(error));
+      }
+    } finally {
+      if (requestId === entriesMoreRequest && identity === sessionIdentity()) {
+        setEntriesLoadingMore(false);
+      }
+    }
   };
 
   const loadMoreFriends = async () => {
@@ -1721,9 +1757,9 @@ export default function App() {
                           setPublicFeedRefreshKey((value) => value + 1);
                           void loadEntries();
                         }}
-                        disabled={entriesLoading() || friendEntriesLoading() || friendEntriesLoadingMore()}
+                        disabled={entriesLoading() || entriesLoadingMore() || friendEntriesLoading() || friendEntriesLoadingMore()}
                       >
-                        {entriesLoading() || friendEntriesLoading() || friendEntriesLoadingMore() ? "Loading…" : "Refresh"}
+                        {entriesLoading() || entriesLoadingMore() || friendEntriesLoading() || friendEntriesLoadingMore() ? "Loading…" : "Refresh"}
                       </button>
                     </Show>
                     <button
@@ -1791,7 +1827,10 @@ export default function App() {
                   identity={sessionIdentity() ?? ""}
                   entries={entries()}
                   entriesLoading={entriesLoading()}
+                  entriesLoadingMore={entriesLoadingMore()}
                   entriesError={entriesError()}
+                  entryNextCursor={entryNextCursor()}
+                  onLoadMoreEntries={() => void loadMoreEntries()}
                   friendEntries={friendEntries()}
                   friendEntriesLoading={friendEntriesLoading()}
                   friendEntriesLoadingMore={friendEntriesLoadingMore()}

@@ -525,7 +525,9 @@ export function createMockApiClient(options: MockApiOptions = {}): MockApiClient
       const sorted = sortEntries(entries);
       const offset = listOptions.cursor ? Number.parseInt(listOptions.cursor, 10) : 0;
       const start = Number.isFinite(offset) && offset > 0 ? offset : 0;
-      const limit = listOptions.limit && listOptions.limit > 0 ? listOptions.limit : 50;
+      const limit = listOptions.limit && listOptions.limit > 0
+        ? Math.min(100, Math.floor(listOptions.limit))
+        : 20;
       const page = sorted.slice(start, start + limit);
       const next = start + limit < sorted.length ? String(start + limit) : null;
       return { items: page, nextCursor: next };

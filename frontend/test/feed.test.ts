@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
 import type { Entry, PublicPost } from "../src/lib/api";
-import { feedItemId, makeSignedInFeedItems } from "../src/lib/feed";
+import { dedupeEntriesById, feedItemId, makeSignedInFeedItems } from "../src/lib/feed";
 
 function entry(id: string, visibility: Entry["visibility"]): Entry {
   return {
@@ -40,6 +40,15 @@ describe("signed-in diary feed", () => {
       "own-private",
       "other",
     ]);
+  });
+
+  it("removes duplicate owner rows by id", () => {
+    const first = { ...entry("same", "private"), title: "first" };
+    const duplicate = { ...entry("same", "private"), title: "duplicate" };
+    expect(dedupeEntriesById([first, duplicate]).map((item) => item.title)).toEqual(["first"]);
+    const items = makeSignedInFeedItems([first, duplicate], [], () => 0);
+    expect(items).toHaveLength(1);
+    expect(items[0]?.kind === "entry" && items[0].entry.title).toBe("first");
   });
 
   it("keeps owner entries even when the public page omits them", () => {
