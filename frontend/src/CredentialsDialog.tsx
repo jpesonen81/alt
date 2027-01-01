@@ -1,4 +1,4 @@
-import { Show, createEffect, onCleanup } from "solid-js";
+import { Show, createEffect, createSignal, onCleanup } from "solid-js";
 
 export type RevealedCredentials = {
   username: string;
@@ -12,10 +12,14 @@ type CredentialsDialogProps = {
 
 export default function CredentialsDialog(props: CredentialsDialogProps) {
   let dialog: HTMLDialogElement | undefined;
+  const [copied, setCopied] = createSignal<"username" | "password" | null>(null);
+  const [copyError, setCopyError] = createSignal<string | null>(null);
 
   createEffect(
     () => props.credentials,
     (credentials) => {
+      setCopied(null);
+      setCopyError(null);
       queueMicrotask(() => {
         const node = dialog;
         if (!node) return;
@@ -28,6 +32,23 @@ export default function CredentialsDialog(props: CredentialsDialogProps) {
   onCleanup(() => {
     if (dialog?.open) dialog.close();
   });
+
+  const copyValue = async (field: "username" | "password", value: string) => {
+    setCopyError(null);
+    const clipboard = navigator.clipboard;
+    if (!clipboard?.writeText) {
+      setCopied(null);
+      setCopyError("Clipboard is unavailable. Select the text and copy it manually.");
+      return;
+    }
+    try {
+      await clipboard.writeText(value);
+      setCopied(field);
+    } catch {
+      setCopied(null);
+      setCopyError("Could not copy. Select the text and copy it manually.");
+    }
+  };
 
   return (
     <dialog
@@ -61,13 +82,39 @@ export default function CredentialsDialog(props: CredentialsDialogProps) {
             <dl class="credential-list">
               <div>
                 <dt>Nickname</dt>
-                <dd><code>{credentials().username}</code></dd>
+                <dd>
+                  <code>{credentials().username}</code>
+                  <button
+                    class="link-button credential-copy"
+                    type="button"
+                    onClick={() => void copyValue("username", credentials().username)}
+                  >
+                    {copied() === "username" ? "Copied" : "Copy"}
+                  </button>
+                </dd>
               </div>
               <div>
                 <dt>Password</dt>
-                <dd><code>{credentials().password}</code></dd>
+                <dd>
+                  <code>{credentials().password}</code>
+                  <button
+                    class="link-button credential-copy"
+                    type="button"
+                    onClick={() => void copyValue("password", credentials().password)}
+                  >
+                    {copied() === "password" ? "Copied" : "Copy"}
+                  </button>
+                </dd>
               </div>
             </dl>
+            <Show when={copyError()}>
+              {(message) => <p class="error-note" role="alert">{message()}</p>}
+            </Show>
+            <Show when={copied()}>
+              <p class="status-note" role="status">
+                Copied {copied() === "username" ? "nickname" : "password"} to the clipboard.
+              </p>
+            </Show>
             <button class="secondary-button compact-button" type="button" onClick={props.onClose}>
               I saved them
             </button>
