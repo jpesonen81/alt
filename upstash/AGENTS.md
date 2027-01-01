@@ -6,7 +6,7 @@ The root [`AGENTS.md`](../AGENTS.md) holds repo-wide status. [`README.md`](./REA
 
 ## Working rules
 
-- Redis carries diary Pub/Sub and the implemented disposable mint/login rate limits. Turso remains authoritative; broader write limits, create idempotency, and recent-list caching remain deferred unless explicitly implemented.
+- Redis carries diary Pub/Sub and the implemented disposable mint/login rate limits. Turso remains authoritative for entries and durable create idempotency; broader write limits and recent-list caching remain deferred unless explicitly implemented.
 - The Worker publishes through the Upstash REST API and the gateway subscribes through the TLS Redis URL. Keep diary event publish best-effort and preserve the documented fail-closed login rate-limit behavior.
 - Blob stores private WebP objects only. The Worker proxies authorized owner and public-image reads; browsers must never receive the Blob token or a direct Blob URL.
 - Preserve the 2 MiB per-image and six-image entry limits. Video and audio remain deferred.

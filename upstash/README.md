@@ -27,7 +27,7 @@ Expected: realtime publish and private image proxying work, and Turso remains au
 - The Worker publishes `ENTRY_CHANGED` and sanitized `PUBLIC_POST_CHANGED` events to Redis channel `realtime:events` with the Upstash REST API (`UPSTASH_REDIS_REST_URL`, `UPSTASH_REDIS_REST_TOKEN`).
 - The Go gateway subscribes with the TLS Redis URL (`UPSTASH_REDIS_URL`, `rediss://...`).
 - A publish failure does not fail the HTTP write. Turso remains the source of truth.
-- Disposable mint/login rate limiting is implemented; broader write rate limiting, create idempotency, and recent-list caching are deferred.
+- Disposable mint/login rate limiting is implemented; broader write rate limiting and recent-list caching are deferred. Create idempotency is durable in Turso, not Redis.
 - Image uploads are Worker-proxied. The API accepts WebP only, at most 2 MiB each and 6 images per entry. The Worker stores bytes in a private bucket with `UPSTASH_BLOB_TOKEN`. Turso keeps attachment metadata. The browser never receives the Blob token or a Blob URL. Public posts read images through unauthenticated Worker routes. Video and audio stay deferred.
 - Vector, QStash, and Workflow are unused in this POC.
 
@@ -63,7 +63,6 @@ Current use:
 Later use, still deferred:
 
 - Broader write rate limits
-- Create idempotency
 - Short-lived recent-entry cache
 
 Redis stays a supporting store. Durable diary records stay in Turso.

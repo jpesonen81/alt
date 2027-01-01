@@ -1,5 +1,9 @@
 import { describe, expect, it } from "vitest";
-import { composerSaveIsCurrent, snapshotComposerSave } from "../src/lib/composerSave";
+import {
+  composerCreateIdempotencyKey,
+  composerSaveIsCurrent,
+  snapshotComposerSave,
+} from "../src/lib/composerSave";
 
 function file(name: string): File {
   return new File(["x"], name, { type: "image/webp" });
@@ -13,6 +17,7 @@ describe("composer save snapshot", () => {
       requestId: 1,
       identity: "demo",
       entryId: "post-a",
+      idempotencyKey: "create-key",
       files,
       removals,
     });
@@ -22,6 +27,7 @@ describe("composer save snapshot", () => {
 
     expect(snapshot.files.map((item) => item.name)).toEqual(["a.webp"]);
     expect(snapshot.removals).toEqual(["att-1"]);
+    expect(snapshot.idempotencyKey).toBe("create-key");
   });
 });
 
@@ -96,5 +102,26 @@ describe("composer save generation", () => {
         editingId: "post-b",
       }),
     ).toBe(false);
+  });
+});
+
+describe("composer create idempotency keys", () => {
+  it("reuses the key for identical fields and restores it after an edit is reverted", () => {
+    const keys = new Map<string, string>();
+    let next = 0;
+    const generate = () => `key-${++next}`;
+    const fields = {
+      title: "Title",
+      body: "Body",
+      mood: null,
+      visibility: "private",
+    };
+
+    expect(composerCreateIdempotencyKey(keys, fields, generate)).toBe("key-1");
+    expect(composerCreateIdempotencyKey(keys, fields, generate)).toBe("key-1");
+    expect(
+      composerCreateIdempotencyKey(keys, { ...fields, title: "Edited" }, generate),
+    ).toBe("key-2");
+    expect(composerCreateIdempotencyKey(keys, fields, generate)).toBe("key-1");
   });
 });

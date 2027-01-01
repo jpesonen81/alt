@@ -65,11 +65,16 @@ CREATE TABLE entries (
   visibility TEXT NOT NULL DEFAULT 'private',
   published_at TEXT,
   created_at TEXT NOT NULL,
-  updated_at TEXT NOT NULL
+  updated_at TEXT NOT NULL,
+  idempotency_key_hash TEXT,
+  idempotency_request_hash TEXT
 );
 
 CREATE INDEX idx_entries_owner_created_at
   ON entries (owner_principal_id, created_at DESC);
+
+CREATE UNIQUE INDEX idx_entries_owner_idempotency_key
+  ON entries (owner_principal_id, idempotency_key_hash);
 
 CREATE TABLE relationships (
   id TEXT PRIMARY KEY,
@@ -81,6 +86,8 @@ CREATE TABLE relationships (
 ```
 
 The `attachments` table stores image metadata: id, owner, entry, Blob object key, file name, media type, byte size, and created time. Media bytes live in private Upstash Blob. The Worker accepts WebP only.
+
+Entry idempotency uses nullable `idempotency_key_hash` and `idempotency_request_hash` columns. The unique `(owner_principal_id, idempotency_key_hash)` index makes the entry insert and its retry identity atomic; raw keys and hashes stay out of API and export projections. The migration is [`drizzle/20270101165323_entry_idempotency/`](./drizzle/20270101165323_entry_idempotency/).
 
 For this diary app, a plain remote database is the current design. Local-first sync stays out of the POC.
 
@@ -250,7 +257,7 @@ const db = createClient({
 
 ## Design notes
 
-- Keep the `owner_principal_id, created_at DESC` index for diary lists.
+- Keep the `owner_principal_id, created_at DESC` index for diary lists and the unique `(owner_principal_id, idempotency_key_hash)` index for create retries.
 - Count rows touched, not rows returned.
 - Keep Redis optional for correctness. Realtime publish failure does not fail a Turso write.
 - Use one Turso DB for the POC.
@@ -261,7 +268,7 @@ const db = createClient({
 | Need | Prefer |
 | --- | --- |
 | Durable diary entries, relational queries, indexes | Turso |
-| Realtime Pub/Sub and disposable mint/login rate limits now; later cache, broader write limits, idempotency | Upstash Redis |
+| Realtime Pub/Sub and disposable mint/login rate limits now; later cache and broader write limits | Upstash Redis |
 | Object/file storage | Upstash Blob |
 
 ## Sources

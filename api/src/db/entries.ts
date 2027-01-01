@@ -16,7 +16,12 @@ export type CreateEntryInput = Pick<
   NewEntry,
   "id" | "title" | "body" | "mood" | "createdAt" | "updatedAt"
 > &
-  Partial<Pick<NewEntry, "visibility" | "publishedAt">>;
+  Partial<
+    Pick<
+      NewEntry,
+      "visibility" | "publishedAt" | "idempotencyKeyHash" | "idempotencyRequestHash"
+    >
+  >;
 export type EntryPatch = Partial<Pick<Entry, "title" | "body" | "mood" | "visibility" | "publishedAt">> &
   Pick<Entry, "updatedAt">;
 
@@ -79,6 +84,24 @@ export async function getEntryForUser(
   return entry;
 }
 
+export async function getEntryForUserByIdempotencyKey(
+  db: Pick<EntryDatabase, "select">,
+  ownerPrincipalId: string,
+  keyHash: string,
+): Promise<Entry | undefined> {
+  const [entry] = await db
+    .select()
+    .from(entries)
+    .where(
+      and(
+        eq(entries.ownerPrincipalId, ownerPrincipalId),
+        eq(entries.idempotencyKeyHash, keyHash),
+      ),
+    )
+    .limit(1);
+  return entry;
+}
+
 export async function getEntryOwnerId(
   db: EntryDatabase,
   id: string,
@@ -103,6 +126,26 @@ export async function createEntryForUser(
       ownerPrincipalId,
       visibility: input.visibility ?? "private",
       publishedAt: input.publishedAt ?? null,
+    })
+    .returning();
+  return entry;
+}
+
+export async function createEntryForUserIdempotent(
+  db: Pick<EntryDatabase, "insert">,
+  ownerPrincipalId: string,
+  input: CreateEntryInput & { idempotencyKeyHash: string; idempotencyRequestHash: string },
+): Promise<Entry | undefined> {
+  const [entry] = await db
+    .insert(entries)
+    .values({
+      ...input,
+      ownerPrincipalId,
+      visibility: input.visibility ?? "private",
+      publishedAt: input.publishedAt ?? null,
+    })
+    .onConflictDoNothing({
+      target: [entries.ownerPrincipalId, entries.idempotencyKeyHash],
     })
     .returning();
   return entry;

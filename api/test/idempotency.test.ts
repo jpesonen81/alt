@@ -14,7 +14,7 @@ vi.mock("../src/db", () => ({
 import { verifyToken } from "@clerk/backend";
 import app from "../src/index";
 import { withDb, type AppDatabase } from "../src/db";
-import { identities, principals } from "../src/db/schema";
+import { entries, identities, principals } from "../src/db/schema";
 import { resetTestBlobStore } from "../src/lib/blob";
 
 const ENV = {
@@ -71,7 +71,7 @@ afterEach(() => {
   vi.unstubAllGlobals();
 });
 
-function createRequest(key: string, userId = "user_1") {
+function createRequest(key: string, userId = "user_1", title = `Title ${userId}`) {
   return app.request(
     "http://localhost/api/entries",
     {
@@ -81,7 +81,7 @@ function createRequest(key: string, userId = "user_1") {
         "Content-Type": "application/json",
         "Idempotency-Key": key,
       },
-      body: JSON.stringify({ title: `Title ${userId}`, body: "Body" }),
+      body: JSON.stringify({ title, body: "Body" }),
     },
     ENV,
   );
@@ -98,30 +98,21 @@ async function listedEntries(userId = "user_1"): Promise<EntryResponse[]> {
 }
 
 function mockRedis() {
-  const values = new Map<string, string>();
-  const fetchMock = vi.fn(async (input: RequestInfo | URL, init?: RequestInit) => {
+  const fetchMock = vi.fn(async (input: RequestInfo | URL) => {
     const url = String(input);
-    if (url.endsWith("/pipeline")) {
-      const commands = JSON.parse(String(init?.body)) as string[][];
-      const results = commands.map(([command, key, value]) => {
-        if (command === "SET") {
-          if (values.has(key)) return null;
-          values.set(key, value);
-          return "OK";
-        }
-        if (command === "GET") return values.get(key) ?? null;
-        if (command === "DEL") return values.delete(key) ? 1 : 0;
-        throw new Error(`Unexpected Redis command: ${command}`);
-      });
-      return new Response(JSON.stringify(results.map((result) => ({ result }))), { status: 200 });
-    }
     if (url.includes("/publish/")) {
       return new Response(JSON.stringify({ result: 1 }), { status: 200 });
     }
     throw new Error(`Unexpected fetch: ${url}`);
   });
   vi.stubGlobal("fetch", fetchMock);
-  return { fetchMock, values };
+  return { fetchMock };
+}
+
+function publishCount(redis: { fetchMock: ReturnType<typeof vi.fn> }): number {
+  return redis.fetchMock.mock.calls.filter((call) =>
+    String(call[0]).includes("/publish/"),
+  ).length;
 }
 
 describe("entry create idempotency", () => {
@@ -135,10 +126,9 @@ describe("entry create idempotency", () => {
     expect(replay.status).toBe(200);
     expect(await replay.json()).toEqual(created);
     expect(await listedEntries()).toHaveLength(1);
-    expect(redis.values.size).toBe(1);
-    expect(
-      redis.fetchMock.mock.calls.filter((call) => String(call[0]).includes("/publish/")),
-    ).toHaveLength(1);
+    expect(publishCount(redis)).toBe(1);
+    expect(JSON.stringify(created)).not.toContain("retry-1");
+    expect(JSON.stringify(created)).not.toContain("idempotency");
   });
 
   it("scopes the same key to different principals", async () => {
@@ -152,40 +142,140 @@ describe("entry create idempotency", () => {
     );
     expect(await listedEntries("user_1")).toHaveLength(1);
     expect(await listedEntries("user_2")).toHaveLength(1);
-    expect(redis.values.size).toBe(2);
+    expect(publishCount(redis)).toBe(2);
   });
 
-  it("fails before writing when Redis is unavailable", async () => {
-    vi.stubGlobal("fetch", vi.fn(async () => {
+  it("does not require Redis for a create or its replay", async () => {
+    const fetchMock = vi.fn(async () => {
       throw new Error("redis down");
-    }));
+    });
+    vi.stubGlobal("fetch", fetchMock);
 
-    const response = await createRequest("redis-down");
-    expect(response.status).toBe(503);
-    expect(((await response.json()) as { error: { code: string } }).error.code).toBe("internal_error");
-    expect(await listedEntries()).toEqual([]);
+    const first = await createRequest("redis-down");
+    expect(first.status).toBe(201);
+    const created = (await first.json()) as EntryResponse;
+    const replay = await createRequest("redis-down");
+    expect(replay.status).toBe(200);
+    expect(await replay.json()).toEqual(created);
+    expect(await listedEntries()).toHaveLength(1);
+    expect(fetchMock).toHaveBeenCalledTimes(1);
   });
 
-  it("releases a reservation when the database create fails", async () => {
-    const redis = mockRedis();
+  it("allows a retry after a database failure before commit", async () => {
+    mockRedis();
+    vi.mocked(withDb).mockImplementationOnce((async (
+      _env: unknown,
+      operation: (database: AppDatabase) => Promise<unknown>,
+    ) => operation(db)) as never);
     vi.mocked(withDb).mockImplementationOnce(async () => {
       throw new Error("database down");
     });
 
     const failed = await createRequest("retry-after-db-failure");
     expect(failed.status).toBe(500);
-    expect(redis.values.size).toBe(0);
+    expect(await listedEntries()).toEqual([]);
 
     const retry = await createRequest("retry-after-db-failure");
     expect(retry.status).toBe(201);
     expect(await listedEntries()).toHaveLength(1);
   });
 
-  it("rejects malformed keys before contacting Redis", async () => {
+  it("retries a busy database transaction and then creates once", async () => {
+    mockRedis();
+    let calls = 0;
+    vi.mocked(withDb).mockImplementation((async (
+      _env: unknown,
+      operation: (database: AppDatabase) => Promise<unknown>,
+    ) => {
+      calls += 1;
+      if (calls === 2) throw new Error("database is locked");
+      return operation(db);
+    }) as never);
+
+    const response = await createRequest("busy-retry");
+    expect(response.status).toBe(201);
+    expect(await listedEntries()).toHaveLength(1);
+  });
+
+  it("reconciles a lost database reply after commit instead of duplicating", async () => {
+    const redis = mockRedis();
+    vi.mocked(withDb).mockImplementationOnce((async (
+      _env: unknown,
+      operation: (database: AppDatabase) => Promise<unknown>,
+    ) => operation(db)) as never);
+    vi.mocked(withDb).mockImplementationOnce((async (
+      _env: unknown,
+      operation: (database: AppDatabase) => Promise<unknown>,
+    ) => {
+      await operation(db);
+      throw new Error("lost database reply");
+    }) as never);
+
+    const response = await createRequest("lost-reply");
+    expect(response.status).toBe(200);
+    expect(await listedEntries()).toHaveLength(1);
+    expect(publishCount(redis)).toBe(1);
+
+    const replay = await createRequest("lost-reply");
+    expect(replay.status).toBe(200);
+    expect(await listedEntries()).toHaveLength(1);
+    expect(publishCount(redis)).toBe(1);
+  });
+
+  it("rejects a different payload for the same owner and key", async () => {
+    mockRedis();
+    const first = await createRequest("same-key", "user_1", "Original");
+    expect(first.status).toBe(201);
+
+    const conflict = await createRequest("same-key", "user_1", "Different");
+    expect(conflict.status).toBe(409);
+    expect(await listedEntries()).toHaveLength(1);
+  });
+
+  it("replays concurrent identical creates without a false conflict", async () => {
+    const redis = mockRedis();
+    const responses = await Promise.all([
+      createRequest("concurrent-key"),
+      createRequest("concurrent-key"),
+    ]);
+
+    expect(responses.map((response) => response.status).sort()).toEqual([200, 201]);
+    const bodies = await Promise.all(responses.map((response) => response.json()));
+    expect(new Set(bodies.map((body) => (body as EntryResponse).id)).size).toBe(1);
+    expect(await listedEntries()).toHaveLength(1);
+    expect(publishCount(redis)).toBe(1);
+  });
+
+  it("returns a conflict only for a stored different payload under concurrency", async () => {
+    mockRedis();
+    const responses = await Promise.all([
+      createRequest("concurrent-conflict", "user_1", "Original"),
+      createRequest("concurrent-conflict", "user_1", "Different"),
+    ]);
+
+    expect(responses.map((response) => response.status).sort((a, b) => a - b)).toEqual([201, 409]);
+    expect(await listedEntries()).toHaveLength(1);
+  });
+
+  it("rejects malformed keys before contacting any service", async () => {
     const fetchMock = vi.fn();
     vi.stubGlobal("fetch", fetchMock);
     const response = await createRequest("not a valid key");
     expect(response.status).toBe(400);
     expect(fetchMock).not.toHaveBeenCalled();
+  });
+
+  it("stores only hashed idempotency fields on the entry", async () => {
+    mockRedis();
+    const response = await createRequest("raw-key");
+    expect(response.status).toBe(201);
+
+    const [row] = await db.select().from(entries);
+    expect(row?.idempotencyKeyHash).toMatch(/^[a-f0-9]{64}$/);
+    expect(row?.idempotencyRequestHash).toMatch(/^[a-f0-9]{64}$/);
+    expect(row?.idempotencyKeyHash).not.toContain("raw-key");
+    const list = await listedEntries();
+    expect(JSON.stringify(list)).not.toContain("idempotency");
+    expect(JSON.stringify(list)).not.toContain(row?.idempotencyKeyHash);
   });
 });

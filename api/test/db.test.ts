@@ -327,6 +327,7 @@ describe("Drizzle schema metadata", () => {
     expect(getTableConfig(entries).indexes.map((index) => index.config.name)).toEqual([
       "idx_entries_owner_created_at",
       "idx_entries_visibility_published_at",
+      "idx_entries_owner_idempotency_key",
     ]);
 
     const attachmentConfig = getTableConfig(attachments);
