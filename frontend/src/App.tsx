@@ -577,13 +577,36 @@ export default function App() {
   const createIdempotencyKeys = new Map<string, string>();
   const [saveError, setSaveError] = createSignal<string | null>(null);
   const [editingId, setEditingId] = createSignal<string | null>(null);
+  const [editingEntrySnapshot, setEditingEntrySnapshot] = createSignal<Entry | null>(null);
   const [feed, setFeed] = createSignal<Feed>("public");
   const [composerOpen, setComposerOpen] = createSignal(false);
-  const editingEntry = createMemo(() => entries().find((entry) => entry.id === editingId()) ?? null);
+  const editingEntry = createMemo(() => {
+    const id = editingId();
+    const snapshot = editingEntrySnapshot();
+    return id && snapshot?.id === id ? snapshot : null;
+  });
   const [shareNote, setShareNote] = createSignal<string | null>(null);
   const [saveNote, setSaveNote] = createSignal<string | null>(null);
   const [deleteError, setDeleteError] = createSignal<string | null>(null);
   const [postRefreshKey, setPostRefreshKey] = createSignal(0);
+
+  const resetDiaryDrafts = () => {
+    setEditingId(null);
+    setEditingEntrySnapshot(null);
+    setNewEntry(() => ({ title: "", body: "", mood: "", visibility: "private" }));
+    setEditEntry(() => ({ title: "", body: "", mood: "", visibility: "private" }));
+    setNewImages([]);
+    setEditImages([]);
+    setRemovedAttachmentIds([]);
+    setPendingCreateId(null);
+    createIdempotencyKeys.clear();
+    setSaveError(null);
+    setSaveNote(null);
+    setShareNote(null);
+    setDeleteError(null);
+    setFeed("public");
+    setComposerOpen(false);
+  };
 
   let welcomeTitle: HTMLHeadingElement | undefined;
   let accountMenuRoot: HTMLDivElement | undefined;
@@ -731,12 +754,9 @@ export default function App() {
       setExportError(null);
       setExportNote(null);
       clearEntries();
-      setEditingId(null);
       saveRequest += 1;
-      createIdempotencyKeys.clear();
-      setPendingCreateId(null);
       setSaving(false);
-      setComposerOpen(false);
+      resetDiaryDrafts();
       if (!identity) return;
       void loadEntries(client);
     },
@@ -948,9 +968,12 @@ export default function App() {
     entryId: string,
     files: File[],
     onUploaded: (file: File) => void,
+    isCurrent: () => boolean,
   ) => {
     for (const file of files) {
+      if (!isCurrent()) return;
       const webp = await convertImageToWebp(file);
+      if (!isCurrent()) return;
       await api().uploadAttachment(entryId, webp);
       onUploaded(file);
     }
@@ -1004,10 +1027,15 @@ export default function App() {
         const updated = await api().updateEntry(entryId, write);
         visibility = updated.visibility;
       }
-      await uploadPendingImages(entryId, snapshot.files, (file) => {
-        if (!saveIsCurrent(snapshot)) return;
-        setNewImages((current) => current.filter((item) => item !== file));
-      });
+      await uploadPendingImages(
+        entryId,
+        snapshot.files,
+        (file) => {
+          if (!saveIsCurrent(snapshot)) return;
+          setNewImages((current) => current.filter((item) => item !== file));
+        },
+        () => saveIsCurrent(snapshot),
+      );
       if (!saveIsCurrent(snapshot)) return;
       setSaving(false);
       createIdempotencyKeys.clear();
@@ -1036,6 +1064,7 @@ export default function App() {
     if (saving()) return;
     saveRequest += 1;
     setEditingId(entry.id);
+    setEditingEntrySnapshot(entry);
     setEditEntry(() => ({
       title: entry.title,
       body: entry.body,
@@ -1052,6 +1081,7 @@ export default function App() {
 
   const cancelEdit = () => {
     setEditingId(null);
+    setEditingEntrySnapshot(null);
     setEditImages([]);
     setRemovedAttachmentIds([]);
     setSaveError(null);
@@ -1117,13 +1147,18 @@ export default function App() {
         } catch (error) {
           if (!(error instanceof ApiError) || error.status !== 404) throw error;
         }
-        if (!saveIsCurrent(snapshot)) continue;
+        if (!saveIsCurrent(snapshot)) return;
         setRemovedAttachmentIds((current) => current.filter((item) => item !== attachmentId));
       }
-      await uploadPendingImages(id, snapshot.files, (file) => {
-        if (!saveIsCurrent(snapshot)) return;
-        setEditImages((current) => current.filter((item) => item !== file));
-      });
+      await uploadPendingImages(
+        id,
+        snapshot.files,
+        (file) => {
+          if (!saveIsCurrent(snapshot)) return;
+          setEditImages((current) => current.filter((item) => item !== file));
+        },
+        () => saveIsCurrent(snapshot),
+      );
       if (!saveIsCurrent(snapshot)) return;
       setSaving(false);
       setEditingId(null);
