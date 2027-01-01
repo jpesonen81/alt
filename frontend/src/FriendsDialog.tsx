@@ -10,8 +10,23 @@ type Props = {
 };
 
 function errorMessage(error: unknown): string {
-  if (error instanceof ApiError) return error.message;
-  return "Could not update friends right now.";
+  if (!(error instanceof ApiError)) return "Could not update friends right now.";
+  switch (error.code) {
+    case "validation_error":
+      return "Choose a valid username.";
+    case "not_found":
+      return "That username or grant could not be found.";
+    case "conflict":
+      return "That change conflicts with an existing grant.";
+    case "unauthorized":
+      return "Your session expired. Sign in again.";
+    case "rate_limited":
+      return "Too many attempts. Wait a moment and try again.";
+    case "network_error":
+      return "Could not reach the diary. Check your connection and try again.";
+    default:
+      return "Could not update friends right now.";
+  }
 }
 
 export default function FriendsDialog(props: Props) {
@@ -20,6 +35,7 @@ export default function FriendsDialog(props: Props) {
   const [incoming, setIncoming] = createSignal<FriendPrincipal[]>([]);
   const [username, setUsername] = createSignal("");
   const [loading, setLoading] = createSignal(false);
+  const [loaded, setLoaded] = createSignal(false);
   const [busy, setBusy] = createSignal(false);
   const [error, setError] = createSignal<string | null>(null);
 
@@ -36,8 +52,10 @@ export default function FriendsDialog(props: Props) {
       if (generation !== loadGeneration || client !== props.api || !props.open) return;
       setOutgoing(result.outgoing);
       setIncoming(result.incoming);
+      setLoaded(true);
     } catch (reason) {
       if (generation === loadGeneration && client === props.api && props.open) {
+        setLoaded(false);
         setError(errorMessage(reason));
       }
     } finally {
@@ -56,6 +74,7 @@ export default function FriendsDialog(props: Props) {
       setIncoming([]);
       setUsername("");
       setLoading(false);
+      setLoaded(false);
       setBusy(false);
       setError(null);
       queueMicrotask(() => {
@@ -169,6 +188,11 @@ export default function FriendsDialog(props: Props) {
           <Show when={error()}>
             <p class="error-note" role="alert">{error()}</p>
           </Show>
+          <Show when={error() && !loaded() && !loading()}>
+            <button class="secondary-button compact-button" type="button" onClick={() => void load()}>
+              Try again
+            </button>
+          </Show>
           <Show when={loading()}>
             <p class="status-note" role="status">Loading friends…</p>
           </Show>
@@ -177,26 +201,35 @@ export default function FriendsDialog(props: Props) {
             <h3 id="outgoing-friends-title">People you granted</h3>
             <p class="quiet-note">They can read your non-public posts.</p>
             <Show
-              when={outgoing().length > 0}
-              fallback={<p class="quiet-note">No outgoing grants.</p>}
+              when={loaded()}
+              fallback={
+                <Show when={!loading()}>
+                  <p class="quiet-note">Friends could not be loaded.</p>
+                </Show>
+              }
             >
-              <ul class="friend-list">
-                <For each={outgoing()}>
-                  {(friend) => (
-                    <li>
-                      <span>{friend.username}</span>
-                      <button
-                        class="link-button danger-link"
-                        type="button"
-                        disabled={busy()}
-                        onClick={() => void revoke(friend)}
-                      >
-                        Remove
-                      </button>
-                    </li>
-                  )}
-                </For>
-              </ul>
+              <Show
+                when={outgoing().length > 0}
+                fallback={<p class="quiet-note">No outgoing grants.</p>}
+              >
+                <ul class="friend-list">
+                  <For each={outgoing()}>
+                    {(friend) => (
+                      <li>
+                        <span>{friend.username}</span>
+                        <button
+                          class="link-button danger-link"
+                          type="button"
+                          disabled={busy()}
+                          onClick={() => void revoke(friend)}
+                        >
+                          Remove
+                        </button>
+                      </li>
+                    )}
+                  </For>
+                </ul>
+              </Show>
             </Show>
           </section>
 
@@ -204,14 +237,23 @@ export default function FriendsDialog(props: Props) {
             <h3 id="incoming-friends-title">People who granted you</h3>
             <p class="quiet-note">Their non-public posts appear in your Own feed.</p>
             <Show
-              when={incoming().length > 0}
-              fallback={<p class="quiet-note">No incoming grants.</p>}
+              when={loaded()}
+              fallback={
+                <Show when={!loading()}>
+                  <p class="quiet-note">Friends could not be loaded.</p>
+                </Show>
+              }
             >
-              <ul class="friend-list">
-                <For each={incoming()}>
-                  {(friend) => <li><span>{friend.username}</span></li>}
-                </For>
-              </ul>
+              <Show
+                when={incoming().length > 0}
+                fallback={<p class="quiet-note">No incoming grants.</p>}
+              >
+                <ul class="friend-list">
+                  <For each={incoming()}>
+                    {(friend) => <li><span>{friend.username}</span></li>}
+                  </For>
+                </ul>
+              </Show>
             </Show>
           </section>
         </div>
