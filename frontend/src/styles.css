@@ -317,7 +317,15 @@ select:focus {
 }
 
 .credential-list dd {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: var(--size-2);
   margin: 0;
+}
+
+.credential-copy {
+  flex: none;
 }
 
 .credentials-panel code {
@@ -904,6 +912,13 @@ a:hover {
   background: var(--paper);
 }
 
+@container munjuttu-page (width >= 52rem) {
+  .diary-home .entry-list {
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+    align-items: start;
+  }
+}
+
 .entry-item:focus {
   outline: var(--border-size-2) solid var(--focus-ring);
   outline-offset: var(--size-1);
@@ -931,6 +946,17 @@ a:hover {
   line-height: var(--font-lineheight-3);
   text-overflow: ellipsis;
   white-space: nowrap;
+}
+
+.entry-images-shell {
+  min-width: 0;
+}
+
+.entry-images-placeholder {
+  min-height: var(--size-10);
+  margin-top: var(--size-3);
+  border-radius: var(--radius-2);
+  background: var(--purple-tint);
 }
 
 .entry-images {
@@ -1051,7 +1077,10 @@ a:hover {
   box-shadow: var(--shadow-3);
 }
 
-.account-menu-items button {
+.account-menu-items button,
+.account-menu-items a {
+  display: flex;
+  align-items: center;
   min-height: var(--size-8);
   padding-inline: var(--size-3);
   border: 0;
@@ -1063,7 +1092,9 @@ a:hover {
 }
 
 .account-menu-items button:hover,
-.account-menu-items button:focus-visible {
+.account-menu-items button:focus-visible,
+.account-menu-items a:hover,
+.account-menu-items a:focus-visible {
   background: var(--pink-tint);
   color: var(--brown-dark);
 }
@@ -1107,10 +1138,12 @@ a:hover {
   font-size: var(--font-size-2);
 }
 
-.public-feed-body {
+.public-feed-body,
+.friend-entry-body {
   margin: var(--size-3) 0 0;
   color: var(--body-ink);
   white-space: pre-wrap;
+  overflow-wrap: anywhere;
 }
 
 .public-feed .entry-item-foot {
@@ -1312,6 +1345,8 @@ a:hover {
 }
 
 .chat-menu-item {
+  display: flex;
+  align-items: center;
   min-height: var(--size-8);
   padding-inline: var(--size-3);
   border: 0;
@@ -1534,6 +1569,40 @@ a:hover {
     min-height: var(--size-8);
     text-align: start;
   }
+}
+
+.friends-form {
+  margin-top: var(--size-4);
+}
+
+.friend-section {
+  display: grid;
+  gap: var(--size-2);
+  margin-top: var(--size-4);
+}
+
+.friend-section h3 {
+  margin: 0;
+  font-size: var(--font-size-1);
+}
+
+.friend-list {
+  display: grid;
+  gap: var(--size-2);
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+
+.friend-list li {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: var(--size-3);
+}
+
+.entry-author {
+  overflow-wrap: anywhere;
 }
 
 @media (prefers-reduced-motion: reduce) {

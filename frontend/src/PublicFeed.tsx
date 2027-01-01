@@ -5,7 +5,6 @@ import type { ApiClient, PublicPost } from "./lib/api";
 
 type Props = {
   api: ApiClient;
-  onOpen: (id: string) => void;
 };
 
 function formatDate(value: string): string {
@@ -60,8 +59,9 @@ export default function PublicFeed(props: Props) {
       setNextCursor(result.nextCursor);
     } catch (reason) {
       if (requestId !== request) return;
-      setPosts([]);
-      setNextCursor(null);
+      if (posts().length === 0) {
+        setNextCursor(null);
+      }
       setError(errorMessage(reason));
     } finally {
       if (requestId === request) setLoading(false);
@@ -108,6 +108,9 @@ export default function PublicFeed(props: Props) {
       <Show when={error()}>
         {(message) => <p class="error-note" role="alert">{message()}</p>}
       </Show>
+      <Show when={loading() && posts().length === 0 && !error()}>
+        <p class="status-note" role="status">Loading posts…</p>
+      </Show>
       <Show when={!loading() && posts().length === 0 && !error() && !nextCursor()}>
         <p class="status-note" role="status">No public posts yet. Check back soon.</p>
       </Show>
@@ -131,10 +134,15 @@ export default function PublicFeed(props: Props) {
                   alt={post.title}
                 />
                 <div class="entry-item-foot">
-                  <Show when={post.mood}><span class="entry-mood">{post.mood}</span></Show>
-                  <button class="link-button" type="button" onClick={() => props.onOpen(post.id)}>
+                  <div class="entry-badges">
+                    <Show when={post.author_label}>
+                      <span class="entry-author quiet-note">by {post.author_label}</span>
+                    </Show>
+                    <Show when={post.mood}><span class="entry-mood">{post.mood}</span></Show>
+                  </div>
+                  <a class="link-button" href={`/p/${encodeURIComponent(post.id)}`}>
                     Open post →
-                  </button>
+                  </a>
                 </div>
               </article>
             </li>

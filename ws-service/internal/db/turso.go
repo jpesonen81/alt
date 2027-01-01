@@ -3,7 +3,7 @@ package db
 import (
 	"context"
 	"database/sql"
-	"fmt"
+	"errors"
 	"net/url"
 	"strings"
 
@@ -28,12 +28,12 @@ func Open(ctx context.Context, tursoURL, tursoToken string) (*sql.DB, error) {
 
 	db, err := sql.Open("libsql", dsn)
 	if err != nil {
-		return nil, fmt.Errorf("open turso: %w", err)
+		return nil, errors.New("open turso: driver rejected DSN")
 	}
 	configurePool(db)
 	if err := db.PingContext(ctx); err != nil {
 		_ = db.Close()
-		return nil, fmt.Errorf("ping turso: %w", err)
+		return nil, errors.New("ping turso: connectivity check failed")
 	}
 	return db, nil
 }
@@ -43,7 +43,7 @@ func DSN(tursoURL, tursoToken string) (string, error) {
 	tursoURL = strings.TrimSpace(tursoURL)
 	tursoToken = strings.TrimSpace(tursoToken)
 	if tursoURL == "" || tursoToken == "" {
-		return "", fmt.Errorf("turso url and auth token are required")
+		return "", errors.New("turso url and auth token are required")
 	}
 	if !strings.Contains(tursoURL, "://") {
 		tursoURL = "libsql://" + tursoURL

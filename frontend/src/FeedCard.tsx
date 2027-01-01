@@ -7,11 +7,12 @@ type Props = {
   id: string;
   item: FeedItem;
   api: ApiClient;
+  identity: string;
   saving: boolean;
+  deleting: boolean;
   onEdit: (entry: Entry) => void;
   onDelete: (entry: Entry) => void;
   onShare: (entry: Entry) => void;
-  onOpen: (id: string) => void;
 };
 
 function formatDate(value: string): string {
@@ -22,11 +23,12 @@ function formatDate(value: string): string {
 function EntryCard(props: {
   entry: Entry;
   api: ApiClient;
+  identity: string;
   saving: boolean;
+  deleting: boolean;
   onEdit: (entry: Entry) => void;
   onDelete: (entry: Entry) => void;
   onShare: (entry: Entry) => void;
-  onOpen: (id: string) => void;
 }) {
   return (
     <>
@@ -36,18 +38,22 @@ function EntryCard(props: {
           {formatDate(props.entry.created_at)}
         </time>
       </div>
-      <p class="entry-preview">{props.entry.body}</p>
+      <p class={props.entry.authorUsername ? "friend-entry-body" : "entry-preview"}>{props.entry.body}</p>
       <EntryImages
         api={props.api}
         entryId={props.entry.id}
         attachments={props.entry.attachments}
-        kind="owner"
+        kind={props.entry.authorUsername ? "friend" : "owner"}
         alt={props.entry.title}
+        identity={props.identity}
       />
       <div class="entry-item-foot">
         <div class="entry-badges">
+          <Show when={props.entry.authorUsername}>
+            <span class="entry-author quiet-note">by {props.entry.authorUsername}</span>
+          </Show>
           <span class={`visibility-badge ${props.entry.visibility}`}>
-            {props.entry.visibility === "public" ? "Public" : "Own"}
+            {props.entry.visibility === "public" ? "Public" : props.entry.authorUsername ? "Friend" : "Own"}
           </span>
           <Show when={props.entry.mood}>
             <span class="entry-mood">{props.entry.mood}</span>
@@ -58,36 +64,35 @@ function EntryCard(props: {
             <button class="link-button" type="button" onClick={() => props.onShare(props.entry)}>
               Share
             </button>
+            <a class="link-button" href={`/p/${encodeURIComponent(props.entry.id)}`}>
+              View
+            </a>
+          </Show>
+          <Show when={!props.entry.authorUsername}>
             <button
               class="link-button"
               type="button"
-              onClick={() => props.onOpen(props.entry.id)}
+              disabled={props.saving || props.deleting}
+              onClick={() => props.onEdit(props.entry)}
             >
-              View
+              Edit
+            </button>
+            <button
+              class="link-button danger-link"
+              type="button"
+              disabled={props.saving || props.deleting}
+              onClick={() => props.onDelete(props.entry)}
+            >
+              {props.deleting ? "Deleting…" : "Delete"}
             </button>
           </Show>
-          <button
-            class="link-button"
-            type="button"
-            disabled={props.saving}
-            onClick={() => props.onEdit(props.entry)}
-          >
-            Edit
-          </button>
-          <button
-            class="link-button danger-link"
-            type="button"
-            onClick={() => props.onDelete(props.entry)}
-          >
-            Delete
-          </button>
         </div>
       </div>
     </>
   );
 }
 
-function PublicCard(props: { post: PublicPost; api: ApiClient; onOpen: (id: string) => void }) {
+function PublicCard(props: { post: PublicPost; api: ApiClient }) {
   return (
     <>
       <div class="entry-item-head">
@@ -105,12 +110,17 @@ function PublicCard(props: { post: PublicPost; api: ApiClient; onOpen: (id: stri
         alt={props.post.title}
       />
       <div class="entry-item-foot">
-        <Show when={props.post.mood}>
-          <span class="entry-mood">{props.post.mood}</span>
-        </Show>
-        <button class="link-button" type="button" onClick={() => props.onOpen(props.post.id)}>
+        <div class="entry-badges">
+          <Show when={props.post.author_label}>
+            <span class="entry-author quiet-note">by {props.post.author_label}</span>
+          </Show>
+          <Show when={props.post.mood}>
+            <span class="entry-mood">{props.post.mood}</span>
+          </Show>
+        </div>
+        <a class="link-button" href={`/p/${encodeURIComponent(props.post.id)}`}>
           Open post →
-        </button>
+        </a>
       </div>
     </>
   );
@@ -129,16 +139,17 @@ export default function FeedCard(props: Props) {
             <EntryCard
               entry={entry()}
               api={props.api}
+              identity={props.identity}
               saving={props.saving}
+              deleting={props.deleting}
               onEdit={props.onEdit}
               onDelete={props.onDelete}
               onShare={props.onShare}
-              onOpen={props.onOpen}
             />
           )}
         </Match>
         <Match when={post()}>
-          {(post) => <PublicCard post={post()} api={props.api} onOpen={props.onOpen} />}
+          {(post) => <PublicCard post={post()} api={props.api} />}
         </Match>
       </Switch>
     </article>

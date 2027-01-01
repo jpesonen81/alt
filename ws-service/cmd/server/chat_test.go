@@ -104,6 +104,29 @@ func TestWSChatMultipleSubscriptions(t *testing.T) {
 	assertChatMessage(t, ctx, alice, "#two", "alice", "still subscribed")
 }
 
+func TestWSSelfDirectMessageReachesOtherSocket(t *testing.T) {
+	guests := &chatGuestLookup{guests: map[string]chatGuest{
+		"mnj_anon_alice": {userID: "prin_a", username: "alice"},
+	}}
+	h := hub.New()
+	cfg := &config.Config{AllowedOrigins: []string{"http://localhost"}}
+	srv := httptest.NewServer(wsHandler(cfg, auth.NewVerifier("sk_test_dummy"), guests, h))
+	defer srv.Close()
+
+	ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
+	defer cancel()
+	aliceOne := dialChatSocket(t, ctx, srv.URL, "mnj_anon_alice")
+	defer aliceOne.Close(websocket.StatusNormalClosure, "done")
+	aliceTwo := dialChatSocket(t, ctx, srv.URL, "mnj_anon_alice")
+	defer aliceTwo.Close(websocket.StatusNormalClosure, "done")
+	waitForUserSockets(t, h, "prin_a", 2)
+
+	writeChatFrame(t, ctx, aliceOne, `{"type":"message","target":"alice","text":"note to self"}`)
+	assertChatMessage(t, ctx, aliceOne, "alice", "alice", "note to self")
+	assertChatMessage(t, ctx, aliceTwo, "alice", "alice", "note to self")
+	assertNoChatFrame(t, aliceOne)
+}
+
 func TestWSChatErrorsStayOnSendingSocket(t *testing.T) {
 	guests := &chatGuestLookup{guests: map[string]chatGuest{
 		"mnj_anon_alice": {userID: "prin_a", username: "alice"},

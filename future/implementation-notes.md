@@ -4,9 +4,9 @@
 
 Product direction is in [`accounts.md`](./accounts.md) and [`identity.md`](./identity.md). Iterative plan is below.
 
-Phase A landed (principals, sessions, unnamed guest HTTP). Phase B disposable names and login are in the working tree on `feat/data-defs`. The idle-week clock slides on sign-in and diary writes, and mention-burn deletes expired disposable owners (Turso first, Blob after). Export (phase C) is still missing. Linking a living disposable owner to GitHub (the rest of D) is not in this slice. New linked owners use a random UUID; existing Clerk principal ids stay. Live Turso still needs `db:migrate` for `20261224185132_street_names` on deploys that have not applied it.
+Current status is tracked in the root README and the service READMEs. The implemented baseline includes disposable and linked diaries, entries and images, public posts, ZIP export, realtime diary events, the Chat POC, and one-way friend grants. The phases below are a historical planning ladder, not a statement that every earlier phase is pending. New linked owners use a random UUID; existing Clerk principal ids stay. Apply pending Turso migrations with `db:migrate` before deploying dependent routes.
 
-Offline/PWA, invites, friends-only reads, queries, and memos stay later. Clerk email stays until a seed story exists without it.
+Offline/PWA, invites, queries, and memos stay later. Friend grants use all non-public entries; there is no separate friends-only visibility value. Clerk email stays until a seed story exists without it.
 
 ### Closed enough to iterate
 
@@ -14,7 +14,7 @@ Offline/PWA, invites, friends-only reads, queries, and memos stay later. Clerk e
 - Disposable dies after **seven days of inactivity**. Linked is the diary. Linking while it still lives keeps the owner. Disposable death deletes **everything under that name**, including comments on other people’s posts. No stubs.
 - Unique username while the account lives; street names free after death.
 - Owner id must not be the Clerk user id. It stays off HTTP, public posts, and export. Query frames carry sender and target principal ids.
-- Friend grants are one-way and look up a living username. Table exists; no HTTP yet.
+- Friend grants are one-way and look up a living username. HTTP routes, the Friends dialog, and the Own feed are implemented; a grant exposes all of the granter's non-public entries to the reader.
 - Export of all user writings and images is mandatory. Do not enforce street death until it works.
 - Public posts may optionally show the author’s username (per post, default off). Still never an owner id.
 - WebSockets and later queries do **not** need OAuth. Gateway must learn Worker sessions. **Query** = WebSocket-only live 1:1. **Memo** = persisted note. See [`realtime-queries.md`](./realtime-queries.md).
@@ -27,7 +27,7 @@ Offline/PWA, invites, friends-only reads, queries, and memos stay later. Clerk e
 - Street session length (a day vs remaining week).
 - Exact friend-create UX vs invites.
 
-### Stepping-stone guest (in the working tree, not the product)
+### Stepping-stone guest (implemented as disposable accounts)
 
 **Continue without an account** on the live frontend: Worker-issued session, real owner-scoped diary (posts and images), no email, Clerk optional. The Worker and frontend changes land with `turso/drizzle/20261224161549_principals/`. Operators still need `npm run db:migrate` on the live Turso before guest writes succeed.
 
@@ -61,7 +61,7 @@ The largest hidden cost is not token generation. It is making authentication, ow
 
 ### Ownership and persistence
 
-- `api/src/db/schema.ts` defines `principals`, `identities`, `sessions`, `relationships`, and `owner_principal_id` on entries and attachments. `principals` has a nullable `payload` TEXT column for arbitrary JSON about the user; it is not in the HTTP contract yet. `relationships` is the friend-grant edge table (`from` listed `to`, `kind = 'friend'`); no routes yet. Do not store friend IDs in `payload`.
+- `api/src/db/schema.ts` defines `principals`, `identities`, `sessions`, `relationships`, and `owner_principal_id` on entries and attachments. `principals` has a nullable `payload` TEXT column for arbitrary JSON about the user; it is not in the HTTP contract yet. `relationships` is the friend-grant edge table (`from` listed `to`, `kind = 'friend'`) and backs the friend HTTP routes. Do not store friend IDs in `payload`.
 - The principals migration backfills existing Clerk owners. Live Turso is not treated as empty-slate.
 - Guest sessions create durable posts and attachments. Expiry/cleanup policy is still open.
 
@@ -81,25 +81,25 @@ The largest hidden cost is not token generation. It is making authentication, ow
 ### Public and private data
 
 - Public post routes return sanitized projections and must continue to exclude owner IDs and private fields.
-- Future friends-only, inviter-only, query frames, and memos need separate authorization and routing; they must not leak through public routes or broadcasts.
+- Current friend reads require a living grant and exclude public entries. Future inviter-only visibility, query frames, and memos need separate authorization and routing; none may leak through public routes or broadcasts.
 
 ## Iterative plan
 
 Each phase should be shippable. Do not start the next phase’s product surface until the previous gate holds. Chat is last on purpose.
 
-### A. Land the plumbing (in the working tree)
+### A. Land the plumbing (landed)
 
 Clerk via `identities`, Worker sessions, guest HTTP for testing, `payload`, empty `relationships`. Prefer random UUID owners (stop `principals.id = clerkUserId`) in this phase if it still fits. Apply live `db:migrate`. Keep GitHub/GitLab. Guest remains unnamed until B.
 
 **Gate:** Clerk diary still works; guest can write on migrated Turso; tests green.
 
-### B. Street names (replaces guest) — in the working tree
+### B. Street names (replaces guest) — implemented
 
 Unique `username` on `principals` (not a names table), password hash table, `kind=disposable|linked`, nullable `expires_at` (mint now+7d, then last activity + 7d), Generate at random + nickname/password login. New linked owners use a UUID. Remaining idle week is shown in the UI. Rate-limit create/login before this is on the public frontend. Linked users claim a recommended name from GitHub handle, real name, or email.
 
 **Gate:** `bakaneko`/`owuowu` works; wrong password fails generically; GitHub cannot steal a living name.
 
-### C. Export
+### C. Export (implemented)
 
 `GET` (or POST) archive of the caller’s entries and images. Zip with manifest. No secrets, no owner ids. Button on the signed-in diary for street and linked.
 
@@ -107,7 +107,7 @@ Unique `username` on `principals` (not a names table), password hash table, `kin
 
 ### D. Link and die
 
-Street → GitHub/GitLab upgrades the **same** owner (clock stops, name stays). That link-in-time path is not implemented yet. **Delete on mention is live:** any lookup of an expired disposable owner 401s/404s (never “expired”) and burns everything under that name. Turso first, Blob after the response. Minting or claiming the same username burns the corpse then creates. Same `burnPrincipal` as account delete. Optional rare vacuum later for never-mentioned Blob; not required for v1. No Cloudflare cron. Export is still missing.
+Street → GitHub/GitLab upgrades the **same** owner (clock stops, name stays). That link-in-time path is not implemented yet. **Delete on mention is live:** any lookup of an expired disposable owner 401s/404s (never “expired”) and burns everything under that name. Turso first, Blob after the response. Minting or claiming the same username burns the corpse then creates. Same `burnPrincipal` as account delete. Optional rare vacuum later for never-mentioned Blob; not required for v1. No Cloudflare cron. Export is implemented and remains mandatory when account linking or deletion changes.
 
 **Gate:** link-in-time keeps posts; miss the week and the name is free; their remarks on other diaries are gone; public URLs 404.
 
@@ -117,11 +117,11 @@ Gateway accepts Worker session (or a short-lived exchange). Hub keys by owner id
 
 **Gate:** Random creds user sees ENTRY_CHANGED without a GitHub login.
 
-### F. Friends
+### F. Friends (implemented)
 
-HTTP to add/remove a grant by **living username**. `visibility=friends` on entries. Friends feed is authenticated; public routes stay an allowlist, with optional `username` when the author opted in.
+HTTP to add/remove a grant by **living username** is implemented for linked and disposable principals. A grant exposes all of the granter's non-public entries; there is no `visibility=friends` value. The authenticated friends feed and Own-feed UI use the grant, while public routes remain a public-only allowlist. Friend-specific realtime fanout is still deferred.
 
-**Gate:** Alice lists Bob, Bob sees Alice’s friends posts, reverse is false; dead street grants are gone.
+**Gate:** Alice lists Bob, Bob sees Alice’s non-public posts, reverse is false; expired disposable authors and their grants are cleaned up on mention.
 
 ### G. Queries
 
@@ -150,7 +150,7 @@ At minimum, future implementation should cover:
 - Ephemeral data is deleted or retained according to the chosen policy.
 - Invite expiry, single-use redemption, replay attempts, revocation, and rate limits.
 - Inviter and invitee cannot access each other's diaries unless an explicit scoped grant exists.
-- Private, inviter-only, friends-only, and public posts enforce the correct authorization.
+- Private, friend-granted non-public, and public posts enforce the correct authorization; any future inviter-only or friends-only visibility remains separately tested.
 - Public projections never contain owner IDs or private identity data.
 - Queries are restricted to living friend grants, WebSocket only, and do not use public broadcast. Missing target retries every ten seconds for two minutes, then silent drop. Sender gets no reply. Reconnect after the grace shows no history.
 - Clerk and anonymous tokens both work with the gateway after the token design is implemented.
@@ -180,4 +180,4 @@ At minimum, future implementation should cover:
 
 ## Suggested next step
 
-Choose the product semantics before choosing the schema. A useful first artifact is a permission matrix covering each principal type, relationship type, visibility level, communication capability, expiry behavior, and recovery path. Include cross-user tests for private, inviter-only, friends-only, public, query frames, and memos before implementation begins.
+Keep the chosen one-way grant semantics for current friends. Before future inviter-only, query, or memo work, update the permission matrix covering each principal type, relationship type, visibility level, communication capability, expiry behavior, and recovery path. Include cross-user tests for private, friend-granted non-public, public, and any future visibility or communication types before implementation begins.

@@ -130,7 +130,16 @@ export function connectRealtime(options: {
       return;
     }
 
-    const next = makeWS(websocketUrl(options.baseUrl, token));
+    let next: WebSocket;
+    try {
+      next = makeWS(websocketUrl(options.baseUrl, token));
+    } catch {
+      if (!isCurrent(attempt)) return;
+      logFrontendWarning("realtime_socket_error");
+      setStatus("reconnecting");
+      scheduleReconnect();
+      return;
+    }
     socket = next;
     next.addEventListener("open", () => {
       if (!isCurrent(attempt) || socket !== next) return;

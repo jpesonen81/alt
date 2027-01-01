@@ -58,6 +58,19 @@ describe("guest session storage", () => {
     expect(storage.getItem(GUEST_SESSION_STORAGE_KEY)).toBeNull();
   });
 
+  it("clears malformed or unparseable stored sessions", () => {
+    storage.setItem(GUEST_SESSION_STORAGE_KEY, "{not-json");
+    expect(loadGuestSession()).toBeNull();
+    expect(storage.getItem(GUEST_SESSION_STORAGE_KEY)).toBeNull();
+
+    storage.setItem(GUEST_SESSION_STORAGE_KEY, JSON.stringify({
+      ...session,
+      expiresAt: "not-a-date",
+    }));
+    expect(loadGuestSession()).toBeNull();
+    expect(storage.getItem(GUEST_SESSION_STORAGE_KEY)).toBeNull();
+  });
+
   it("clears a stored session", () => {
     saveGuestSession(session);
     clearGuestSession();

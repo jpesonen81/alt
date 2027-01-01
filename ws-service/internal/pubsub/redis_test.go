@@ -2,6 +2,7 @@ package pubsub
 
 import (
 	"encoding/json"
+	"strings"
 	"testing"
 )
 
@@ -16,5 +17,15 @@ func TestEventJSONSchema(t *testing.T) {
 	}
 	if string(event.Data) != `{"ok":true}` {
 		t.Fatalf("data = %s", event.Data)
+	}
+}
+
+func TestNewSubscriberParseErrorDoesNotExposeCredentials(t *testing.T) {
+	_, err := NewSubscriber("rediss://default:dummy-redis-secret@example:6379/%zz", nil)
+	if err == nil {
+		t.Fatal("expected malformed Redis URL to fail")
+	}
+	if strings.Contains(err.Error(), "dummy-redis-secret") {
+		t.Fatalf("error exposed Redis credentials: %v", err)
 	}
 }

@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
 import type { Entry, PublicPost } from "../src/lib/api";
-import { feedItemId, makeSignedInFeedItems } from "../src/lib/feed";
+import { dedupeEntriesById, feedItemId, makeSignedInFeedItems } from "../src/lib/feed";
 
 function entry(id: string, visibility: Entry["visibility"]): Entry {
   return {
@@ -42,6 +42,15 @@ describe("signed-in diary feed", () => {
     ]);
   });
 
+  it("removes duplicate owner rows by id", () => {
+    const first = { ...entry("same", "private"), title: "first" };
+    const duplicate = { ...entry("same", "private"), title: "duplicate" };
+    expect(dedupeEntriesById([first, duplicate]).map((item) => item.title)).toEqual(["first"]);
+    const items = makeSignedInFeedItems([first, duplicate], [], () => 0);
+    expect(items).toHaveLength(1);
+    expect(items[0]?.kind === "entry" && items[0].entry.title).toBe("first");
+  });
+
   it("keeps owner entries even when the public page omits them", () => {
     const items = makeSignedInFeedItems([entry("own-public", "public")], [post("other")], () => 0.5);
     expect(items).toHaveLength(2);
@@ -65,5 +74,12 @@ describe("signed-in diary feed", () => {
     const second = makeSignedInFeedItems([updated], [post("a")], () => 0.99, first);
     expect(second.map(feedItemId)).toEqual(first.map(feedItemId));
     expect(second[0]?.kind === "entry" && second[0].entry.title).toBe("changed");
+  });
+
+  it("places a prioritized new post by date without moving shown rows", () => {
+    const first = makeSignedInFeedItems([], [post("a")], () => 0);
+    const newer = { ...post("new"), published_at: "2026-01-02T00:00:00.000Z" };
+    const second = makeSignedInFeedItems([], [newer, post("a")], () => 0, first, ["new"]);
+    expect(second.map(feedItemId)).toEqual(["new", "a"]);
   });
 });

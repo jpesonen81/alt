@@ -28,6 +28,7 @@ import {
   isAcceptedImage,
 } from "./lib/image";
 import { isComposerBackdropClick } from "./lib/composerDialog";
+import { dedupeEntriesById } from "./lib/feed";
 import {
   composerCreateIdempotencyKey,
   composerSaveIsCurrent,
@@ -45,6 +46,7 @@ import {
 } from "./lib/username";
 import Chat from "./Chat";
 import CredentialsDialog from "./CredentialsDialog";
+import FriendsDialog from "./FriendsDialog";
 import DiaryFeed from "./DiaryFeed";
 import PublicFeed from "./PublicFeed";
 import PublicPostView from "./PublicPostView";
@@ -145,6 +147,47 @@ function MenuIcon() {
   );
 }
 
+function handleSegmentedKeyDown<T extends string>(
+  event: KeyboardEvent,
+  values: readonly T[],
+  current: T,
+  onChange: (value: T) => void,
+) {
+  if (!["ArrowLeft", "ArrowRight", "ArrowUp", "ArrowDown", "Home", "End"].includes(event.key)) return;
+  event.preventDefault();
+  const index = Math.max(0, values.indexOf(current));
+  let nextIndex = index;
+  if (event.key === "Home") nextIndex = 0;
+  else if (event.key === "End") nextIndex = values.length - 1;
+  else if (event.key === "ArrowLeft" || event.key === "ArrowUp") {
+    nextIndex = (index - 1 + values.length) % values.length;
+  } else nextIndex = (index + 1) % values.length;
+  onChange(values[nextIndex]!);
+  const container = event.currentTarget instanceof HTMLElement
+    ? event.currentTarget.closest(".segmented-switch")
+    : null;
+  queueMicrotask(() => {
+    container?.querySelectorAll<HTMLButtonElement>("button")[nextIndex]?.focus();
+  });
+}
+
+function handleMenuKeyDown(event: KeyboardEvent) {
+  if (!["ArrowDown", "ArrowUp", "Home", "End"].includes(event.key)) return;
+  const container = event.currentTarget instanceof HTMLElement ? event.currentTarget : null;
+  if (!container) return;
+  const items = [
+    ...container.querySelectorAll<HTMLElement>('[role="menuitem"], a[href], button:not([disabled])'),
+  ].filter((item) => !item.hasAttribute("disabled"));
+  if (items.length === 0) return;
+  event.preventDefault();
+  const currentIndex = items.indexOf(document.activeElement as HTMLElement);
+  let nextIndex = 0;
+  if (event.key === "End") nextIndex = items.length - 1;
+  else if (event.key === "ArrowUp") nextIndex = currentIndex <= 0 ? items.length - 1 : currentIndex - 1;
+  else if (event.key === "ArrowDown") nextIndex = currentIndex < 0 ? 0 : (currentIndex + 1) % items.length;
+  items[nextIndex]?.focus();
+}
+
 function LoginSwitch(props: { value: LoginTab; onChange: (value: LoginTab) => void }) {
   return (
     <div class="segmented-switch login-switch" role="tablist" aria-label="Account type">
@@ -154,6 +197,9 @@ function LoginSwitch(props: { value: LoginTab; onChange: (value: LoginTab) => vo
         role="tab"
         aria-controls="login-panel-disposable"
         aria-selected={props.value === "disposable" ? "true" : "false"}
+        tabindex={props.value === "disposable" ? 0 : -1}
+        onKeyDown={(event) =>
+          handleSegmentedKeyDown(event, ["disposable", "linked"] as const, props.value, props.onChange)}
         onClick={() => props.onChange("disposable")}
       >
         Disposable
@@ -164,6 +210,9 @@ function LoginSwitch(props: { value: LoginTab; onChange: (value: LoginTab) => vo
         role="tab"
         aria-controls="login-panel-linked"
         aria-selected={props.value === "linked" ? "true" : "false"}
+        tabindex={props.value === "linked" ? 0 : -1}
+        onKeyDown={(event) =>
+          handleSegmentedKeyDown(event, ["disposable", "linked"] as const, props.value, props.onChange)}
         onClick={() => props.onChange("linked")}
       >
         Linked
@@ -179,6 +228,9 @@ function FeedSwitch(props: { value: Feed; onChange: (value: Feed) => void }) {
         type="button"
         role="radio"
         aria-checked={props.value === "own" ? "true" : "false"}
+        tabindex={props.value === "own" ? 0 : -1}
+        onKeyDown={(event) =>
+          handleSegmentedKeyDown(event, ["own", "public"] as const, props.value, props.onChange)}
         onClick={() => props.onChange("own")}
       >
         Own
@@ -187,6 +239,9 @@ function FeedSwitch(props: { value: Feed; onChange: (value: Feed) => void }) {
         type="button"
         role="radio"
         aria-checked={props.value === "public" ? "true" : "false"}
+        tabindex={props.value === "public" ? 0 : -1}
+        onKeyDown={(event) =>
+          handleSegmentedKeyDown(event, ["own", "public"] as const, props.value, props.onChange)}
         onClick={() => props.onChange("public")}
       >
         Public
@@ -207,7 +262,12 @@ function VisibilitySwitch(props: {
         type="button"
         role="radio"
         aria-checked={props.value === "private" ? "true" : "false"}
+        tabindex={props.value === "private" ? 0 : -1}
         disabled={props.disabled}
+        onKeyDown={(event) => {
+          if (props.disabled) return;
+          handleSegmentedKeyDown(event, ["private", "public"] as const, props.value, props.onChange);
+        }}
         onClick={() => props.onChange("private")}
       >
         Own
@@ -216,7 +276,12 @@ function VisibilitySwitch(props: {
         type="button"
         role="radio"
         aria-checked={props.value === "public" ? "true" : "false"}
+        tabindex={props.value === "public" ? 0 : -1}
         disabled={props.disabled}
+        onKeyDown={(event) => {
+          if (props.disabled) return;
+          handleSegmentedKeyDown(event, ["private", "public"] as const, props.value, props.onChange);
+        }}
         onClick={() => props.onChange("public")}
       >
         Public
@@ -228,7 +293,7 @@ function VisibilitySwitch(props: {
 function clerkRedirectOptions(returnTo = "/") {
   const homeUrl = clerkAppUrl(returnTo);
   return {
-    signInUrl: homeUrl,
+    signInUrl: clerkAppUrl("/sign-in"),
     signUpUrl: clerkAppUrl("/sign-up"),
     signInFallbackRedirectUrl: homeUrl,
     signUpFallbackRedirectUrl: homeUrl,
@@ -288,6 +353,12 @@ function apiErrorMessage(error: ApiError): string {
       return "The API is reachable, but this route is not implemented yet (501).";
     case "unauthorized":
       return "Your session is missing or expired. Sign out and sign in again.";
+    case "forbidden":
+      return "You do not have permission to do that.";
+    case "not_found":
+      return "That item no longer exists.";
+    case "payload_too_large":
+      return "That request was too large. Remove an image or shorten the entry and try again.";
     case "rate_limited":
       return "Too many requests. Wait a moment and try again.";
     case "network_error":
@@ -325,6 +396,7 @@ export default function App() {
   const [route, setRoute] = createSignal<Route>(parseRoute(window.location.pathname));
   const [accountMenuOpen, setAccountMenuOpen] = createSignal(false);
   const [mobileNavOpen, setMobileNavOpen] = createSignal(false);
+  const [friendsOpen, setFriendsOpen] = createSignal(false);
   const [email, setEmail] = createSignal("");
   const [password, setPassword] = createSignal("");
   const [demoSignedIn, setDemoSignedIn] = createSignal(false);
@@ -359,9 +431,34 @@ export default function App() {
     return (await clerk()?.session?.getToken()) ?? null;
   };
 
+  const handleUnauthorized = (token: string) => {
+    const guest = guestSession();
+    if (guest) {
+      if (guest.token !== token) return;
+      clearGuestSession();
+      setGuestSession(null);
+      setStreetPassword("");
+      setRevealedCreds(null);
+      setGuestError("Your disposable session expired. Sign in again to continue.");
+      applyLocation("/sign-in", { replace: true, scroll: false });
+      return;
+    }
+    void getSessionToken()
+      .then((currentToken) => {
+        if (currentToken === token && clerkUser()) {
+          setStatus("Your session expired. Sign in again.");
+        }
+      })
+      .catch(() => {});
+  };
+
   const [api, setApi] = createSignal<ApiClient>(
     useRealApi
-      ? createApiClient({ baseUrl: apiBaseUrl, getToken: getSessionToken })
+      ? createApiClient({
+          baseUrl: apiBaseUrl,
+          getToken: getSessionToken,
+          onUnauthorized: handleUnauthorized,
+        })
       : createMockApiClient(),
   );
 
@@ -405,16 +502,35 @@ export default function App() {
   // Entry list loads for the current identity and clears when that identity changes.
   const [entries, setEntries] = createSignal<Entry[]>([]);
   const [entriesLoading, setEntriesLoading] = createSignal(false);
+  const [entriesLoadingMore, setEntriesLoadingMore] = createSignal(false);
   const [entriesError, setEntriesError] = createSignal<ApiError | null>(null);
+  const [entryNextCursor, setEntryNextCursor] = createSignal<string | null>(null);
+  const [friendEntries, setFriendEntries] = createSignal<Entry[]>([]);
+  const [friendEntriesLoading, setFriendEntriesLoading] = createSignal(false);
+  const [friendEntriesLoadingMore, setFriendEntriesLoadingMore] = createSignal(false);
+  const [friendEntriesError, setFriendEntriesError] = createSignal<ApiError | null>(null);
+  const [friendNextCursor, setFriendNextCursor] = createSignal<string | null>(null);
   const [publicFeedRefreshKey, setPublicFeedRefreshKey] = createSignal(0);
   const [publicPostPatch, setPublicPostPatch] = createSignal<{ id: string; generation: number } | null>(null);
   let entriesRequest = 0;
+  let entriesMoreRequest = 0;
+  let friendFeedRequest = 0;
 
   const clearEntries = () => {
     entriesRequest += 1;
+    entriesMoreRequest += 1;
+    friendFeedRequest += 1;
+    setFriendsOpen(false);
     setEntries([]);
     setEntriesError(null);
     setEntriesLoading(false);
+    setEntriesLoadingMore(false);
+    setEntryNextCursor(null);
+    setFriendEntries([]);
+    setFriendEntriesError(null);
+    setFriendEntriesLoading(false);
+    setFriendEntriesLoadingMore(false);
+    setFriendNextCursor(null);
   };
 
   const loadEntries = async (client: ApiClient | null = sessionIdentity() ? api() : null) => {
@@ -425,18 +541,99 @@ export default function App() {
     }
 
     const requestId = ++entriesRequest;
+    entriesMoreRequest += 1;
+    friendFeedRequest += 1;
     setEntriesLoading(true);
+    setEntriesLoadingMore(false);
+    setEntryNextCursor(null);
+    setFriendEntriesLoading(true);
+    setFriendEntriesLoadingMore(false);
+    setFriendNextCursor(null);
+    const loadOwn = async () => {
+      try {
+        const result = await client.listEntries({ limit: 20 });
+        if (requestId !== entriesRequest || identity !== sessionIdentity()) return;
+        setEntries(dedupeEntriesById(result.items));
+        setEntryNextCursor(result.nextCursor);
+        setEntriesError(null);
+      } catch (error) {
+        if (requestId !== entriesRequest || identity !== sessionIdentity()) return;
+        setEntriesError(asApiError(error));
+      } finally {
+        if (requestId === entriesRequest && identity === sessionIdentity()) {
+          setEntriesLoading(false);
+        }
+      }
+    };
+    const loadFriends = async () => {
+      try {
+        const result = await client.listFriendEntries({ limit: 100 });
+        if (requestId !== entriesRequest || identity !== sessionIdentity()) return;
+        setFriendEntries(dedupeEntriesById(result.items));
+        setFriendNextCursor(result.nextCursor);
+        setFriendEntriesError(null);
+      } catch (error) {
+        if (requestId !== entriesRequest || identity !== sessionIdentity()) return;
+        setFriendEntriesError(asApiError(error));
+      } finally {
+        if (requestId === entriesRequest && identity === sessionIdentity()) {
+          setFriendEntriesLoading(false);
+        }
+      }
+    };
+    await Promise.all([loadOwn(), loadFriends()]);
+  };
+
+  const loadMoreEntries = async () => {
+    const identity = sessionIdentity();
+    const client = identity ? api() : null;
+    const cursor = entryNextCursor();
+    if (!client || !identity || !cursor || entriesLoadingMore()) return;
+
+    const requestId = ++entriesMoreRequest;
+    setEntriesLoadingMore(true);
+    setEntriesError(null);
     try {
-      const result = await client.listEntries();
-      if (requestId !== entriesRequest || identity !== sessionIdentity()) return;
-      setEntries(result.items);
-      setEntriesError(null);
+      const result = await client.listEntries({ limit: 20, cursor });
+      if (requestId !== entriesMoreRequest || identity !== sessionIdentity()) return;
+      setEntries((current) => dedupeEntriesById([...current, ...result.items]));
+      setEntryNextCursor(result.nextCursor);
     } catch (error) {
-      if (requestId !== entriesRequest || identity !== sessionIdentity()) return;
-      setEntriesError(asApiError(error));
+      if (requestId === entriesMoreRequest && identity === sessionIdentity()) {
+        setEntriesError(asApiError(error));
+      }
     } finally {
-      if (requestId === entriesRequest && identity === sessionIdentity()) {
-        setEntriesLoading(false);
+      if (requestId === entriesMoreRequest && identity === sessionIdentity()) {
+        setEntriesLoadingMore(false);
+      }
+    }
+  };
+
+  const loadMoreFriends = async () => {
+    const identity = sessionIdentity();
+    const client = identity ? api() : null;
+    const cursor = friendNextCursor();
+    if (!client || !identity || !cursor || friendEntriesLoadingMore()) return;
+
+    const requestId = ++friendFeedRequest;
+    setFriendEntriesLoadingMore(true);
+    setFriendEntriesError(null);
+    try {
+      const result = await client.listFriendEntries({ limit: 100, cursor });
+      if (requestId !== friendFeedRequest || identity !== sessionIdentity()) return;
+      setFriendEntries((current) => {
+        const byId = new Map(current.map((entry) => [entry.id, entry]));
+        for (const entry of result.items) byId.set(entry.id, entry);
+        return [...byId.values()];
+      });
+      setFriendNextCursor(result.nextCursor);
+    } catch (error) {
+      if (requestId === friendFeedRequest && identity === sessionIdentity()) {
+        setFriendEntriesError(asApiError(error));
+      }
+    } finally {
+      if (requestId === friendFeedRequest && identity === sessionIdentity()) {
+        setFriendEntriesLoadingMore(false);
       }
     }
   };
@@ -473,14 +670,41 @@ export default function App() {
   let saveRequest = 0;
   const createIdempotencyKeys = new Map<string, string>();
   const [saveError, setSaveError] = createSignal<string | null>(null);
+  const [imageNotice, setImageNotice] = createSignal<string | null>(null);
   const [editingId, setEditingId] = createSignal<string | null>(null);
+  const [editingEntrySnapshot, setEditingEntrySnapshot] = createSignal<Entry | null>(null);
   const [feed, setFeed] = createSignal<Feed>("public");
   const [composerOpen, setComposerOpen] = createSignal(false);
-  const editingEntry = createMemo(() => entries().find((entry) => entry.id === editingId()) ?? null);
+  const editingEntry = createMemo(() => {
+    const id = editingId();
+    const snapshot = editingEntrySnapshot();
+    return id && snapshot?.id === id ? snapshot : null;
+  });
   const [shareNote, setShareNote] = createSignal<string | null>(null);
   const [saveNote, setSaveNote] = createSignal<string | null>(null);
   const [deleteError, setDeleteError] = createSignal<string | null>(null);
+  const [deletingIds, setDeletingIds] = createSignal<string[]>([]);
   const [postRefreshKey, setPostRefreshKey] = createSignal(0);
+
+  const resetDiaryDrafts = () => {
+    setEditingId(null);
+    setEditingEntrySnapshot(null);
+    setNewEntry(() => ({ title: "", body: "", mood: "", visibility: "private" }));
+    setEditEntry(() => ({ title: "", body: "", mood: "", visibility: "private" }));
+    setNewImages([]);
+    setEditImages([]);
+    setRemovedAttachmentIds([]);
+    setPendingCreateId(null);
+    createIdempotencyKeys.clear();
+    setSaveError(null);
+    setImageNotice(null);
+    setSaveNote(null);
+    setShareNote(null);
+    setDeleteError(null);
+    setDeletingIds([]);
+    setFeed("public");
+    setComposerOpen(false);
+  };
 
   let welcomeTitle: HTMLHeadingElement | undefined;
   let accountMenuRoot: HTMLDivElement | undefined;
@@ -532,6 +756,34 @@ export default function App() {
     if (mobileNavOpen() && diaryNavRoot && !diaryNavRoot.contains(event.target)) {
       setMobileNavOpen(false);
     }
+    if (
+      event.defaultPrevented ||
+      event.button !== 0 ||
+      event.metaKey ||
+      event.ctrlKey ||
+      event.shiftKey ||
+      event.altKey ||
+      !(event.target instanceof Element)
+    ) {
+      return;
+    }
+    const anchor = event.target.closest("a[href]");
+    if (!(anchor instanceof HTMLAnchorElement) || anchor.target || anchor.hasAttribute("download")) {
+      return;
+    }
+    const url = new URL(anchor.href, window.location.href);
+    if (url.origin !== window.location.origin) return;
+    if (
+      url.pathname === window.location.pathname &&
+      url.search === window.location.search &&
+      url.hash
+    ) {
+      return;
+    }
+    event.preventDefault();
+    setAccountMenuOpen(false);
+    setMobileNavOpen(false);
+    applyLocation(`${url.pathname}${url.search}${url.hash}`);
   };
 
   const onDocumentKeyDown = (event: KeyboardEvent) => {
@@ -559,56 +811,85 @@ export default function App() {
     };
   });
 
+  let startClerk: (() => void) | undefined;
+
   onSettled(() => {
     if (!publishableKey) return;
+    let cancelled = false;
+    let started = false;
+    let idleHandle: number | undefined;
+    let timeoutHandle: number | undefined;
 
-    void (async () => {
-      try {
-        const encodedDomain = publishableKey.split("_")[2];
-        if (!encodedDomain) {
-          throw new Error("The Clerk publishable key is malformed.");
+    const begin = () => {
+      if (started || cancelled) return;
+      started = true;
+      void (async () => {
+        try {
+          const encodedDomain = publishableKey.split("_")[2];
+          if (!encodedDomain) {
+            throw new Error("The Clerk publishable key is malformed.");
+          }
+
+          const clerkDomain = atob(encodedDomain).slice(0, -1);
+          await loadClerkUI(clerkDomain);
+          if (cancelled) return;
+          if (!window.__internal_ClerkUICtor) {
+            throw new Error("The Clerk UI bundle loaded without its component constructor.");
+          }
+
+          const { Clerk } = await import("@clerk/clerk-js");
+          if (cancelled) return;
+          const instance = new Clerk(publishableKey);
+          const loadOptions = {
+            appearance: clerkAppearance,
+            ui: { ClerkUI: window.__internal_ClerkUICtor },
+            ...clerkRedirectOptions(route().kind === "chat" ? "/chat" : "/"),
+            routerPush: (to: string) => applyLocation(to, { scroll: false }),
+            routerReplace: (to: string) => applyLocation(to, { replace: true, scroll: false }),
+          };
+          await instance.load(loadOptions);
+          if (cancelled) return;
+          setClerk(instance);
+          if (useRealApi) {
+            setApi(
+              createApiClient({
+                baseUrl: apiBaseUrl,
+                getToken: getSessionToken,
+                onUnauthorized: handleUnauthorized,
+              }),
+            );
+          }
+          setClerkUser(instance.user ?? null);
+          setClerkError(null);
+
+          unsubscribe = instance.addListener?.(({ user }) => {
+            setClerkUser(user ?? null);
+          });
+        } catch (error) {
+          if (cancelled) return;
+          const message = error instanceof Error ? error.message : "Clerk could not be initialized.";
+          setClerkError(message);
+        } finally {
+          if (!cancelled) setClerkLoading(false);
         }
+      })();
+    };
 
-        const clerkDomain = atob(encodedDomain).slice(0, -1);
-        await loadClerkUI(clerkDomain);
-        if (!window.__internal_ClerkUICtor) {
-          throw new Error("The Clerk UI bundle loaded without its component constructor.");
-        }
-
-        const { Clerk } = await import("@clerk/clerk-js");
-        const instance = new Clerk(publishableKey);
-        const loadOptions = {
-          appearance: clerkAppearance,
-          ui: { ClerkUI: window.__internal_ClerkUICtor },
-          ...clerkRedirectOptions(route().kind === "chat" ? "/chat" : "/"),
-          routerPush: (to: string) => applyLocation(to, { scroll: false }),
-          routerReplace: (to: string) => applyLocation(to, { replace: true, scroll: false }),
-        };
-        await instance.load(loadOptions);
-        setClerk(instance);
-        if (useRealApi) {
-          setApi(
-            createApiClient({
-              baseUrl: apiBaseUrl,
-              getToken: getSessionToken,
-            }),
-          );
-        }
-        setClerkUser(instance.user ?? null);
-        setClerkError(null);
-
-        unsubscribe = instance.addListener?.(({ user }) => {
-          setClerkUser(user ?? null);
-        });
-      } catch (error) {
-        const message = error instanceof Error ? error.message : "Clerk could not be initialized.";
-        setClerkError(message);
-      } finally {
-        setClerkLoading(false);
-      }
-    })();
+    startClerk = begin;
+    const needsClerkNow = route().kind !== "home" || authDialogOpen();
+    if (needsClerkNow) {
+      begin();
+    } else if (typeof window.requestIdleCallback === "function") {
+      idleHandle = window.requestIdleCallback(() => begin(), { timeout: 2000 });
+    } else {
+      timeoutHandle = window.setTimeout(begin, 1200);
+    }
 
     return () => {
+      cancelled = true;
+      startClerk = undefined;
+      if (idleHandle !== undefined) window.cancelIdleCallback(idleHandle);
+      if (timeoutHandle !== undefined) window.clearTimeout(timeoutHandle);
       unsubscribe?.();
       const instance = clerk();
       if (signInMount && clerkMounted === "sign-in" && instance?.unmountSignIn) {
@@ -621,6 +902,13 @@ export default function App() {
   });
 
   createEffect(
+    () => ({ kind: route().kind, dialogOpen: authDialogOpen() }),
+    ({ kind, dialogOpen }) => {
+      if (kind !== "home" || dialogOpen) startClerk?.();
+    },
+  );
+
+  createEffect(
     () => [sessionIdentity(), api()] as const,
     ([identity, client]) => {
       exportRequest += 1;
@@ -628,12 +916,9 @@ export default function App() {
       setExportError(null);
       setExportNote(null);
       clearEntries();
-      setEditingId(null);
       saveRequest += 1;
-      createIdempotencyKeys.clear();
-      setPendingCreateId(null);
       setSaving(false);
-      setComposerOpen(false);
+      resetDiaryDrafts();
       if (!identity) return;
       void loadEntries(client);
     },
@@ -686,6 +971,21 @@ export default function App() {
     (kind) => {
       setMobileNavOpen(false);
       if (kind === "sign-up") setLoginTab("disposable");
+    },
+  );
+
+  createEffect(
+    () => ({ kind: route().kind, signedIn: signedIn() }),
+    ({ kind, signedIn: isSignedIn }) => {
+      const titles: Record<Exclude<Route["kind"], "post">, string> = {
+        home: "munjuttu — your private diary",
+        diary: isSignedIn ? "Your diary — munjuttu" : "munjuttu — your private diary",
+        chat: "Chat — munjuttu",
+        "sign-in": "Log in — munjuttu",
+        "sign-up": "Create account — munjuttu",
+      };
+      if (kind === "post") return;
+      document.title = titles[kind];
     },
   );
 
@@ -835,20 +1135,45 @@ export default function App() {
     setDemoSignedIn(true);
   };
 
-  const addPendingImages = (current: File[], existingCount: number, incoming: File[]) => {
+  const addPendingImages = (
+    current: File[],
+    existingCount: number,
+    incoming: File[],
+    apply: (files: File[]) => void,
+  ) => {
     const accepted = incoming.filter(isAcceptedImage);
+    const skippedType = incoming.length - accepted.length;
     const room = Math.max(0, MAX_IMAGES_PER_ENTRY - existingCount - current.length);
-    return [...current, ...accepted.slice(0, room)];
+    const added = accepted.slice(0, room);
+    const dropped = accepted.length - added.length;
+    apply([...current, ...added]);
+    const notices: string[] = [];
+    if (skippedType > 0) {
+      notices.push("Skipped files that are not JPEG, PNG, WebP, or GIF.");
+    }
+    if (dropped > 0) {
+      notices.push(`Only ${MAX_IMAGES_PER_ENTRY} images are allowed, so ${dropped} were skipped.`);
+    }
+    setImageNotice(notices.length > 0 ? notices.join(" ") : null);
   };
 
   const uploadPendingImages = async (
     entryId: string,
     files: File[],
     onUploaded: (file: File) => void,
+    onUploadFailed: (file: File) => void,
+    isCurrent: () => boolean,
   ) => {
     for (const file of files) {
-      const webp = await convertImageToWebp(file);
-      await api().uploadAttachment(entryId, webp);
+      if (!isCurrent()) return;
+      try {
+        const webp = await convertImageToWebp(file);
+        if (!isCurrent()) return;
+        await api().uploadAttachment(entryId, webp);
+      } catch (error) {
+        onUploadFailed(file);
+        throw error;
+      }
       onUploaded(file);
     }
   };
@@ -901,10 +1226,20 @@ export default function App() {
         const updated = await api().updateEntry(entryId, write);
         visibility = updated.visibility;
       }
-      await uploadPendingImages(entryId, snapshot.files, (file) => {
-        if (!saveIsCurrent(snapshot)) return;
-        setNewImages((current) => current.filter((item) => item !== file));
-      });
+      await uploadPendingImages(
+        entryId,
+        snapshot.files,
+        (file) => {
+          if (!saveIsCurrent(snapshot)) return;
+          setNewImages((current) => current.filter((item) => item !== file));
+        },
+        (file) => {
+          if (!saveIsCurrent(snapshot)) return;
+          setNewImages((current) => current.filter((item) => item !== file));
+          setImageNotice("An image could not be uploaded. Choose it again before saving again.");
+        },
+        () => saveIsCurrent(snapshot),
+      );
       if (!saveIsCurrent(snapshot)) return;
       setSaving(false);
       createIdempotencyKeys.clear();
@@ -915,23 +1250,86 @@ export default function App() {
       setSaveNote(visibility === "public" ? "Public entry saved." : "Entry saved.");
       await loadEntries();
       if (sessionIdentity() !== snapshot.identity) return;
+      refreshPublicPost(entryId);
       revealSavedEntry(entryId);
     } catch (error) {
       if (!saveIsCurrent(snapshot)) return;
-      setSaveError(
+      const message =
         error instanceof Error && !(error instanceof ApiError)
           ? error.message
-          : apiErrorMessage(asApiError(error) ?? new ApiError(0, "network_error", "Network error")),
-      );
+          : apiErrorMessage(asApiError(error) ?? new ApiError(0, "network_error", "Network error"));
+      if (pendingCreateId()) {
+        setSaveError(
+          `Post saved, but an image could not be uploaded: ${message} Choose the image again to retry, or discard this draft.`,
+        );
+        void loadEntries();
+      } else {
+        setSaveError(message);
+      }
     } finally {
       if (snapshot.requestId === saveRequest) setSaving(false);
     }
+  };
+
+  const discardPartialCreate = async () => {
+    const entryId = pendingCreateId();
+    if (!entryId || saving()) return;
+    if (!window.confirm("Discard this draft? The saved post and its uploaded images will be deleted.")) {
+      return;
+    }
+    setSaveError(null);
+    try {
+      try {
+        await api().deleteEntry(entryId);
+      } catch (error) {
+        if (!(error instanceof ApiError) || error.status !== 404) throw error;
+      }
+      createIdempotencyKeys.clear();
+      setPendingCreateId(null);
+      setNewEntry(() => ({ title: "", body: "", mood: "", visibility: "private" }));
+      setNewImages([]);
+      setImageNotice(null);
+      setComposerOpen(false);
+      await loadEntries();
+      refreshPublicPost(entryId);
+    } catch (error) {
+      setSaveError(
+        apiErrorMessage(asApiError(error) ?? new ApiError(0, "network_error", "Network error")),
+      );
+    }
+  };
+
+  const hasNewDraft = () =>
+    Boolean(
+      pendingCreateId() ||
+      newEntry.title ||
+      newEntry.body ||
+      newEntry.mood ||
+      newImages().length > 0,
+    );
+
+  const discardNewDraft = () => {
+    if (saving()) return;
+    if (pendingCreateId()) {
+      void discardPartialCreate();
+      return;
+    }
+    if (!hasNewDraft()) return;
+    if (!window.confirm("Discard this draft?")) return;
+    saveRequest += 1;
+    createIdempotencyKeys.clear();
+    setNewEntry(() => ({ title: "", body: "", mood: "", visibility: "private" }));
+    setNewImages([]);
+    setImageNotice(null);
+    setSaveError(null);
+    setComposerOpen(false);
   };
 
   const startEdit = (entry: Entry) => {
     if (saving()) return;
     saveRequest += 1;
     setEditingId(entry.id);
+    setEditingEntrySnapshot(entry);
     setEditEntry(() => ({
       title: entry.title,
       body: entry.body,
@@ -941,6 +1339,7 @@ export default function App() {
     setEditImages([]);
     setRemovedAttachmentIds([]);
     setSaveError(null);
+    setImageNotice(null);
     setSaveNote(null);
     setShareNote(null);
     setComposerOpen(true);
@@ -948,9 +1347,24 @@ export default function App() {
 
   const cancelEdit = () => {
     setEditingId(null);
+    setEditingEntrySnapshot(null);
     setEditImages([]);
     setRemovedAttachmentIds([]);
     setSaveError(null);
+    setImageNotice(null);
+  };
+
+  const editHasChanges = () => {
+    const entry = editingEntry();
+    if (!entry) return false;
+    return (
+      editEntry.title !== entry.title ||
+      editEntry.body !== entry.body ||
+      editEntry.mood !== (entry.mood ?? "") ||
+      editEntry.visibility !== entry.visibility ||
+      editImages().length > 0 ||
+      removedAttachmentIds().length > 0
+    );
   };
 
   const closeComposer = () => {
@@ -963,6 +1377,9 @@ export default function App() {
       });
       return;
     }
+    if (editingId() && editHasChanges() && !window.confirm("Discard your unsaved changes?")) {
+      return;
+    }
     saveRequest += 1;
     setComposerOpen(false);
     if (editingId()) cancelEdit();
@@ -973,6 +1390,7 @@ export default function App() {
     saveRequest += 1;
     cancelEdit();
     setSaveError(null);
+    setImageNotice(null);
     if (!pendingCreateId() && !newEntry.title && !newEntry.body && !newEntry.mood) {
       createIdempotencyKeys.clear();
       setNewEntry((draft) => {
@@ -1013,13 +1431,23 @@ export default function App() {
         } catch (error) {
           if (!(error instanceof ApiError) || error.status !== 404) throw error;
         }
-        if (!saveIsCurrent(snapshot)) continue;
+        if (!saveIsCurrent(snapshot)) return;
         setRemovedAttachmentIds((current) => current.filter((item) => item !== attachmentId));
       }
-      await uploadPendingImages(id, snapshot.files, (file) => {
-        if (!saveIsCurrent(snapshot)) return;
-        setEditImages((current) => current.filter((item) => item !== file));
-      });
+      await uploadPendingImages(
+        id,
+        snapshot.files,
+        (file) => {
+          if (!saveIsCurrent(snapshot)) return;
+          setEditImages((current) => current.filter((item) => item !== file));
+        },
+        (file) => {
+          if (!saveIsCurrent(snapshot)) return;
+          setEditImages((current) => current.filter((item) => item !== file));
+          setImageNotice("An image could not be uploaded. Choose it again before saving again.");
+        },
+        () => saveIsCurrent(snapshot),
+      );
       if (!saveIsCurrent(snapshot)) return;
       setSaving(false);
       setEditingId(null);
@@ -1029,6 +1457,7 @@ export default function App() {
       setSaveNote(updated.visibility === "public" ? "Public entry updated." : "Entry updated.");
       await loadEntries();
       if (sessionIdentity() !== snapshot.identity) return;
+      refreshPublicPost(updated.id);
       revealSavedEntry(updated.id);
     } catch (error) {
       if (!saveIsCurrent(snapshot)) return;
@@ -1043,24 +1472,38 @@ export default function App() {
   };
 
   const handleDelete = async (entry: Entry) => {
+    if (saving() || deletingIds().includes(entry.id)) return;
     if (!window.confirm(`Delete "${entry.title}"? This cannot be undone.`)) return;
     setShareNote(null);
     setDeleteError(null);
+    setDeletingIds((ids) => [...ids, entry.id]);
     try {
       await api().deleteEntry(entry.id);
+      if (pendingCreateId() === entry.id) {
+        createIdempotencyKeys.clear();
+        setPendingCreateId(null);
+      }
       await loadEntries();
+      refreshPublicPost(entry.id);
     } catch (error) {
       setDeleteError(
         apiErrorMessage(asApiError(error) ?? new ApiError(0, "network_error", "Network error")),
       );
+    } finally {
+      setDeletingIds((ids) => ids.filter((id) => id !== entry.id));
     }
   };
 
   const copyShareLink = async (entry: Entry) => {
     const url = `${window.location.origin}/p/${encodeURIComponent(entry.id)}`;
     setShareNote(null);
+    const clipboard = navigator.clipboard;
+    if (!clipboard?.writeText) {
+      setShareNote(`Share link: ${url}`);
+      return;
+    }
     try {
-      await navigator.clipboard?.writeText(url);
+      await clipboard.writeText(url);
       setShareNote("Share link copied to clipboard.");
     } catch {
       setShareNote(`Share link: ${url}`);
@@ -1250,6 +1693,12 @@ export default function App() {
   return (
     <>
       <CredentialsDialog credentials={revealedCreds()} onClose={() => setRevealedCreds(null)} />
+      <FriendsDialog
+        api={api()}
+        open={friendsOpen()}
+        onClose={() => setFriendsOpen(false)}
+        onChanged={() => loadEntries()}
+      />
       <Show when={route().kind === "chat" && signedIn() && !accountGate()}>
         <main class="page-shell">
           <Chat
@@ -1258,7 +1707,6 @@ export default function App() {
             sessionKey={sessionIdentity()}
             localUsername={guestSession()?.username ?? account()?.username ?? null}
             getToken={getSessionToken}
-            onBack={() => navigate("/diary")}
           />
         </main>
       </Show>
@@ -1339,9 +1787,9 @@ export default function App() {
             fallback={
               <Show when={!signedIn()}>
                 <header class="site-header">
-                  <button class="wordmark link-button" type="button" onClick={() => navigate("/")}>
+                  <a class="wordmark link-button" href="/">
                     munjuttu
-                  </button>
+                  </a>
                   <div class="account-menu" ref={accountMenuRoot}>
                     <button
                       id="account-menu-button"
@@ -1350,30 +1798,45 @@ export default function App() {
                       aria-label={accountMenuOpen() ? "Close account menu" : "Open account menu"}
                       aria-expanded={accountMenuOpen() ? "true" : "false"}
                       aria-controls="account-menu-items"
+                      onKeyDown={(event) => {
+                        if (event.key !== "ArrowDown" && event.key !== "ArrowUp") return;
+                        event.preventDefault();
+                        setAccountMenuOpen(true);
+                        queueMicrotask(() => {
+                          const items = accountMenuRoot?.querySelectorAll<HTMLElement>('[role="menuitem"]');
+                          if (!items || items.length === 0) return;
+                          items[event.key === "ArrowUp" ? items.length - 1 : 0]?.focus();
+                        });
+                      }}
                       onClick={() => setAccountMenuOpen((open) => !open)}
                     >
                       <span class="account-menu-label">Account</span>
                       <span class="mobile-nav-icon"><MenuIcon /></span>
                     </button>
                     <Show when={accountMenuOpen()}>
-                      <div id="account-menu-items" class="account-menu-items" role="menu">
-                        <button type="button" role="menuitem" onClick={() => { setAccountMenuOpen(false); navigate("/"); }}>
+                      <div
+                        id="account-menu-items"
+                        class="account-menu-items"
+                        role="menu"
+                        onKeyDown={handleMenuKeyDown}
+                      >
+                        <a href="/" role="menuitem">
                           Public posts
-                        </button>
-                        <button type="button" role="menuitem" onClick={() => { setAccountMenuOpen(false); navigate("/chat"); }}>
+                        </a>
+                        <a href="/chat" role="menuitem">
                           Chat
-                        </button>
-                        <button type="button" role="menuitem" onClick={() => { setAccountMenuOpen(false); navigate("/sign-in"); }}>
+                        </a>
+                        <a href="/sign-in" role="menuitem">
                           Log in
-                        </button>
-                        <button type="button" role="menuitem" onClick={() => { setAccountMenuOpen(false); navigate("/sign-up"); }}>
+                        </a>
+                        <a href="/sign-up" role="menuitem">
                           Create account
-                        </button>
+                        </a>
                       </div>
                     </Show>
                   </div>
                 </header>
-                <PublicFeed api={api()} onOpen={(id) => navigate(`/p/${encodeURIComponent(id)}`)} />
+                <PublicFeed api={api()} />
                 <dialog
                   ref={authDialog}
                   class="auth-dialog"
@@ -1568,7 +2031,7 @@ export default function App() {
               </Show>
           }
           >
-            <section class="diary-home" aria-labelledby="welcome-title" aria-live="polite">
+            <section class="diary-home" aria-labelledby="welcome-title">
               <div class="diary-chrome">
                 <header class={`diary-head ${mobileNavOpen() ? "mobile-nav-open" : ""}`} ref={diaryNavRoot}>
                   <div class="diary-title">
@@ -1598,21 +2061,42 @@ export default function App() {
                     aria-label={mobileNavOpen() ? "Close diary menu" : "Open diary menu"}
                     aria-expanded={mobileNavOpen() ? "true" : "false"}
                     aria-controls="diary-mobile-nav"
+                    onKeyDown={(event) => {
+                      if (event.key !== "ArrowDown" && event.key !== "ArrowUp") return;
+                      event.preventDefault();
+                      setMobileNavOpen(true);
+                      queueMicrotask(() => {
+                        const items = diaryNavRoot?.querySelectorAll<HTMLElement>(
+                          "a[href], button:not([disabled])",
+                        );
+                        if (!items || items.length === 0) return;
+                        items[event.key === "ArrowUp" ? items.length - 1 : 0]?.focus();
+                      });
+                    }}
                     onClick={() => setMobileNavOpen((open) => !open)}
                   >
                     <MenuIcon />
                   </button>
-                  <div id="diary-mobile-nav" class="diary-head-tools">
-                    <button
+                  <div id="diary-mobile-nav" class="diary-head-tools" onKeyDown={handleMenuKeyDown}>
+                    <a
                       class="link-button"
-                      type="button"
-                      onClick={() => {
-                        setMobileNavOpen(false);
-                        navigate("/chat");
-                      }}
+                      href="/chat"
+                      onClick={() => setMobileNavOpen(false)}
                     >
                       Chat
-                    </button>
+                    </a>
+                    <Show when={diaryUnlocked()}>
+                      <button
+                        class="link-button"
+                        type="button"
+                        onClick={() => {
+                          setMobileNavOpen(false);
+                          setFriendsOpen(true);
+                        }}
+                      >
+                        Friends
+                      </button>
+                    </Show>
                     <Show when={diaryUnlocked()}>
                       <button
                         class="link-button"
@@ -1636,9 +2120,9 @@ export default function App() {
                           setPublicFeedRefreshKey((value) => value + 1);
                           void loadEntries();
                         }}
-                        disabled={entriesLoading()}
+                        disabled={entriesLoading() || entriesLoadingMore() || friendEntriesLoading() || friendEntriesLoadingMore()}
                       >
-                        {entriesLoading() ? "Loading…" : "Refresh"}
+                        {entriesLoading() || entriesLoadingMore() || friendEntriesLoading() || friendEntriesLoadingMore() ? "Loading…" : "Refresh"}
                       </button>
                     </Show>
                     <button
@@ -1706,14 +2190,23 @@ export default function App() {
                   identity={sessionIdentity() ?? ""}
                   entries={entries()}
                   entriesLoading={entriesLoading()}
+                  entriesLoadingMore={entriesLoadingMore()}
                   entriesError={entriesError()}
+                  entryNextCursor={entryNextCursor()}
+                  onLoadMoreEntries={() => void loadMoreEntries()}
+                  friendEntries={friendEntries()}
+                  friendEntriesLoading={friendEntriesLoading()}
+                  friendEntriesLoadingMore={friendEntriesLoadingMore()}
+                  friendEntriesError={friendEntriesError()}
+                  friendNextCursor={friendNextCursor()}
+                  onLoadMoreFriends={() => void loadMoreFriends()}
                   refreshKey={publicFeedRefreshKey()}
                   publicPostPatch={publicPostPatch()}
                   saving={saving()}
+                  deletingIds={deletingIds()}
                   onEdit={startEdit}
                   onDelete={(entry) => void handleDelete(entry)}
                   onShare={(entry) => void copyShareLink(entry)}
-                  onOpen={(id) => navigate(`/p/${encodeURIComponent(id)}`)}
                 />
               </section>
               </Show>
@@ -1805,11 +2298,17 @@ export default function App() {
                         onChange={(value) => setNewEntry((draft) => { draft.visibility = value; })}
                       />
                       <ImageFilePicker
-                        disabled={saving()}
+                        disabled={saving() || newImages().length >= MAX_IMAGES_PER_ENTRY}
                         onFiles={(picked) => {
-                          setNewImages((files) => addPendingImages(files, 0, picked));
+                          addPendingImages(newImages(), 0, picked, setNewImages);
                         }}
                       />
+                      <Show when={imageNotice()}>
+                        {(message) => <p class="quiet-note" role="status">{message()}</p>}
+                      </Show>
+                      <Show when={newImages().length >= MAX_IMAGES_PER_ENTRY}>
+                        <p class="quiet-note">Image limit reached. Remove one to choose another.</p>
+                      </Show>
                       <Show when={newImages().length > 0}>
                         <ul class="pending-images">
                           <For each={newImages()}>
@@ -1839,6 +2338,16 @@ export default function App() {
                       <div class="composer-actions">
                       <Show when={saveError()}>
                         <p class="error-note" role="alert">{saveError()}</p>
+                      </Show>
+                      <Show when={hasNewDraft()}>
+                        <button
+                          class="secondary-button compact-button"
+                          type="button"
+                          disabled={saving()}
+                          onClick={discardNewDraft}
+                        >
+                          Discard draft
+                        </button>
                       </Show>
                       <button class="primary-button" type="submit" disabled={saving()}>
                         {saving() ? "Saving…" : "Save post"}
@@ -1914,13 +2423,28 @@ export default function App() {
                         </ul>
                       </Show>
                       <ImageFilePicker
-                        disabled={saving()}
+                        disabled={
+                          saving() ||
+                          entry().attachments.length - removedAttachmentIds().length + editImages().length >=
+                            MAX_IMAGES_PER_ENTRY
+                        }
                         onFiles={(picked) => {
                           const remaining =
                             entry().attachments.length - removedAttachmentIds().length;
-                          setEditImages((files) => addPendingImages(files, remaining, picked));
+                          addPendingImages(editImages(), remaining, picked, setEditImages);
                         }}
                       />
+                      <Show when={imageNotice()}>
+                        {(message) => <p class="quiet-note" role="status">{message()}</p>}
+                      </Show>
+                      <Show
+                        when={
+                          entry().attachments.length - removedAttachmentIds().length + editImages().length >=
+                          MAX_IMAGES_PER_ENTRY
+                        }
+                      >
+                        <p class="quiet-note">Image limit reached. Remove one to choose another.</p>
+                      </Show>
                       <Show when={editImages().length > 0}>
                         <ul class="pending-images">
                           <For each={editImages()}>
@@ -1979,7 +2503,6 @@ export default function App() {
           api={api()}
           id={id()}
           refreshKey={postRefreshKey()}
-          onHome={() => navigate("/")}
         />
       )}
     </Show>

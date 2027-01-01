@@ -95,6 +95,26 @@ describe("connectRealtime", () => {
     vi.unstubAllGlobals();
   });
 
+  it("reconnects instead of throwing when socket construction fails", async () => {
+    vi.stubGlobal("WebSocket", class {
+      constructor() {
+        throw new Error("blocked");
+      }
+    });
+    const statuses: string[] = [];
+    const connection = connectRealtime({
+      baseUrl: "https://gateway.example",
+      getToken: async () => "token",
+      onEvent: () => undefined,
+      onStatus: (status) => statuses.push(status),
+    });
+
+    await flushOpen();
+    expect(statuses).toContain("reconnecting");
+    expect(logFrontendWarning).toHaveBeenCalledWith("realtime_socket_error");
+    connection.close();
+  });
+
   it("warns once and keeps backoff growing across open-then-error cycles", async () => {
     const connection = connectRealtime({
       baseUrl: "https://gateway.example",

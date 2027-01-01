@@ -3,6 +3,7 @@ package config
 import (
 	"os"
 	"path/filepath"
+	"strings"
 	"testing"
 )
 
@@ -72,5 +73,21 @@ func TestLoadReadsParentDevVarsWithoutOverride(t *testing.T) {
 	}
 	if cfg.TursoToken != "from-file" {
 		t.Fatalf("expected turso token from .dev.vars, got %q", cfg.TursoToken)
+	}
+}
+
+func TestLoadRedisParseErrorDoesNotExposeCredentials(t *testing.T) {
+	t.Setenv("CLERK_SECRET_KEY", "dummy-clerk")
+	t.Setenv("UPSTASH_REDIS_URL", "rediss://default:dummy-redis-secret@example:6379/%zz")
+	t.Setenv("TURSO_DATABASE_URL", "libsql://example.turso.io")
+	t.Setenv("TURSO_AUTH_TOKEN", "dummy-turso-secret")
+	t.Setenv("ALLOWED_ORIGINS", "http://localhost:5173")
+
+	_, err := Load()
+	if err == nil {
+		t.Fatal("expected malformed Redis URL to fail")
+	}
+	if strings.Contains(err.Error(), "dummy-redis-secret") {
+		t.Fatalf("error exposed Redis credentials: %v", err)
 	}
 }

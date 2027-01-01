@@ -2,7 +2,13 @@ import { For, Match, Show, Switch, createEffect, createMemo, createSignal } from
 import FeedCard from "./FeedCard";
 import { ApiError } from "./lib/api";
 import type { ApiClient, Entry, PublicPost } from "./lib/api";
-import { feedItemId, makeSignedInFeedItems, type FeedItem } from "./lib/feed";
+import {
+  comparePublicPosts,
+  feedItemId,
+  makeOwnFeedItems,
+  makeSignedInFeedItems,
+  type FeedItem,
+} from "./lib/feed";
 
 type Feed = "own" | "public";
 
@@ -12,14 +18,29 @@ type Props = {
   identity: string;
   entries: Entry[];
   entriesLoading: boolean;
+  entriesLoadingMore: boolean;
   entriesError: ApiError | null;
+  entryNextCursor: string | null;
+  onLoadMoreEntries: () => void;
+  friendEntries: Entry[];
+  friendEntriesLoading: boolean;
+  friendEntriesLoadingMore: boolean;
+  friendEntriesError: ApiError | null;
+  friendNextCursor: string | null;
+  onLoadMoreFriends: () => void;
   refreshKey: number;
   publicPostPatch?: { id: string; generation: number } | null;
   saving: boolean;
+  deletingIds: string[];
   onEdit: (entry: Entry) => void;
   onDelete: (entry: Entry) => void;
   onShare: (entry: Entry) => void;
-  onOpen: (id: string) => void;
+};
+
+type PatchedPublicPost = {
+  post: PublicPost | null;
+  version: number;
+  insert: boolean;
 };
 
 function publicErrorMessage(error: unknown): string {
@@ -46,6 +67,27 @@ export default function DiaryFeed(props: Props) {
   let request = 0;
   let resetLayout = true;
   let previousItems: FeedItem[] = [];
+  let patchVersion = 0;
+  const patchedPosts = new Map<string, PatchedPublicPost>();
+  const prioritizedPostIds = new Set<string>();
+
+  const mergePatchedPosts = (items: PublicPost[], requestPatchVersion: number) => {
+    const byId = new Map(items.map((post) => [post.id, post]));
+    for (const [id, patch] of patchedPosts) {
+      if (patch.version <= requestPatchVersion) continue;
+      if (!patch.post) {
+        byId.delete(id);
+      } else if (byId.has(id) || patch.insert) {
+        byId.set(id, patch.post);
+      }
+    }
+    return [...byId.values()].sort(comparePublicPosts);
+  };
+
+  const shouldInsertPublicPost = (post: PublicPost, current: PublicPost[], cursor: string | null) => {
+    if (cursor === null || current.length === 0) return true;
+    return comparePublicPosts(post, current[current.length - 1]!) <= 0;
+  };
 
   const fillLivingPage = async (
     client: ApiClient,
@@ -64,18 +106,24 @@ export default function DiaryFeed(props: Props) {
       next = result.nextCursor;
       hops += 1;
     } while (added.length === 0 && next && hops < 8);
-    return { items: [...existing, ...added], nextCursor: next };
+    const byId = new Map<string, PublicPost>();
+    for (const post of [...existing, ...added]) {
+      if (!byId.has(post.id)) byId.set(post.id, post);
+    }
+    return { items: [...byId.values()], nextCursor: next };
   };
 
   const loadFirst = async (client: ApiClient) => {
     const requestId = ++request;
+    const requestPatchVersion = patchVersion;
+    prioritizedPostIds.clear();
     setPublicLoading(true);
     setPublicError(null);
     try {
       const result = await fillLivingPage(client, null, []);
       if (requestId !== request) return;
       resetLayout = true;
-      setPosts(result.items);
+      setPosts(mergePatchedPosts(result.items, requestPatchVersion));
       setNextCursor(result.nextCursor);
     } catch (reason) {
       if (requestId !== request) return;
@@ -103,25 +151,64 @@ export default function DiaryFeed(props: Props) {
     },
   );
 
+  const requestedPatches = new Map<string, number>();
+  let patchEpoch = 0;
+
   createEffect(
-    () => ({ patch: props.publicPostPatch, feed: props.feed, client: props.api }),
-    ({ patch, feed, client }) => {
+    () => ({ api: props.api, identity: props.identity, feed: props.feed }),
+    () => {
+      patchEpoch += 1;
+      requestedPatches.clear();
+      patchedPosts.clear();
+      prioritizedPostIds.clear();
+    },
+  );
+
+  createEffect(
+    () => ({
+      patch: props.publicPostPatch,
+      feed: props.feed,
+      client: props.api,
+      identity: props.identity,
+    }),
+    ({ patch, feed, client, identity }) => {
       if (!patch || feed !== "public") return;
+      const epoch = patchEpoch;
       const generation = patch.generation;
+      requestedPatches.set(patch.id, generation);
       void (async () => {
+        const isFresh = () =>
+          epoch === patchEpoch &&
+          props.feed === "public" &&
+          props.api === client &&
+          props.identity === identity &&
+          requestedPatches.get(patch.id) === generation;
         try {
           const updated = await client.getPublicPost(patch.id);
-          if (props.publicPostPatch?.generation !== generation) return;
+          if (!isFresh()) return;
+          const version = ++patchVersion;
+          const currentPosts = posts();
+          const index = currentPosts.findIndex((post) => post.id === patch.id);
+          const insert = index !== -1 || shouldInsertPublicPost(updated, currentPosts, nextCursor());
+          patchedPosts.set(patch.id, { post: updated, version, insert });
+          if (!insert) {
+            prioritizedPostIds.delete(patch.id);
+            return;
+          }
+          if (index === -1) prioritizedPostIds.add(patch.id);
           setPosts((current) => {
-            const index = current.findIndex((post) => post.id === patch.id);
-            if (index === -1) return current;
+            const currentIndex = current.findIndex((post) => post.id === patch.id);
+            if (currentIndex === -1) return [...current, updated].sort(comparePublicPosts);
             const next = [...current];
-            next[index] = updated;
+            next[currentIndex] = updated;
             return next;
           });
         } catch (reason) {
-          if (props.publicPostPatch?.generation !== generation) return;
+          if (!isFresh()) return;
           if (reason instanceof ApiError && reason.code === "not_found") {
+            const version = ++patchVersion;
+            patchedPosts.set(patch.id, { post: null, version, insert: false });
+            prioritizedPostIds.delete(patch.id);
             setPosts((current) => current.filter((post) => post.id !== patch.id));
           }
         }
@@ -130,16 +217,15 @@ export default function DiaryFeed(props: Props) {
   );
 
   createEffect(
-    () => ({ feed: props.feed, entries: props.entries, loaded: posts() }),
-    ({ feed, entries, loaded }) => {
+    () => ({ feed: props.feed, entries: props.entries, friendEntries: props.friendEntries, loaded: posts() }),
+    ({ feed, entries, friendEntries, loaded }) => {
       if (feed === "own") {
-        resetLayout = true;
-        previousItems = entries.map((entry) => ({ kind: "entry" as const, entry }));
+        previousItems = makeOwnFeedItems(entries, friendEntries);
         setItems(previousItems);
         return;
       }
       const previous = resetLayout ? [] : previousItems;
-      previousItems = makeSignedInFeedItems(entries, loaded, Math.random, previous);
+      previousItems = makeSignedInFeedItems(entries, loaded, Math.random, previous, [...prioritizedPostIds]);
       resetLayout = false;
       setItems(previousItems);
     },
@@ -149,12 +235,13 @@ export default function DiaryFeed(props: Props) {
     const cursor = nextCursor();
     if (!cursor || publicLoading() || props.feed !== "public") return;
     const requestId = ++request;
+    const requestPatchVersion = patchVersion;
     setPublicLoading(true);
     setPublicError(null);
     try {
       const result = await fillLivingPage(props.api, cursor, posts());
       if (requestId !== request) return;
-      setPosts(result.items);
+      setPosts(mergePatchedPosts(result.items, requestPatchVersion));
       setNextCursor(result.nextCursor);
     } catch (reason) {
       if (requestId === request) setPublicError(publicErrorMessage(reason));
@@ -165,13 +252,24 @@ export default function DiaryFeed(props: Props) {
 
   const error = createMemo(() => {
     if (props.feed === "own") {
-      return props.entriesError ? entriesErrorMessage(props.entriesError) : null;
+      const reason = props.entriesError ?? props.friendEntriesError;
+      return reason ? entriesErrorMessage(reason) : null;
     }
     return publicError() ?? (props.entriesError ? entriesErrorMessage(props.entriesError) : null);
   });
   const loading = createMemo(() =>
-    props.feed === "own" ? props.entriesLoading : publicLoading() || props.entriesLoading,
+    props.feed === "own"
+      ? props.entriesLoading || props.entriesLoadingMore || props.friendEntriesLoading || props.friendEntriesLoadingMore
+      : publicLoading() || props.entriesLoading,
   );
+  const emptyMessage = createMemo(() => {
+    if (props.feed === "public") {
+      return nextCursor() ? null : "No public posts yet. Mark one Public, or write a new one.";
+    }
+    return props.entryNextCursor || props.friendNextCursor
+      ? null
+      : "No posts yet. Tap + to write one.";
+  });
 
   return (
     <div>
@@ -181,13 +279,9 @@ export default function DiaryFeed(props: Props) {
 
       <Switch
         fallback={
-          <Show when={!error()}>
+          <Show when={!error() && (loading() || emptyMessage())}>
             <p class="status-note" role="status">
-              {loading()
-                ? "Loading posts…"
-                : props.feed === "public"
-                  ? "No public posts yet. Mark one Public, or write a new one."
-                  : "No posts yet. Tap + to write one."}
+              {loading() ? "Loading posts…" : emptyMessage()}
             </p>
           </Show>
         }
@@ -201,11 +295,12 @@ export default function DiaryFeed(props: Props) {
                     id={`entry-${feedItemId(item())}`}
                     item={item()}
                     api={props.api}
+                    identity={props.identity}
                     saving={props.saving}
+                    deleting={props.deletingIds.includes(feedItemId(item()))}
                     onEdit={props.onEdit}
                     onDelete={props.onDelete}
                     onShare={props.onShare}
-                    onOpen={props.onOpen}
                   />
                 </li>
               )}
@@ -214,8 +309,34 @@ export default function DiaryFeed(props: Props) {
         </Match>
       </Switch>
 
+      <Show when={props.feed === "own" && props.entriesLoadingMore && items().length > 0}>
+        <p class="status-note" role="status">Loading more posts…</p>
+      </Show>
+      <Show when={props.feed === "own" && props.friendEntriesLoadingMore && items().length > 0}>
+        <p class="status-note" role="status">Loading more friends…</p>
+      </Show>
       <Show when={props.feed === "public" && publicLoading() && items().length > 0}>
         <p class="status-note" role="status">Loading more posts…</p>
+      </Show>
+      <Show when={props.feed === "own" && props.entryNextCursor}>
+        <button
+          class="secondary-button compact-button"
+          type="button"
+          disabled={props.entriesLoading || props.entriesLoadingMore}
+          onClick={props.onLoadMoreEntries}
+        >
+          {props.entriesLoadingMore ? "Loading more posts…" : "Load more posts"}
+        </button>
+      </Show>
+      <Show when={props.feed === "own" && props.friendNextCursor}>
+        <button
+          class="secondary-button compact-button"
+          type="button"
+          disabled={props.friendEntriesLoading || props.friendEntriesLoadingMore}
+          onClick={props.onLoadMoreFriends}
+        >
+          {props.friendEntriesLoadingMore ? "Loading more friends…" : "Load more friends"}
+        </button>
       </Show>
       <Show when={props.feed === "public" && nextCursor()}>
         <button

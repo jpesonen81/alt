@@ -45,6 +45,8 @@ export type Entry = {
   created_at: string;
   updated_at: string;
   attachments: EntryAttachment[];
+  /** Present only on friend-readable rows; never an owner or Clerk ID. */
+  authorUsername?: string;
 };
 
 /** Worker entry JSON. Ownership stays on the server; the UI never stores clerkUserId. */
@@ -65,6 +67,7 @@ type WorkerEntry = {
   createdAt: string;
   updatedAt: string;
   attachments?: WorkerAttachment[];
+  authorUsername?: string;
 };
 
 type WorkerPublicPost = {
@@ -89,17 +92,18 @@ export type EntryListResponse = {
   nextCursor: string | null;
 };
 
+export type FriendPrincipal = {
+  username: string;
+};
+
+export type FriendListResponse = {
+  outgoing: FriendPrincipal[];
+  incoming: FriendPrincipal[];
+};
+
 export type PublicPostListResponse = {
   items: PublicPost[];
   nextCursor: string | null;
-};
-
-export type HealthResponse = {
-  status: string;
-  ready?: boolean;
-  service?: string;
-  now?: string;
-  checks?: Record<string, unknown>;
 };
 
 export type CreateEntryInput = {
@@ -152,6 +156,8 @@ export type ApiClientConfig = {
   baseUrl?: string;
   /** Returns a fresh Clerk or Worker disposable session token, or null when signed out. */
   getToken: () => Promise<string | null>;
+  /** Called with the token used by an authenticated request rejected with 401. */
+  onUnauthorized?: (token: string) => void;
 };
 
 export type ListEntriesOptions = {
@@ -186,8 +192,6 @@ export type AccountProfile = {
 };
 
 export type ApiClient = {
-  healthLive: () => Promise<HealthResponse>;
-  healthReady: () => Promise<HealthResponse>;
   createDisposableRandomSession: () => Promise<DisposableRandomSession>;
   loginDisposableSession: (username: string, password: string) => Promise<GuestSession>;
   registerDisposableSession: (username: string, password: string) => Promise<DisposableRegistration>;
@@ -196,7 +200,11 @@ export type ApiClient = {
   revokeCurrentSession: (token?: string) => Promise<void>;
   exportDiary: () => Promise<Blob>;
   listEntries: (options?: ListEntriesOptions) => Promise<EntryListResponse>;
-  getEntry: (id: string) => Promise<Entry>;
+  listFriends: () => Promise<FriendListResponse>;
+  grantFriend: (username: string) => Promise<FriendPrincipal>;
+  revokeFriend: (username: string) => Promise<void>;
+  listFriendEntries: (options?: ListEntriesOptions) => Promise<EntryListResponse>;
+  getFriendAttachmentObjectUrl: (entryId: string, attachmentId: string) => Promise<string>;
   listPublicPosts: (options?: ListEntriesOptions) => Promise<PublicPostListResponse>;
   getPublicPost: (id: string) => Promise<PublicPost>;
   createEntry: (input: CreateEntryInput, idempotencyKey?: string) => Promise<Entry>;
@@ -261,6 +269,7 @@ function toEntry(raw: WorkerEntry): Entry {
     created_at: raw.createdAt,
     updated_at: raw.updatedAt,
     attachments: (raw.attachments ?? []).map(toAttachment),
+    ...(raw.authorUsername === undefined ? {} : { authorUsername: raw.authorUsername }),
   };
 }
 
@@ -305,11 +314,13 @@ export function createApiClient(config: ApiClientConfig): ApiClient {
     if (options.idempotencyKey) {
       headers["Idempotency-Key"] = options.idempotencyKey;
     }
+    let requestToken: string | null = null;
     if (options.auth !== false) {
       const token = options.token ?? (await config.getToken());
       if (!token) {
         throw new ApiError(401, "unauthorized", "Sign in to continue.");
       }
+      requestToken = token;
       headers["Authorization"] = `Bearer ${token}`;
     }
 
@@ -321,15 +332,28 @@ export function createApiClient(config: ApiClientConfig): ApiClient {
         body: options.json === undefined ? undefined : JSON.stringify(options.json),
         signal: AbortSignal.timeout(8_000),
       });
-    } catch {
+    } catch (error) {
       logFrontendWarning("api_network_error", { method, path });
-      throw new ApiError(0, "network_error", "Could not reach the API. Check your connection.");
+      const timedOut =
+        error instanceof DOMException && (error.name === "TimeoutError" || error.name === "AbortError");
+      throw new ApiError(
+        0,
+        "network_error",
+        timedOut
+          ? "The request timed out. Check your connection and try again."
+          : "Could not reach the API. Check your connection.",
+      );
     }
 
-    return parseResponse<T>(response, requestId);
+    return parseResponse<T>(response, requestId, options.auth !== false, requestToken);
   }
 
-  async function parseResponse<T>(response: Response, requestId: string): Promise<T> {
+  async function parseResponse<T>(
+    response: Response,
+    requestId: string,
+    notifyUnauthorized = true,
+    token: string | null = null,
+  ): Promise<T> {
 
     const responseRequestId = response.headers.get("x-request-id") ?? requestId;
 
@@ -360,6 +384,9 @@ export function createApiClient(config: ApiClientConfig): ApiClient {
           requestId: responseRequestId,
         });
       }
+      if (response.status === 401 && notifyUnauthorized && token) {
+        config.onUnauthorized?.(token);
+      }
       throw new ApiError(response.status, code, message, details, responseRequestId);
     }
 
@@ -380,11 +407,13 @@ export function createApiClient(config: ApiClientConfig): ApiClient {
     };
     if (options.contentType) headers["Content-Type"] = options.contentType;
     if (options.accept) headers.Accept = options.accept;
+    let requestToken: string | null = null;
     if (options.auth !== false) {
       const token = await config.getToken();
       if (!token) {
         throw new ApiError(401, "unauthorized", "Sign in to continue.");
       }
+      requestToken = token;
       headers["Authorization"] = `Bearer ${token}`;
     }
 
@@ -394,20 +423,27 @@ export function createApiClient(config: ApiClientConfig): ApiClient {
         method,
         headers,
         body: options.body,
-        signal: options.timeoutMs === undefined ? undefined : AbortSignal.timeout(options.timeoutMs),
+        signal: AbortSignal.timeout(options.timeoutMs ?? 20_000),
       });
-    } catch {
-      throw new ApiError(0, "network_error", "Could not reach the API. Check your connection.");
+    } catch (error) {
+      logFrontendWarning("api_network_error", { method, path });
+      const timedOut =
+        error instanceof DOMException && (error.name === "TimeoutError" || error.name === "AbortError");
+      throw new ApiError(
+        0,
+        "network_error",
+        timedOut
+          ? "The request timed out. Check your connection and try again."
+          : "Could not reach the API. Check your connection.",
+      );
     }
     if (!response.ok) {
-      await parseResponse(response, requestId);
+      await parseResponse(response, requestId, options.auth !== false, requestToken);
     }
     return response;
   }
 
   return {
-    healthLive: () => request<HealthResponse>("GET", "/health/live", { auth: false }),
-    healthReady: () => request<HealthResponse>("GET", "/health/ready", { auth: false }),
     createDisposableRandomSession: () =>
       request<DisposableRandomSession>("POST", "/api/sessions/disposable/random", { auth: false }),
     loginDisposableSession: (username, password) =>
@@ -457,8 +493,31 @@ export function createApiClient(config: ApiClientConfig): ApiClient {
       return { items: data.items.map(toEntry), nextCursor: data.nextCursor };
     },
 
-    getEntry: async (id) =>
-      toEntry(await request<WorkerEntry>("GET", `/api/entries/${encodeURIComponent(id)}`)),
+    listFriends: () => request<FriendListResponse>("GET", "/api/friends"),
+    grantFriend: (username) =>
+      request<FriendPrincipal>("PUT", `/api/friends/grants/${encodeURIComponent(username)}`),
+    revokeFriend: (username) =>
+      request<void>("DELETE", `/api/friends/grants/${encodeURIComponent(username)}`),
+
+    listFriendEntries: async (options = {}) => {
+      const params = new URLSearchParams();
+      if (options.limit !== undefined) params.set("limit", String(options.limit));
+      if (options.cursor !== undefined) params.set("cursor", options.cursor);
+      const query = params.toString();
+      const data = await request<{ items: WorkerEntry[]; nextCursor: string | null }>(
+        "GET",
+        `/api/friends/feed${query ? `?${query}` : ""}`,
+      );
+      return { items: data.items.map(toEntry), nextCursor: data.nextCursor };
+    },
+
+    getFriendAttachmentObjectUrl: async (entryId, attachmentId) => {
+      const response = await authorizedFetch(
+        "GET",
+        `/api/friends/entries/${encodeURIComponent(entryId)}/attachments/${encodeURIComponent(attachmentId)}`,
+      );
+      return URL.createObjectURL(await response.blob());
+    },
 
     listPublicPosts: async (options = {}) => {
       const params = new URLSearchParams();

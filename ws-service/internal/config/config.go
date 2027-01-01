@@ -2,6 +2,7 @@ package config
 
 import (
 	"bufio"
+	"errors"
 	"fmt"
 	"net/url"
 	"os"
@@ -65,7 +66,7 @@ func Load() (*Config, error) {
 
 	redisURL, err := url.Parse(cfg.RedisURL)
 	if err != nil {
-		return nil, fmt.Errorf("UPSTASH_REDIS_URL is invalid: %w", err)
+		return nil, errors.New("UPSTASH_REDIS_URL is invalid")
 	}
 	if redisURL.Scheme != "rediss" {
 		return nil, fmt.Errorf("UPSTASH_REDIS_URL must use TLS (rediss://)")

@@ -18,7 +18,6 @@ import type {
   Entry,
   EntryAttachment,
   EntryListResponse,
-  HealthResponse,
   ListEntriesOptions,
   PatchEntryInput,
   PublicPost,
@@ -44,6 +43,8 @@ export type MockApiClient = ApiClient & {
   reset: () => void;
   /** Remove all entries. */
   clear: () => void;
+  /** Test/demo helper for an incoming grant and its author's entries. */
+  seedIncomingFriend: (username: string, entries?: Entry[]) => void;
 };
 
 const DEFAULT_STORAGE_KEY = "munjuttu.mock.entries.v1";
@@ -156,6 +157,7 @@ function normalizeEntry(raw: unknown): Entry | null {
     created_at: item.created_at,
     updated_at: item.updated_at,
     attachments: normalizeAttachments(item.attachments),
+    ...(typeof item.authorUsername === "string" ? { authorUsername: item.authorUsername } : {}),
   };
 }
 
@@ -275,6 +277,97 @@ function withVisibility(entry: Entry, visibility: Visibility | undefined): Pick<
   return { visibility: "private", published_at: null };
 }
 
+
+type MockPersistedState = {
+  account: AccountProfile;
+  credentials: Record<string, string>;
+  living: string[];
+  outgoing: string[];
+  incoming: string[];
+  friendEntries: Entry[];
+};
+
+const DEFAULT_MOCK_ACCOUNT: AccountProfile = {
+  username: null,
+  kind: "linked",
+  accountExpiresAt: null,
+  needsUsername: true,
+};
+
+function normalizeMockAccount(raw: unknown): AccountProfile | null {
+  if (typeof raw !== "object" || raw === null) return null;
+  const account = raw as Partial<AccountProfile>;
+  if (
+    (account.username !== null && typeof account.username !== "string") ||
+    (account.kind !== "linked" && account.kind !== "disposable") ||
+    (account.accountExpiresAt !== null && typeof account.accountExpiresAt !== "string") ||
+    typeof account.needsUsername !== "boolean"
+  ) {
+    return null;
+  }
+  return {
+    username: account.username,
+    kind: account.kind,
+    accountExpiresAt: account.accountExpiresAt,
+    needsUsername: account.needsUsername,
+  };
+}
+
+function readMockState(key: string): MockPersistedState | null {
+  try {
+    const raw = globalThis.localStorage?.getItem(key);
+    if (!raw) return null;
+    const parsed: unknown = JSON.parse(raw);
+    if (typeof parsed !== "object" || parsed === null) return null;
+    const record = parsed as Record<string, unknown>;
+    const account = normalizeMockAccount(record.account);
+    if (!account) return null;
+    const credentials: Record<string, string> = {};
+    if (typeof record.credentials === "object" && record.credentials !== null) {
+      for (const [name, value] of Object.entries(record.credentials as Record<string, unknown>)) {
+        if (typeof value === "string") credentials[name] = value;
+      }
+    }
+    const strings = (value: unknown): string[] =>
+      Array.isArray(value) ? value.filter((item): item is string => typeof item === "string") : [];
+    const friendEntries = Array.isArray(record.friendEntries)
+      ? record.friendEntries.map(normalizeEntry).filter((item): item is Entry => item !== null)
+      : [];
+    return {
+      account,
+      credentials,
+      living: strings(record.living),
+      outgoing: strings(record.outgoing),
+      incoming: strings(record.incoming),
+      friendEntries,
+    };
+  } catch {
+    return null;
+  }
+}
+
+function writeMockState(key: string, state: MockPersistedState): void {
+  try {
+    globalThis.localStorage?.setItem(key, JSON.stringify(state));
+  } catch {
+    // Storage unavailable or full: keep the in-memory state only.
+  }
+}
+
+async function hashSecret(value: string): Promise<string> {
+  if (globalThis.crypto?.subtle) {
+    const bytes = new TextEncoder().encode(value);
+    const digest = await globalThis.crypto.subtle.digest("SHA-256", bytes);
+    return [...new Uint8Array(digest)].map((byte) => byte.toString(16).padStart(2, "0")).join("");
+  }
+  let hash = 2166136261;
+  for (let index = 0; index < value.length; index += 1) {
+    hash ^= value.charCodeAt(index);
+    hash = Math.imul(hash, 16777619);
+  }
+  return `fallback-${(hash >>> 0).toString(16)}`;
+}
+
 export function createMockApiClient(options: MockApiOptions = {}): MockApiClient {
   const storageKey = options.storageKey ?? DEFAULT_STORAGE_KEY;
   const latencyMs = options.latencyMs ?? DEFAULT_LATENCY_MS;
@@ -283,14 +376,30 @@ export function createMockApiClient(options: MockApiOptions = {}): MockApiClient
   let entries: Entry[] = readStorage(storageKey) ?? (seed ? seedEntries() : []);
   if (readStorage(storageKey) === null) writeStorage(storageKey, entries);
 
+  const stateKey = `${storageKey}.state.v1`;
+  const persisted = readMockState(stateKey);
   const idempotency = new Map<string, Entry>();
-  const streetPasswords = new Map<string, string>();
-  let mockAccount: AccountProfile = {
-    username: null,
-    kind: "linked",
-    accountExpiresAt: null,
-    needsUsername: true,
-  };
+  const credentials = new Map<string, string>(Object.entries(persisted?.credentials ?? {}));
+  const livingUsernames = new Set<string>([
+    ...credentials.keys(),
+    ...(persisted?.living ?? []),
+  ]);
+  const outgoingFriends = new Set<string>(persisted?.outgoing ?? []);
+  const incomingFriends = new Set<string>(persisted?.incoming ?? []);
+  for (const name of incomingFriends) livingUsernames.add(name);
+  let friendEntries: Entry[] = persisted?.friendEntries ?? [];
+  let mockAccount: AccountProfile = persisted?.account ?? { ...DEFAULT_MOCK_ACCOUNT };
+
+  function saveState(): void {
+    writeMockState(stateKey, {
+      account: mockAccount,
+      credentials: Object.fromEntries(credentials),
+      living: [...livingUsernames],
+      outgoing: [...outgoingFriends],
+      incoming: [...incomingFriends],
+      friendEntries,
+    });
+  }
 
   function nextAccountExpiry(): string {
     return new Date(Date.now() + 7 * 24 * 60 * 60 * 1000).toISOString();
@@ -300,37 +409,51 @@ export function createMockApiClient(options: MockApiOptions = {}): MockApiClient
     return mockAccount.kind === "disposable" && Boolean(expiresAt) && Date.parse(expiresAt ?? "") <= Date.now();
   }
 
+  function clearFriends(): void {
+    outgoingFriends.clear();
+    incomingFriends.clear();
+    friendEntries = [];
+  }
+
   function burnMockDisposable(): void {
     const name = mockAccount.username;
-    if (name) streetPasswords.delete(name);
+    if (name) {
+      credentials.delete(name);
+      livingUsernames.delete(name);
+    }
     entries = [];
     idempotency.clear();
-    mockAccount = { username: null, kind: "linked", accountExpiresAt: null, needsUsername: true };
+    clearFriends();
+    mockAccount = { ...DEFAULT_MOCK_ACCOUNT };
     void clearImages();
     save();
+    saveState();
   }
 
   function slideDisposableClock(): void {
     if (mockAccount.kind !== "disposable") return;
     mockAccount = { ...mockAccount, accountExpiresAt: nextAccountExpiry() };
+    saveState();
   }
 
-  function mintDisposableSession(): DisposableRandomSession {
+  async function mintDisposableSession(): Promise<DisposableRandomSession> {
     let username = `misty-mink-${10 + Math.floor(Math.random() * 90)}`;
     let attempt = 0;
-    while (streetPasswords.has(username) && attempt < 8) {
+    while (livingUsernames.has(username) && attempt < 8) {
       attempt += 1;
       username = `misty-mink-${10 + Math.floor(Math.random() * 90)}`;
     }
     const password = `ok-${newId().replaceAll("-", "").slice(0, 12)}`;
     const accountExpiresAt = nextAccountExpiry();
-    streetPasswords.set(username, password);
+    credentials.set(username, await hashSecret(password));
+    livingUsernames.add(username);
     mockAccount = {
       username,
       kind: "disposable",
       accountExpiresAt,
       needsUsername: false,
     };
+    saveState();
     return {
       token: `mnj_anon_${newId()}`,
       sessionId: newId(),
@@ -363,6 +486,22 @@ export function createMockApiClient(options: MockApiOptions = {}): MockApiClient
     return entries.find((entry) => entry.id === id);
   }
 
+  function canReadFriendEntry(entry: Entry): boolean {
+    return Boolean(
+      entry.authorUsername &&
+      incomingFriends.has(entry.authorUsername) &&
+      entry.visibility !== "public",
+    );
+  }
+
+  function friendUsernames(names: Set<string>): { username: string }[] {
+    return [...names].sort().map((username) => ({ username }));
+  }
+
+  function readableFriendEntries(): Entry[] {
+    return sortEntries(friendEntries.filter(canReadFriendEntry));
+  }
+
   function validateText(value: string, field: string): void {
     if (!value.trim()) {
       throw new ApiError(400, "bad_request", `${field} cannot be blank.`);
@@ -370,30 +509,21 @@ export function createMockApiClient(options: MockApiOptions = {}): MockApiClient
   }
 
   const client: MockApiClient = {
-    healthLive: async () => {
-      await wait();
-      return { status: "ok", service: "munjuttu-frontend-mock", now: nowIso() };
-    },
-
-    healthReady: async () => {
-      await wait();
-      return { status: "ok", ready: true, service: "munjuttu-frontend-mock", now: nowIso() };
-    },
-
     createDisposableRandomSession: async () => {
       await wait();
-      return mintDisposableSession();
+      return await mintDisposableSession();
     },
 
     loginDisposableSession: async (username, password) => {
       await wait();
       const name = normalizeUsername(username);
-      const stored = streetPasswords.get(name);
+      const stored = credentials.get(name);
       if (mockAccount.username === name && isExpiredDisposableAccount()) {
         burnMockDisposable();
         throw new ApiError(401, "unauthorized", "invalid username or password");
       }
-      if (stored === undefined || stored !== password) {
+      const candidate = await hashSecret(password);
+      if (stored === undefined || stored !== candidate) {
         throw new ApiError(401, "unauthorized", "invalid username or password");
       }
       mockAccount = {
@@ -402,6 +532,7 @@ export function createMockApiClient(options: MockApiOptions = {}): MockApiClient
         accountExpiresAt: nextAccountExpiry(),
         needsUsername: false,
       };
+      saveState();
       return {
         token: `mnj_anon_${newId()}`,
         sessionId: newId(),
@@ -417,17 +548,20 @@ export function createMockApiClient(options: MockApiOptions = {}): MockApiClient
       if (!isValidUsername(name)) {
         throw new ApiError(400, "validation_error", "Choose a valid username and password.");
       }
-      if (streetPasswords.has(name)) {
+      if (credentials.has(name) || livingUsernames.has(name)) {
         throw new ApiError(409, "conflict", "Username is already taken.");
       }
       const accountExpiresAt = nextAccountExpiry();
-      streetPasswords.set(name, password.length === 0 ? crypto.randomUUID() : password);
+      const secret = password.length === 0 ? newId() : password;
+      credentials.set(name, await hashSecret(secret));
+      livingUsernames.add(name);
       mockAccount = {
         username: name,
         kind: "disposable",
         accountExpiresAt,
         needsUsername: false,
       };
+      saveState();
       return {
         token: `mnj_anon_${newId()}`,
         sessionId: newId(),
@@ -455,14 +589,16 @@ export function createMockApiClient(options: MockApiOptions = {}): MockApiClient
       if (mockAccount.username) {
         throw new ApiError(409, "conflict", "This account already has a username.");
       }
-      if (streetPasswords.has(name)) {
+      if (credentials.has(name) || livingUsernames.has(name)) {
         throw new ApiError(409, "conflict", "That name is taken.");
       }
+      livingUsernames.add(name);
       mockAccount = {
         ...mockAccount,
         username: name,
         needsUsername: false,
       };
+      saveState();
       return mockAccount;
     },
 
@@ -496,21 +632,85 @@ export function createMockApiClient(options: MockApiOptions = {}): MockApiClient
       const sorted = sortEntries(entries);
       const offset = listOptions.cursor ? Number.parseInt(listOptions.cursor, 10) : 0;
       const start = Number.isFinite(offset) && offset > 0 ? offset : 0;
-      const limit = listOptions.limit && listOptions.limit > 0 ? listOptions.limit : 50;
+      const limit = listOptions.limit && listOptions.limit > 0
+        ? Math.min(100, Math.floor(listOptions.limit))
+        : 20;
       const page = sorted.slice(start, start + limit);
       const next = start + limit < sorted.length ? String(start + limit) : null;
       return { items: page, nextCursor: next };
     },
 
-    getEntry: async (id) => {
+    listFriends: async () => {
       await wait();
       if (isExpiredDisposableAccount()) {
         burnMockDisposable();
         throw new ApiError(401, "unauthorized", "Invalid or expired authentication token.");
       }
-      const entry = findEntry(id);
-      if (!entry) throw new ApiError(404, "not_found", "Entry not found.");
-      return entry;
+      return { outgoing: friendUsernames(outgoingFriends), incoming: friendUsernames(incomingFriends) };
+    },
+
+    grantFriend: async (username) => {
+      await wait();
+      if (isExpiredDisposableAccount()) {
+        burnMockDisposable();
+        throw new ApiError(401, "unauthorized", "Invalid or expired authentication token.");
+      }
+      const name = normalizeUsername(username);
+      if (!isValidUsername(name)) {
+        throw new ApiError(400, "validation_error", "Choose a valid username.");
+      }
+      if (name === mockAccount.username) {
+        throw new ApiError(400, "validation_error", "You cannot add yourself as a friend.");
+      }
+      if (!livingUsernames.has(name)) {
+        throw new ApiError(404, "not_found", "Friend not found.");
+      }
+      outgoingFriends.add(name);
+      saveState();
+      return { username: name };
+    },
+
+    revokeFriend: async (username) => {
+      await wait();
+      if (isExpiredDisposableAccount()) {
+        burnMockDisposable();
+        throw new ApiError(401, "unauthorized", "Invalid or expired authentication token.");
+      }
+      const name = normalizeUsername(username);
+      if (!outgoingFriends.delete(name)) {
+        throw new ApiError(404, "not_found", "Friend grant not found.");
+      }
+      saveState();
+    },
+
+    listFriendEntries: async (listOptions: ListEntriesOptions = {}): Promise<EntryListResponse> => {
+      await wait();
+      if (isExpiredDisposableAccount()) {
+        burnMockDisposable();
+        throw new ApiError(401, "unauthorized", "Invalid or expired authentication token.");
+      }
+      const sorted = readableFriendEntries();
+      const offset = listOptions.cursor ? Number.parseInt(listOptions.cursor, 10) : 0;
+      const start = Number.isFinite(offset) && offset > 0 ? offset : 0;
+      const limit = listOptions.limit && listOptions.limit > 0 ? listOptions.limit : 20;
+      const page = sorted.slice(start, start + limit);
+      const next = start + limit < sorted.length ? String(start + limit) : null;
+      return { items: page, nextCursor: next };
+    },
+
+    getFriendAttachmentObjectUrl: async (entryId, attachmentId) => {
+      await wait();
+      if (isExpiredDisposableAccount()) {
+        burnMockDisposable();
+        throw new ApiError(401, "unauthorized", "Invalid or expired authentication token.");
+      }
+      const entry = friendEntries.find((item) => item.id === entryId && canReadFriendEntry(item));
+      if (!entry || !entry.attachments.some((item) => item.id === attachmentId)) {
+        throw new ApiError(404, "not_found", "Image not found.");
+      }
+      const blob = await getImage(attachmentId);
+      if (!blob) throw new ApiError(404, "not_found", "Image not found.");
+      return URL.createObjectURL(blob);
     },
 
     listPublicPosts: async (listOptions: ListEntriesOptions = {}): Promise<PublicPostListResponse> => {
@@ -709,22 +909,38 @@ export function createMockApiClient(options: MockApiOptions = {}): MockApiClient
       return URL.createObjectURL(blob);
     },
 
+    seedIncomingFriend: (username, items = []) => {
+      const name = normalizeUsername(username);
+      if (!isValidUsername(name)) throw new ApiError(400, "validation_error", "Choose a valid username.");
+      incomingFriends.add(name);
+      livingUsernames.add(name);
+      const normalized = items.map((item) => ({ ...item, authorUsername: name }));
+      friendEntries = [...friendEntries.filter((item) => item.authorUsername !== name), ...normalized];
+      saveState();
+    },
+
     reset: () => {
       entries = seed ? seedEntries() : [];
       idempotency.clear();
-      streetPasswords.clear();
-      mockAccount = { username: null, kind: "linked", accountExpiresAt: null, needsUsername: true };
+      credentials.clear();
+      livingUsernames.clear();
+      clearFriends();
+      mockAccount = { ...DEFAULT_MOCK_ACCOUNT };
       void clearImages();
       save();
+      saveState();
     },
 
     clear: () => {
       entries = [];
       idempotency.clear();
-      streetPasswords.clear();
-      mockAccount = { username: null, kind: "linked", accountExpiresAt: null, needsUsername: true };
+      credentials.clear();
+      livingUsernames.clear();
+      clearFriends();
+      mockAccount = { ...DEFAULT_MOCK_ACCOUNT };
       void clearImages();
       save();
+      saveState();
     },
   };
 

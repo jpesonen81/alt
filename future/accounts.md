@@ -197,7 +197,7 @@ Do not put any of this on phases A–H.
 ## Open
 
 1. Street image policy during the week: none, or 1 short-lived file?
-2. May friends-only / public posts show the username while the account lives? **Public: optional per post, default off. Friends-only: username is fine for granted readers.**
+2. May friend-granted non-public / public posts show the username while the account lives? **Public: optional per post, default off. Friend-granted non-public: username is shown to the granted reader.**
 3. Street session length (a day vs the remaining week)?
 4. Exact export shape: zip of Markdown + `images/`, or zip of JSON + files? Recommendation: JSON entries + WebP files + `manifest.json`.
 5. Warning schedule: banner from day one, louder in the last 24h?

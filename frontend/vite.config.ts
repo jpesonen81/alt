@@ -41,7 +41,10 @@ export default defineConfig({
       authToken: sentryAuthToken,
       disable: !sentryAuthToken,
       errorHandler(error) {
-        throw error;
+        console.warn(
+          "[sentry] Source map upload failed; continuing the build.",
+          error instanceof Error ? error.message : String(error),
+        );
       },
       sourcemaps: {
         delete: true,
