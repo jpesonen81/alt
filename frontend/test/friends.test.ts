@@ -99,14 +99,16 @@ describe("mock friends and Own feed", () => {
     expect((await client.listEntries()).items).toEqual([]);
     expect((await client.listPublicPosts()).items).toEqual([]);
 
-    await client.grantFriend("Bob");
+    await expect(client.grantFriend("nobody")).rejects.toMatchObject({ code: "not_found" });
+    await client.grantFriend("Alice");
     expect(await client.listFriends()).toEqual({
-      outgoing: [{ username: "bob" }],
+      outgoing: [{ username: "alice" }],
       incoming: [{ username: "alice" }],
     });
     expect((await client.listFriendEntries()).items.map((item) => item.id)).toEqual(["friend-private"]);
-    await client.revokeFriend("bob");
+    await client.revokeFriend("alice");
     expect((await client.listFriends()).outgoing).toEqual([]);
+    expect((await client.listFriends()).incoming).toEqual([{ username: "alice" }]);
   });
 
   it("follows mock friend cursors without repeating rows", async () => {
@@ -123,6 +125,28 @@ describe("mock friends and Own feed", () => {
     const second = await client.listFriendEntries({ limit: 2, cursor: first.nextCursor! });
     expect(second.items.map((item) => item.id)).toEqual(["friend-old"]);
     expect(second.nextCursor).toBeNull();
+  });
+
+  it("persists mock accounts without plaintext passwords and validates grant targets", async () => {
+    const storage = new Map<string, string>();
+    vi.stubGlobal("localStorage", {
+      getItem: (key: string) => storage.get(key) ?? null,
+      setItem: (key: string, value: string) => { storage.set(key, value); },
+      removeItem: (key: string) => { storage.delete(key); },
+    });
+    const first = createMockApiClient({ latencyMs: 0, seed: false, storageKey: "persisted-mock-test" });
+    await first.registerDisposableSession("bob", "secret-word");
+    const saved = [...storage.values()].join("\n");
+    expect(saved).not.toContain("secret-word");
+
+    const reloaded = createMockApiClient({ latencyMs: 0, seed: false, storageKey: "persisted-mock-test" });
+    expect(await reloaded.getAccount()).toMatchObject({ username: "bob", kind: "disposable" });
+    await expect(reloaded.loginDisposableSession("bob", "wrong-password")).rejects.toMatchObject({
+      code: "unauthorized",
+    });
+    expect(await reloaded.loginDisposableSession("bob", "secret-word")).toMatchObject({ username: "bob" });
+    await expect(reloaded.grantFriend("bob")).rejects.toMatchObject({ code: "validation_error" });
+    await expect(reloaded.grantFriend("nobody")).rejects.toMatchObject({ code: "not_found" });
   });
 
   it("merges own and incoming friend entries newest-first without duplicates", () => {
