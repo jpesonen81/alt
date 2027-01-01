@@ -904,6 +904,13 @@ a:hover {
   background: var(--paper);
 }
 
+@container munjuttu-page (width >= 52rem) {
+  .diary-home .entry-list {
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+    align-items: start;
+  }
+}
+
 .entry-item:focus {
   outline: var(--border-size-2) solid var(--focus-ring);
   outline-offset: var(--size-1);
