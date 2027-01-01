@@ -146,7 +146,7 @@ The Worker client maps the live API:
 - Owner image bytes come from authenticated `GET /api/entries/:id/attachments/:attachmentId`. Public image bytes come from unauthenticated `GET /api/posts/:id/attachments/:attachmentId`.
 - The browser never receives a Blob token or a Blob URL.
 - The owner entry list calls `GET /api/entries` with no `limit`, so the Worker default of 20 applies. The signed-in Public view also calls `GET /api/posts` with `limit=20` and follows its opaque cursor for Load more.
-- `Idempotency-Key` is sent and ignored by the Worker.
+- `Idempotency-Key` is sent and honored by the Worker for create retries.
 - Public feed pagination sends `cursor`; the owner entry list does not currently use cursor pagination.
 - A signed-in Clerk session on the testing deploy can list entries from the Worker.
 

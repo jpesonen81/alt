@@ -26,6 +26,11 @@ import { blobObjectKey, createBlobStore } from "../lib/blob";
 import { getEnv, type EnvBindings } from "../lib/env";
 import { AppError } from "../lib/errors";
 import {
+  parseEntryIdempotencyKey,
+  releaseEntryIdempotency,
+  reserveEntryIdempotency,
+} from "../lib/idempotency";
+import {
   entryChangedEvent,
   publicPostChangedEvent,
   publishRealtimeEvents,
@@ -157,26 +162,53 @@ entryRoutes.get("/", async (c) => {
 
 entryRoutes.post("/", async (c) => {
   const input = parseEntryCreateInput(await parseCappedJsonBody(c.req.raw, MAX_ENTRY_JSON_BODY_BYTES));
+  const idempotencyKey = parseEntryIdempotencyKey(c.req.header("idempotency-key"));
   const now = isoTimestamp();
+  const entryId = createEntryId();
   const principalId = c.get("principalId");
   const clerkUserId = c.get("clerkUserId");
-  const entry = await withDb(getEnv(c.env), async (db) => {
-    return db.transaction(async (tx) => {
-      await requireExistingPrincipal(tx, principalId);
-      const created = await createEntryForUser(tx, principalId, {
-        id: createEntryId(),
-        title: input.title,
-        body: input.body,
-        ...(input.mood === undefined ? {} : { mood: input.mood }),
-        visibility: input.visibility ?? "private",
-        publishedAt: input.visibility === "public" ? now : null,
-        createdAt: now,
-        updatedAt: now,
-      });
-      await slideDisposableClock(tx, principalId, c.get("authKind"));
-      return created;
+  const reservation = idempotencyKey
+    ? await reserveEntryIdempotency(c.env, principalId, idempotencyKey, entryId)
+    : null;
+
+  if (reservation?.status === "existing") {
+    const existing = await withDb(getEnv(c.env), async (db) => {
+      await requireExistingPrincipal(db, principalId);
+      const entry = await getEntryForUser(db, reservation.entryId, principalId);
+      if (!entry) return null;
+      return toEntryJson(entry, await listAttachmentsForEntry(db, entry.id), clerkUserId);
     });
-  });
+    if (!existing) {
+      throw new AppError(409, "conflict", "Idempotency key is already in use.");
+    }
+    return c.json(existing, 200);
+  }
+
+  let entry: Entry;
+  try {
+    entry = await withDb(getEnv(c.env), async (db) => {
+      return db.transaction(async (tx) => {
+        await requireExistingPrincipal(tx, principalId);
+        const created = await createEntryForUser(tx, principalId, {
+          id: entryId,
+          title: input.title,
+          body: input.body,
+          ...(input.mood === undefined ? {} : { mood: input.mood }),
+          visibility: input.visibility ?? "private",
+          publishedAt: input.visibility === "public" ? now : null,
+          createdAt: now,
+          updatedAt: now,
+        });
+        await slideDisposableClock(tx, principalId, c.get("authKind"));
+        return created;
+      });
+    });
+  } catch (error) {
+    if (reservation?.status === "acquired" && idempotencyKey) {
+      await releaseEntryIdempotency(c.env, principalId, idempotencyKey).catch(() => undefined);
+    }
+    throw error;
+  }
   await publishRealtimeEvents(c.env, [
     entryChangedEvent(realtimeOwnerId(clerkUserId, principalId), entry.id, "created"),
     ...(entry.visibility === "public" ? [publicPostChangedEvent(entry.id, "published")] : []),

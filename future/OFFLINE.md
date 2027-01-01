@@ -17,7 +17,7 @@ The Worker API remains the HTTP source of truth. Offline is a last snapshot plus
 - The signed-in diary already shows WebSocket status: Live, Connecting…, Reconnecting…, Offline, Paused, or Disconnected. Mock mode opens no socket and shows no status.
 - `frontend/src/lib/realtime.ts` pauses the gateway while `navigator.onLine` is false or the page is hidden, then reconnects with a fresh Clerk token. Offline wins over Paused. That is connectivity handling for live refresh, not an offline diary.
 - Blank `VITE_API_BASE_URL` uses `frontend/src/lib/mockApi.ts`: entry metadata in `localStorage` (`munjuttu.mock.entries.v1`) and image bytes in IndexedDB (`munjuttu.mock.images.v1`). That is a local mock of the API, not a cache of the live Worker.
-- The Worker client already sends `Idempotency-Key` on create. The Worker ignores it. Redis idempotency is still deferred in `api/README.md`.
+- The Worker client sends `Idempotency-Key` on create, and the Worker now honors it with principal-scoped Redis reservations and Turso lookups. Update/delete replay keys remain a design decision.
 - The frontend is not a PWA: there is a viewport tag and theme color, but no manifest, service worker, or install icons. Cloudflare static hosting can serve SPA HTML for unknown paths; a service worker that precaches `/index.html` needs an explicit hosting decision.
 - Owner images are Worker-proxied WebP (2 MiB each, 6 per entry). The browser never receives a Blob token or Blob URL. `EntryImages` keeps object URLs in a module-level Map for the current page session only.
 
@@ -106,9 +106,7 @@ So an airplane-mode cache can keep **full WebP bytes** for the own diary and the
 
 ## Idempotency
 
-Replay is unsafe until the Worker honors create `Idempotency-Key` (and a stable client mutation id for updates). Without that, coming back from airplane mode can double-post.
-
-That work lives in the API (deferred Redis idempotency in `api/README.md`), not in the PWA.
+Create replay is handled by the Worker's principal-scoped Redis reservation and Turso lookup. Update/delete replay still needs a stable client mutation id and conflict rules. The outbox must not assume those are covered.
 
 ## Hosting notes for a later PWA
 
@@ -133,7 +131,7 @@ IndexedDB for the owner list and already-fetched own images. Flashback from cach
 
 ### Phase 3: Worker idempotency
 
-Honor `Idempotency-Key` on create. Decide update/delete replay keys. This is a prerequisite for the outbox, not a frontend-only task.
+Create idempotency is implemented. Decide update/delete replay keys and conflict behavior before building the outbox.
 
 ### Phase 4: outbox
 
@@ -150,7 +148,7 @@ Only if more than one device is in real use.
 - `frontend/src/lib/mockApi.ts` — local metadata + IndexedDB images (mock only).
 - `frontend/src/EntryImages.tsx` — in-memory object URL cache.
 - `frontend/src/App.tsx` — session identity, list load, composer save snapshots.
-- `api/README.md` — deferred Redis idempotency and list cache.
+- `api/README.md` — create idempotency contract and deferred list cache.
 - `frontend/cloudflare.config.ts` — static deploy.
 
 ## Open decisions
