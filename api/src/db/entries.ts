@@ -1,4 +1,5 @@
 import { and, desc, eq, gt, isNotNull, isNull, lt, lte, notInArray, or, sql } from "drizzle-orm";
+import type { EntryCursor } from "../lib/entryCursor";
 import { MAX_ENTRY_LIST_LIMIT } from "../lib/entryLimits";
 import { isoTimestamp } from "../lib/ids";
 import type { LibSQLDatabase } from "drizzle-orm/libsql";
@@ -33,16 +34,27 @@ export function listEntriesForUser(
   db: EntryDatabase,
   ownerPrincipalId: string,
   limit: number,
+  cursor?: EntryCursor,
 ) {
-  if (!Number.isInteger(limit) || limit < 1 || limit > MAX_ENTRY_LIST_LIMIT) {
-    throw new RangeError(`limit must be an integer between 1 and ${MAX_ENTRY_LIST_LIMIT}.`);
+  if (!Number.isInteger(limit) || limit < 1 || limit > MAX_ENTRY_LIST_LIMIT + 1) {
+    throw new RangeError(`limit must be an integer between 1 and ${MAX_ENTRY_LIST_LIMIT + 1}.`);
+  }
+
+  const conditions = [eq(entries.ownerPrincipalId, ownerPrincipalId)];
+  if (cursor) {
+    conditions.push(
+      or(
+        lt(entries.createdAt, cursor.createdAt),
+        and(eq(entries.createdAt, cursor.createdAt), lt(entries.id, cursor.id)),
+      )!,
+    );
   }
 
   return db
     .select()
     .from(entries)
-    .where(eq(entries.ownerPrincipalId, ownerPrincipalId))
-    .orderBy(desc(entries.createdAt))
+    .where(and(...conditions))
+    .orderBy(desc(entries.createdAt), desc(entries.id))
     .limit(limit);
 }
 

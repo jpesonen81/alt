@@ -177,6 +177,42 @@ describe("entries routes", () => {
     expect(body.items.every((entry) => entry.clerkUserId === "user_1")).toBe(true);
   });
 
+  it("paginates owned entries with opaque cursors and stable ties", async () => {
+    const tied = "2026-01-02T00:00:00.000Z";
+    await createEntryForUser(db, "user_1", entryInput("entry_1", "2026-01-01T00:00:00.000Z"));
+    await createEntryForUser(db, "user_1", entryInput("entry_2", "2026-01-03T00:00:00.000Z"));
+    await createEntryForUser(db, "user_1", entryInput("entry_3", tied));
+    await createEntryForUser(db, "user_1", entryInput("entry_4", tied));
+    await createEntryForUser(db, "user_2", entryInput("entry_5", "2026-01-04T00:00:00.000Z"));
+
+    const firstResponse = await apiRequest("GET", "/api/entries?limit=2", "user_1");
+    expect(firstResponse.status).toBe(200);
+    const first = (await firstResponse.json()) as {
+      items: EntryResponse[];
+      nextCursor: string | null;
+    };
+    expect(first.items.map((entry) => entry.id)).toEqual(["entry_2", "entry_4"]);
+    expect(first.nextCursor).toEqual(expect.any(String));
+    expect(JSON.stringify(first)).not.toContain("ownerPrincipalId");
+
+    const secondResponse = await apiRequest(
+      "GET",
+      `/api/entries?limit=2&cursor=${encodeURIComponent(first.nextCursor!)}`,
+      "user_1",
+    );
+    expect(secondResponse.status).toBe(200);
+    const second = (await secondResponse.json()) as {
+      items: EntryResponse[];
+      nextCursor: string | null;
+    };
+    expect(second.items.map((entry) => entry.id)).toEqual(["entry_3", "entry_1"]);
+    expect(second.nextCursor).toBeNull();
+
+    const exactResponse = await apiRequest("GET", "/api/entries?limit=4", "user_1");
+    expect(exactResponse.status).toBe(200);
+    expect(((await exactResponse.json()) as { nextCursor: string | null }).nextCursor).toBeNull();
+  });
+
   it("distinguishes cross-user access from a missing entry", async () => {
     await createEntryForUser(db, "user_1", entryInput("entry_1", "2026-01-01T00:00:00.000Z"));
 

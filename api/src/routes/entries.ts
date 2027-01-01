@@ -23,6 +23,7 @@ import {
 import type { Attachment, Entry } from "../db/schema";
 import { MAX_ATTACHMENTS_PER_ENTRY, WEBP_MEDIA_TYPE } from "../lib/attachmentLimits";
 import { blobObjectKey, createBlobStore } from "../lib/blob";
+import { decodeEntryCursor, encodeEntryCursor, entryCursor } from "../lib/entryCursor";
 import { getEnv, type EnvBindings } from "../lib/env";
 import { AppError } from "../lib/errors";
 import {
@@ -142,22 +143,25 @@ async function publishEntryChange(
 }
 
 entryRoutes.get("/", async (c) => {
-  if (c.req.query("cursor") !== undefined) {
-    throw new AppError(400, "validation_error", "Cursor pagination is not implemented yet.");
-  }
   const limit = parseEntryListLimit(c.req.query("limit"));
+  const cursor = decodeEntryCursor(c.req.query("cursor"));
   const clerkUserId = c.get("clerkUserId");
-  const items = await withDb(getEnv(c.env), async (db) => {
-    const entries = await listEntriesForUser(db, c.get("principalId"), limit);
+  const result = await withDb(getEnv(c.env), async (db) => {
+    const found = await listEntriesForUser(db, c.get("principalId"), limit + 1, cursor);
+    const page = found.slice(0, limit);
     const grouped = groupAttachmentsByEntry(
       await listAttachmentsForEntries(
         db,
-        entries.map((entry) => entry.id),
+        page.map((entry) => entry.id),
       ),
     );
-    return entries.map((entry) => toEntryJson(entry, grouped.get(entry.id) ?? [], clerkUserId));
+    const last = page[page.length - 1];
+    return {
+      items: page.map((entry) => toEntryJson(entry, grouped.get(entry.id) ?? [], clerkUserId)),
+      nextCursor: found.length > limit && last ? encodeEntryCursor(entryCursor(last)) : null,
+    };
   });
-  return c.json({ items, nextCursor: null });
+  return c.json(result);
 });
 
 entryRoutes.post("/", async (c) => {

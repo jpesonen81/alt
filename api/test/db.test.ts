@@ -65,8 +65,27 @@ describe("owner-scoped entry queries", () => {
     expect(items.every((entry) => entry.ownerPrincipalId === "user_1")).toBe(true);
   });
 
+  it("paginates owner entries with a deterministic creation cursor", async () => {
+    const tied = "2026-01-02T00:00:00.000Z";
+    await createEntryForUser(db, "user_1", entryInput("entry_1", "2026-01-01T00:00:00.000Z"));
+    await createEntryForUser(db, "user_1", entryInput("entry_2", "2026-01-03T00:00:00.000Z"));
+    await createEntryForUser(db, "user_1", entryInput("entry_3", tied));
+    await createEntryForUser(db, "user_1", entryInput("entry_4", tied));
+    await createEntryForUser(db, "user_2", entryInput("entry_5", "2026-01-04T00:00:00.000Z"));
+
+    const first = await listEntriesForUser(db, "user_1", 2);
+    expect(first.map((entry) => entry.id)).toEqual(["entry_2", "entry_4"]);
+
+    const second = await listEntriesForUser(db, "user_1", 2, {
+      createdAt: first[1]!.createdAt,
+      id: first[1]!.id,
+    });
+    expect(second.map((entry) => entry.id)).toEqual(["entry_3", "entry_1"]);
+    expect(second.every((entry) => entry.ownerPrincipalId === "user_1")).toBe(true);
+  });
+
   it("rejects invalid limits before querying", () => {
-    for (const limit of [-1, 0, 1.5, 101]) {
+    for (const limit of [-1, 0, 1.5, 102]) {
       expect(() => listEntriesForUser(db, "user_1", limit)).toThrow(RangeError);
     }
   });

@@ -145,9 +145,9 @@ The Worker client maps the live API:
 - After create or save, the client converts chosen images to WebP and `POST`s each raw WebP body to `/api/entries/:id/attachments` with `Content-Type: image/webp`.
 - Owner image bytes come from authenticated `GET /api/entries/:id/attachments/:attachmentId`. Public image bytes come from unauthenticated `GET /api/posts/:id/attachments/:attachmentId`.
 - The browser never receives a Blob token or a Blob URL.
-- The owner entry list calls `GET /api/entries` with no `limit`, so the Worker default of 20 applies. The signed-in Public view also calls `GET /api/posts` with `limit=20` and follows its opaque cursor for Load more.
+- The owner entry list calls `GET /api/entries` with no `limit`, so the Worker default of 20 applies. The Worker client accepts owner `cursor` values, although the current Own view loads only the first page. The signed-in Public view also calls `GET /api/posts` with `limit=20` and follows its opaque cursor for Load more.
 - `Idempotency-Key` is sent and honored by the Worker for create retries.
-- Public feed pagination sends `cursor`; the owner entry list does not currently use cursor pagination.
+- Public feed pagination sends `cursor`; the Worker client can send owner entry cursors, but the current Own view does not yet render a Load more control.
 - A signed-in Clerk session on the testing deploy can list entries from the Worker.
 
 ### Realtime

@@ -448,6 +448,7 @@ export function createApiClient(config: ApiClientConfig): ApiClient {
     listEntries: async (options = {}) => {
       const params = new URLSearchParams();
       if (options.limit !== undefined) params.set("limit", String(options.limit));
+      if (options.cursor !== undefined) params.set("cursor", options.cursor);
       const query = params.toString();
       const data = await request<{ items: WorkerEntry[]; nextCursor: string | null }>(
         "GET",
