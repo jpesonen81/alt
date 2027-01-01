@@ -13,6 +13,7 @@ import { postRoutes } from "./routes/posts";
 import { sessionRoutes } from "./routes/sessions";
 import { meRoutes } from "./routes/me";
 import { exportRoutes } from "./routes/export";
+import { friendRoutes } from "./routes/friends";
 
 export const app = new Hono<{ Bindings: EnvBindings; Variables: AuthVariables }>();
 
@@ -33,6 +34,8 @@ app.get("/", (c) => {
       "/api/sessions/disposable/register",
       "/api/me",
       "/api/export",
+      "/api/friends (auth required)",
+      "/api/friends/feed (auth required)",
       "/api/posts",
       "/api/posts/:id",
       "/api/posts/random",
@@ -76,6 +79,7 @@ app.use("/api/*", async (c, next) => {
 app.route("/api/sessions", sessionRoutes);
 app.route("/api/me", meRoutes);
 app.route("/api/export", exportRoutes);
+app.route("/api/friends", friendRoutes);
 app.route("/api/entries", entryRoutes);
 app.route("/api/posts", postRoutes);
 
