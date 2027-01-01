@@ -1,6 +1,11 @@
 package observe
 
-import "testing"
+import (
+	"strings"
+	"testing"
+
+	"github.com/getsentry/sentry-go"
+)
 
 func TestScrubQueryRedactsToken(t *testing.T) {
 	got := scrubQuery("token=secret&foo=1")
@@ -41,5 +46,35 @@ func TestScrubLogBodyRedactsTokenInURL(t *testing.T) {
 	got := scrubLogBody("https://munjuttu-ws.onrender.com/ws?token=secret")
 	if got != "https://munjuttu-ws.onrender.com/ws?token=%5BFiltered%5D" {
 		t.Fatalf("scrubLogBody = %q", got)
+	}
+}
+
+func TestScrubQueryRedactsAuthToken(t *testing.T) {
+	got := scrubQuery("authToken=dummy-turso-secret&foo=1")
+	if strings.Contains(got, "dummy-turso-secret") {
+		t.Fatalf("scrubQuery exposed authToken: %q", got)
+	}
+}
+
+func TestScrubURLRedactsUserinfo(t *testing.T) {
+	got := scrubURL("rediss://default:dummy-redis-secret@example:6379")
+	if strings.Contains(got, "dummy-redis-secret") {
+		t.Fatalf("scrubURL exposed userinfo: %q", got)
+	}
+}
+
+func TestScrubEventRedactsMessageAndException(t *testing.T) {
+	event := &sentry.Event{
+		Message: `parse "rediss://default:dummy-redis-secret@example:6379/%zz": invalid`,
+		Exception: []sentry.Exception{{
+			Value: "libsql://example.turso.io?authToken=dummy-turso-secret",
+		}},
+	}
+	scrubEvent(event, nil)
+	if strings.Contains(event.Message, "dummy-redis-secret") {
+		t.Fatalf("event message exposed credentials: %q", event.Message)
+	}
+	if strings.Contains(event.Exception[0].Value, "dummy-turso-secret") {
+		t.Fatalf("exception exposed credentials: %q", event.Exception[0].Value)
 	}
 }

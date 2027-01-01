@@ -111,6 +111,10 @@ func scrubEvent(event *sentry.Event, _ *sentry.EventHint) *sentry.Event {
 		}
 		event.Request.Cookies = ""
 	}
+	event.Message = scrubLogBody(event.Message)
+	for i := range event.Exception {
+		event.Exception[i].Value = scrubLogBody(event.Exception[i].Value)
+	}
 	return event
 }
 
@@ -123,11 +127,14 @@ func scrubLog(event *sentry.Log) *sentry.Log {
 }
 
 func scrubLogBody(raw string) string {
-	if raw == "" || !strings.Contains(raw, "=") {
+	if raw == "" {
 		return raw
 	}
 	if strings.Contains(raw, "://") {
 		return scrubURL(raw)
+	}
+	if !strings.Contains(raw, "=") {
+		return raw
 	}
 	return scrubQuery(raw)
 }
@@ -138,7 +145,7 @@ func scrubQuery(raw string) string {
 	}
 	values, err := url.ParseQuery(raw)
 	for key := range values {
-		if strings.EqualFold(key, "token") {
+		if strings.EqualFold(key, "token") || strings.EqualFold(key, "authToken") || strings.EqualFold(key, "auth_token") {
 			values.Set(key, filtered)
 		}
 	}
@@ -151,8 +158,8 @@ func scrubQuery(raw string) string {
 func scrubURL(raw string) string {
 	parsed, err := url.Parse(raw)
 	if err != nil {
-		return scrubQuery(raw)
+		return filtered
 	}
 	parsed.RawQuery = scrubQuery(parsed.RawQuery)
-	return parsed.String()
+	return parsed.Redacted()
 }

@@ -141,6 +141,7 @@ func (s *Store) lookupDisposable(ctx context.Context, token string, useCache boo
 	}
 
 	if s.query == nil && s.db == nil {
+		s.cache.abandon(hash, gen)
 		return cachedSession{}, ErrInvalidSession
 	}
 
@@ -148,9 +149,11 @@ func (s *Store) lookupDisposable(ctx context.Context, token string, useCache boo
 	defer cancel()
 	rec, err := s.queryDisposable(lookupCtx, hash, now)
 	if err != nil {
+		s.cache.abandon(hash, gen)
 		return cachedSession{}, err
 	}
 	if err := rec.living(now); err != nil {
+		s.cache.abandon(hash, gen)
 		return cachedSession{}, err
 	}
 	s.cache.set(hash, rec, gen, nowTime, sessionCacheTTL)

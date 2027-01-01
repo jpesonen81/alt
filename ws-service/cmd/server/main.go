@@ -241,8 +241,8 @@ func wsHandler(cfg *config.Config, verifier *auth.Verifier, guests auth.GuestLoo
 		sendChatSubscriptions(h, conn)
 		observe.LogInfo(r.Context(), "ws_connected")
 		defer observe.LogInfo(r.Context(), "ws_disconnected")
-		defer h.Unregister(userID, conn)
 		defer conn.Close(websocket.StatusNormalClosure, "")
+		defer h.Unregister(userID, conn)
 
 		connCtx, cancel := context.WithCancel(r.Context())
 		defer cancel()
@@ -280,10 +280,10 @@ func wsHandler(cfg *config.Config, verifier *auth.Verifier, guests auth.GuestLoo
 					h.SendToChannel(frame.Target, payload)
 					continue
 				}
+				h.SendToUsername(frame.Target, payload)
 				if frame.Target != sender {
-					h.SendToUsername(frame.Target, payload)
+					h.SendToConn(conn, payload)
 				}
-				h.SendToConn(conn, payload)
 			}
 		}
 	}

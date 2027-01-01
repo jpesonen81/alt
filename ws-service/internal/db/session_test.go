@@ -234,6 +234,9 @@ func TestStoreLookupDoesNotCacheFailures(t *testing.T) {
 	if calls != 2 {
 		t.Fatalf("turso lookups = %d, want 2", calls)
 	}
+	if got := store.cache.len(); got != 0 {
+		t.Fatalf("failed lookups left %d cached entries", got)
+	}
 }
 
 func TestStoreInvalidateTokenDropsCache(t *testing.T) {
@@ -289,14 +292,44 @@ func TestSessionCacheCapsEntries(t *testing.T) {
 	cache := newSessionCache()
 	cache.max = 2
 	row := livingDisposableRow()
-	cache.set("a", row, 0, now, sessionCacheTTL)
-	cache.set("b", row, 0, now.Add(time.Second), sessionCacheTTL)
-	cache.set("c", row, 0, now.Add(2*time.Second), sessionCacheTTL)
+	_, ticketA, _ := cache.get("a", now, sessionCacheTTL)
+	cache.set("a", row, ticketA, now, sessionCacheTTL)
+	_, ticketB, _ := cache.get("b", now.Add(time.Second), sessionCacheTTL)
+	cache.set("b", row, ticketB, now.Add(time.Second), sessionCacheTTL)
+	_, ticketC, _ := cache.get("c", now.Add(2*time.Second), sessionCacheTTL)
+	cache.set("c", row, ticketC, now.Add(2*time.Second), sessionCacheTTL)
 	if cache.len() != 2 {
 		t.Fatalf("len = %d, want 2", cache.len())
 	}
 	if _, _, ok := cache.get("a", now.Add(3*time.Second), sessionCacheTTL); ok {
 		t.Fatal("oldest entry should have been evicted")
+	}
+}
+
+func TestSessionCacheStaleTicketCannotRestoreAfterTombstoneSweep(t *testing.T) {
+	now := time.Date(2026, 12, 24, 0, 0, 0, 0, time.UTC)
+	cache := newSessionCache()
+	_, stale, _ := cache.get("token", now, sessionCacheTTL)
+	cache.invalidate("token", now)
+	cache.sweepLocked(now.Add(sessionCacheTTL), sessionCacheTTL)
+
+	cache.set("token", livingDisposableRow(), stale, now, sessionCacheTTL)
+	if got := cache.len(); got != 0 {
+		t.Fatalf("stale lookup restored an invalidated entry; len = %d", got)
+	}
+}
+
+func TestSessionCacheStaleTicketCannotRestoreAfterEviction(t *testing.T) {
+	now := time.Date(2026, 12, 24, 0, 0, 0, 0, time.UTC)
+	cache := newSessionCache()
+	cache.max = 1
+	_, stale, _ := cache.get("token", now, sessionCacheTTL)
+	cache.invalidate("token", now)
+	_, _, _ = cache.get("other", now.Add(time.Second), sessionCacheTTL)
+
+	cache.set("token", livingDisposableRow(), stale, now, sessionCacheTTL)
+	if got := cache.len(); got != 0 {
+		t.Fatalf("stale lookup restored an evicted invalidation; len = %d", got)
 	}
 }
 

@@ -3,6 +3,7 @@ package pubsub
 import (
 	"context"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"log"
 	"strings"
@@ -32,7 +33,7 @@ type Subscriber struct {
 func NewSubscriber(redisURL string, h *hub.Hub) (*Subscriber, error) {
 	opts, err := redis.ParseURL(redisURL)
 	if err != nil {
-		return nil, fmt.Errorf("parse redis url: %w", err)
+		return nil, errors.New("parse redis url")
 	}
 	if opts.TLSConfig == nil {
 		return nil, fmt.Errorf("UPSTASH_REDIS_URL must enable TLS (rediss://)")
