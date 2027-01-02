@@ -22,7 +22,7 @@ The manual script starts a local Worker and checks health plus authenticated ent
 
 ## What the Worker does
 
-- Request-id logging, CORS, JSON errors, health endpoints, and Sentry errors, traces, and logs. A client `X-Request-Id` is kept only when it is a short identifier (`[A-Za-z0-9][A-Za-z0-9._-]{0,63}`); otherwise the Worker generates a UUID. The validated ID is returned on the response and used in logs. Request logs go to Sentry with `requestId`, method, path, status, and duration, and skip `/health/live` and `/health/ready`. Dependency readiness failures (`turso_readiness_failed`, `redis_readiness_failed`, `blob_readiness_failed`) are structured warn logs and do not create Sentry issues. Realtime publish failures are captured as warnings. Console JSON remains for local `cf dev` and Cloudflare Workers Logs.
+- Request-id logging, CORS, JSON errors, health endpoints, and Sentry errors, traces, and logs. A client `X-Request-Id` is kept only when it is a short identifier (`[A-Za-z0-9][A-Za-z0-9._-]{0,63}`); otherwise the Worker generates a UUID. The validated ID is returned on the response and used in logs. Request logs go to Sentry with `requestId`, method, path, status, and duration, and skip `/health/live` and `/health/ready`. Dependency readiness failures (`turso_readiness_failed`, `redis_readiness_failed`) are structured warn logs and do not create Sentry issues. Realtime publish failures are captured as warnings. Console JSON remains for local `cf dev` and Cloudflare Workers Logs.
 - Session verification for private `/api/*` routes. The Worker accepts a Clerk JWT or a Worker-issued disposable session token (`mnj_anon_…`). Clerk tokens map to an internal principal (`owner_principal_id`). New linked principals use a random UUID; existing backfilled Clerk rows keep their earlier ids. Disposable tokens are looked up by SHA-256 hash. A missing or invalid token returns `401`. A token whose disposable owner is past `expires_at` burns that owner, then returns `401`. `POST /api/sessions/disposable/random` is unauthenticated and returns the token, username, and password once.
 - Drizzle schema, edge-safe `@libsql/client` connection, owner-scoped entry queries, and Turso connectivity readiness.
 - Authenticated list, create, get, partial update, and delete with validation and ownership checks. Disposable diary writes (create, patch, delete, image add/remove) slide `principals.expires_at` to now+7d. List and get do not.
@@ -33,7 +33,7 @@ The manual script starts a local Worker and checks health plus authenticated ent
 ## Endpoints
 
 - `GET /health/live` - liveness check
-- `GET /health/ready` - config and dependency readiness; Turso must be configured and reachable for `ready: true`. Redis and Blob are pinged when configured and reported as `ok` or `degraded`. Missing or unreachable Redis or Blob does not fail Turso readiness.
+- `GET /health/ready` - config and dependency readiness; Turso must be configured and reachable for `ready: true`. Redis is pinged when configured and reported as `ok` or `degraded`. Blob configuration is reported but not probed, to avoid consuming Blob operations on every health check. Missing or unreachable Redis does not fail Turso readiness.
 - `GET /` - small JSON index
 - `POST /api/sessions/disposable/random` - mint a disposable principal with a unique username, password hash, `expires_at` of now+7d, and a 1-day session. Returns `{ token, sessionId, expiresAt, username, password, accountExpiresAt }`. Password is shown only on this response. Limited to 10 mints per client IP per hour when Redis is configured; otherwise `503` outside tests. Minting a name that still belongs to an expired disposable burns that corpse, then creates.
 - `POST /api/sessions/disposable/register` - register a user-chosen disposable username and password. The JSON body contains only `username` and `password`; usernames follow the existing 3–32 character login-name rules. Passwords have no minimum or maximum length. An empty password is accepted: the Worker hashes a random UUID instead, never returns that secret, and later empty logins fail. Success returns `{ token, sessionId, expiresAt, accountExpiresAt, username }` and creates the principal, password hash, identity, and first session in one transaction. A living duplicate returns `409 conflict`; invalid input returns `400 validation_error`. The password is never returned. Mint rate limits apply, and an expired disposable name is burned before it can be reused.
@@ -135,7 +135,7 @@ curl -i http://localhost:8787/api/entries
 Expected:
 
 - `/health/live` => `200` with `{ "status": "ok" ... }`
-- `/health/ready` => `503` when Turso is not configured or is unreachable, with JSON showing which checks are configured. Redis and Blob pings report `ok` or `degraded` and do not change `ready`
+- `/health/ready` => `503` when Turso is not configured or is unreachable, with JSON showing which checks are configured. Redis ping reports `ok` or `degraded` and does not change `ready`. Blob configuration is reported but not probed.
 - `/api/entries` without token => `401` unauthorized
 - `/api/entries` with a valid Clerk token => `200` with an `items` array when Turso is configured
 
