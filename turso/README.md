@@ -32,9 +32,9 @@ Expected: applied and pending migration versions are printed without exposing cr
 - Redis carries realtime Pub/Sub. Turso remains authoritative for entry content.
 - The live testing database already had `entries`, `attachments`, `visibility`, and `published_at` before versioned migrations. On 2026-12-24 that database was baselined. Existing diary rows were left in place.
 
-`schema.sql` and `db:baseline` still describe the initial tables that use `clerk_user_id`. After [`drizzle/20261224161549_principals/`](./drizzle/20261224161549_principals/), entries and attachments store `owner_principal_id`, and Turso also has `principals`, `identities`, and `sessions`. That migration backfills a Clerk principal for each existing `clerk_user_id`. [`drizzle/20261224162142_payload/`](./drizzle/20261224162142_payload/) adds a nullable `payload` TEXT column on `principals` for arbitrary JSON about the user. SQLite TEXT has no length cap. `payload` is storage only; it is not in the Worker HTTP contract. [`drizzle/20261224163040_relationships/`](./drizzle/20261224163040_relationships/) adds the friend-grant edge table (`from_principal_id` listed `to_principal_id`, `kind = 'friend'`), now used by the Worker's authenticated one-way friend routes. Do not store friend IDs in `payload` or expose owner IDs in friend HTTP responses. [`drizzle/20261224185132_street_names/`](./drizzle/20261224185132_street_names/) adds living usernames as a nullable UNIQUE column on `principals`, disposable `expires_at`, migrates `kind` to `street`|`linked`, and creates `password_credentials`. New Worker rows use `kind=disposable`; stored `street` still maps to HTTP disposable. Usernames are not a separate names table. Apply pending versions with `npm run db:migrate` from this directory. The live testing database was baselined on the initial schema on 2026-12-24. Check `npm run db:status` and apply pending versions before disposable login can write.
+`schema.sql` and `db:baseline` still describe the initial tables that use `clerk_user_id`. After [`drizzle/20261224161549_principals/`](./drizzle/20261224161549_principals/), entries and attachments store `owner_principal_id`, and Turso also has `principals`, `identities`, and `sessions`. That migration backfills a Clerk principal for each existing `clerk_user_id`. [`drizzle/20261224162142_payload/`](./drizzle/20261224162142_payload/) adds a nullable `payload` TEXT column on `principals` for arbitrary JSON about the user. SQLite TEXT has no length cap. `payload` is storage only; it is not in the Worker HTTP contract. [`drizzle/20261224163040_relationships/`](./drizzle/20261224163040_relationships/) adds the friend-grant edge table (`from_principal_id` listed `to_principal_id`, `kind = 'friend'`), now used by the Worker's authenticated one-way friend routes. Do not store friend IDs in `payload` or expose owner IDs in friend HTTP responses. [`drizzle/20261224185132_street_names/`](./drizzle/20261224185132_street_names/) adds living usernames as a nullable UNIQUE column on `principals`, disposable `expires_at`, migrates `kind` to `street`|`linked`, and creates `password_credentials`. New Worker rows use `kind=disposable`; stored `street` still maps to HTTP disposable. Usernames are not a separate names table. [`drizzle/20270101215157_public_author_disclosure/`](./drizzle/20270101215157_public_author_disclosure/) adds `entries.show_author`, a false-by-default opt-in for disclosing the canonical username on a public post. It does not add author identity to private posts or change existing public posts. Apply pending versions with `npm run db:migrate` from this directory. The live testing database was baselined on the initial schema on 2026-12-24. Check `npm run db:status` and apply pending versions before disposable login can write.
 
-Current owner schema (after the street-names migration):
+Current owner schema (after the public-author disclosure migration):
 
 ```sql
 CREATE TABLE principals (
@@ -67,7 +67,8 @@ CREATE TABLE entries (
   created_at TEXT NOT NULL,
   updated_at TEXT NOT NULL,
   idempotency_key_hash TEXT,
-  idempotency_request_hash TEXT
+  idempotency_request_hash TEXT,
+  show_author INTEGER NOT NULL DEFAULT false
 );
 
 CREATE INDEX idx_entries_owner_created_at
@@ -88,6 +89,8 @@ CREATE TABLE relationships (
 The `attachments` table stores image metadata: id, owner, entry, Blob object key, file name, media type, byte size, and created time. Media bytes live in private Upstash Blob. The Worker accepts WebP only.
 
 Entry idempotency uses nullable `idempotency_key_hash` and `idempotency_request_hash` columns. The unique `(owner_principal_id, idempotency_key_hash)` index makes the entry insert and its retry identity atomic; raw keys and hashes stay out of API and export projections. The migration is [`drizzle/20270101165323_entry_idempotency/`](./drizzle/20270101165323_entry_idempotency/).
+
+Public author disclosure is opt-in per entry through `show_author`, which defaults false. The Worker permits it only while an entry is public and a username is claimed; switching the entry to private clears it. Public API projections include only the canonical `authorUsername` when the owner opted in. The migration is [`drizzle/20270101215157_public_author_disclosure/`](./drizzle/20270101215157_public_author_disclosure/).
 
 For this diary app, a plain remote database is the current design. Local-first sync stays out of the POC.
 

@@ -24,6 +24,7 @@ import {
   type RealtimeConnection,
   type RealtimeStatus,
 } from "./lib/realtime";
+import AuthorAction from "./AuthorAction";
 
 type ChatProps = {
   baseUrl?: string;
@@ -465,7 +466,7 @@ export default function Chat(props: ChatProps) {
                 {(message) => (
                   <li class="chat-message">
                     <div class="chat-message-meta">
-                      <span class="chat-sender">{message.sender}</span>
+                      <AuthorAction username={message.sender} prefix="" />
                       <span class="quiet-note">{message.target}</span>
                     </div>
                     <p class="chat-text">{message.text}</p>

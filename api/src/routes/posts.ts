@@ -42,6 +42,7 @@ function toPublicPost(post: PublicPostRecord, items: Attachment[]) {
     body: post.body,
     mood: post.mood,
     publishedAt: post.publishedAt ?? post.updatedAt,
+    ...(post.showAuthor && post.authorUsername ? { authorUsername: post.authorUsername } : {}),
     attachments: items.map((item) => ({ id: item.id })),
   };
 }
@@ -88,6 +89,8 @@ function toPublicRecord(row: PublicPostListRow): PublicPostRecord {
     publishedAt: row.publishedAt,
     updatedAt: row.updatedAt,
     ownerPrincipalId: row.ownerPrincipalId,
+    showAuthor: row.showAuthor,
+    authorUsername: row.authorUsername,
   };
 }
 

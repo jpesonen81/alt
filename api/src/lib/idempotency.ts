@@ -31,6 +31,7 @@ export async function hashEntryCreateRequest(input: EntryCreateInput): Promise<s
       body: input.body,
       mood: input.mood ?? null,
       visibility: input.visibility ?? "private",
+      showAuthor: input.showAuthor ?? false,
     }),
   );
 }

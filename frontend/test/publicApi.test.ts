@@ -20,6 +20,7 @@ describe("public feed and disposable registration clients", () => {
     await expect(client.registerDisposableSession("chosen_name", "another-password")).rejects.toMatchObject({
       code: "conflict",
     });
+
     const login = await client.loginDisposableSession("chosen_name", "correct-horse");
     expect(login.token).toEqual(expect.any(String));
 
@@ -33,6 +34,64 @@ describe("public feed and disposable registration clients", () => {
     await expect(empty.loginDisposableSession("empty_pw", "")).rejects.toMatchObject({
       code: "unauthorized",
     });
+  });
+
+  it("keeps public author identity hidden unless the owner opts in", async () => {
+    const client = createMockApiClient({
+      latencyMs: 0,
+      seed: false,
+      storageKey: "munjuttu.mock.author-disclosure",
+    });
+    await client.registerDisposableSession("alice", "pw");
+    await client.createEntry({ title: "Private name", body: "Public", visibility: "public" });
+    const hidden = (await client.listPublicPosts()).items[0]!;
+    expect(hidden).not.toHaveProperty("authorUsername");
+
+    await client.createEntry({
+      title: "Visible name",
+      body: "Public by choice",
+      visibility: "public",
+      showAuthor: true,
+    });
+    const visible = (await client.listPublicPosts()).items.find((post) => post.title === "Visible name");
+    expect(visible?.authorUsername).toBe("alice");
+    expect(JSON.stringify(visible)).not.toContain("ownerPrincipalId");
+  });
+
+  it("sends the public author opt-in using the Worker camelCase contract", async () => {
+    const fetchMock = vi.fn(async (_input: RequestInfo | URL, init?: RequestInit) =>
+      new Response(JSON.stringify({
+        id: "entry-1",
+        title: "Named",
+        body: "Public",
+        mood: null,
+        visibility: "public",
+        showAuthor: true,
+        publishedAt: "2026-01-01T00:00:00.000Z",
+        createdAt: "2026-01-01T00:00:00.000Z",
+        updatedAt: "2026-01-01T00:00:00.000Z",
+        attachments: [],
+      }), { status: 201 }),
+    );
+    vi.stubGlobal("fetch", fetchMock);
+    try {
+      const client = createApiClient({
+        baseUrl: "https://api.example",
+        getToken: async () => "token_test",
+      });
+      const entry = await client.createEntry({
+        title: "Named",
+        body: "Public",
+        visibility: "public",
+        showAuthor: true,
+      });
+      expect(entry.show_author).toBe(true);
+      expect(JSON.parse(String(fetchMock.mock.calls[0]?.[1]?.body))).toMatchObject({
+        showAuthor: true,
+      });
+    } finally {
+      vi.unstubAllGlobals();
+    }
   });
 
   it("uses the Worker default page size for mock owner entries", async () => {

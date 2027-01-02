@@ -1,5 +1,6 @@
 import { For, Show, createEffect, createSignal } from "solid-js";
 import EntryImages from "./EntryImages";
+import AuthorAction from "./AuthorAction";
 import { ApiError } from "./lib/api";
 import type { ApiClient, PublicPost } from "./lib/api";
 
@@ -135,9 +136,7 @@ export default function PublicFeed(props: Props) {
                 />
                 <div class="entry-item-foot">
                   <div class="entry-badges">
-                    <Show when={post.author_label}>
-                      <span class="entry-author quiet-note">by {post.author_label}</span>
-                    </Show>
+                    <AuthorAction username={post.authorUsername} prefix="by " />
                     <Show when={post.mood}><span class="entry-mood">{post.mood}</span></Show>
                   </div>
                   <a class="link-button" href={`/p/${encodeURIComponent(post.id)}`}>

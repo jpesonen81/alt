@@ -176,6 +176,8 @@ describe("owner-scoped entry queries", () => {
       publishedAt: "2026-01-02T00:00:00.000Z",
       updatedAt: "2026-01-02T00:00:00.000Z",
       ownerPrincipalId: "user_2",
+      showAuthor: false,
+      authorUsername: null,
     });
     await expect(getRandomPublicPost(db)).resolves.toMatchObject({ id: "entry_public" });
   });

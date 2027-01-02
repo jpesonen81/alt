@@ -14,11 +14,12 @@ export type EntryCreateInput = {
   body: string;
   mood?: string | null;
   visibility?: EntryVisibility;
+  showAuthor?: boolean;
 };
 
 export type EntryUpdateInput = Partial<EntryCreateInput>;
 
-const ENTRY_FIELDS: readonly string[] = ["title", "body", "mood", "visibility"];
+const ENTRY_FIELDS: readonly string[] = ["title", "body", "mood", "visibility", "showAuthor"];
 
 function validationError(message: string, field?: string): AppError {
   return new AppError(400, "validation_error", message, field ? { field } : undefined);
@@ -58,6 +59,13 @@ function optionalVisibility(value: unknown): EntryVisibility {
   throw validationError('visibility must be "private" or "public".', "visibility");
 }
 
+function optionalBoolean(value: unknown, field: string): boolean {
+  if (typeof value !== "boolean") {
+    throw validationError(`${field} must be a boolean.`, field);
+  }
+  return value;
+}
+
 function optionalMood(value: unknown): string | null {
   if (value === null) return null;
   if (typeof value !== "string") {
@@ -79,6 +87,10 @@ export function parseEntryCreateInput(value: unknown): EntryCreateInput {
   };
   if (hasOwn(input, "mood")) result.mood = optionalMood(input.mood);
   if (hasOwn(input, "visibility")) result.visibility = optionalVisibility(input.visibility);
+  if (hasOwn(input, "showAuthor")) result.showAuthor = optionalBoolean(input.showAuthor, "showAuthor");
+  if (result.showAuthor && result.visibility !== "public") {
+    throw validationError("showAuthor is only available for public entries.", "showAuthor");
+  }
   return result;
 }
 
@@ -86,7 +98,7 @@ export function parseEntryUpdateInput(value: unknown): EntryUpdateInput {
   const input = expectObject(value);
   assertAllowedFields(input);
   if (Object.keys(input).length === 0) {
-    throw validationError("At least one of title, body, mood, or visibility is required.");
+    throw validationError("At least one entry field is required.");
   }
 
   const result: EntryUpdateInput = {};
@@ -94,6 +106,7 @@ export function parseEntryUpdateInput(value: unknown): EntryUpdateInput {
   if (hasOwn(input, "body")) result.body = requiredText(input.body, "body");
   if (hasOwn(input, "mood")) result.mood = optionalMood(input.mood);
   if (hasOwn(input, "visibility")) result.visibility = optionalVisibility(input.visibility);
+  if (hasOwn(input, "showAuthor")) result.showAuthor = optionalBoolean(input.showAuthor, "showAuthor");
   return result;
 }
 

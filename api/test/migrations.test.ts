@@ -21,6 +21,7 @@ const PAYLOAD_MIGRATION = "20261224162142_payload";
 const RELATIONSHIPS_MIGRATION = "20261224163040_relationships";
 const STREET_NAMES_MIGRATION = "20261224185132_street_names";
 const ENTRY_IDEMPOTENCY_MIGRATION = "20270101165323_entry_idempotency";
+const PUBLIC_AUTHOR_MIGRATION = "20270101215157_public_author_disclosure";
 const ALL_MIGRATIONS = [
   INIT_MIGRATION,
   PRINCIPALS_MIGRATION,
@@ -28,6 +29,7 @@ const ALL_MIGRATIONS = [
   RELATIONSHIPS_MIGRATION,
   STREET_NAMES_MIGRATION,
   ENTRY_IDEMPOTENCY_MIGRATION,
+  PUBLIC_AUTHOR_MIGRATION,
 ];
 
 const schemaSql = readFileSync(
@@ -71,6 +73,7 @@ describe("Turso migrations", () => {
     await expect(tableColumns(client, "principals")).resolves.toContain("payload");
     await expect(tableColumns(client, "principals")).resolves.toContain("username");
     await expect(tableColumns(client, "principals")).resolves.toContain("expires_at");
+    await expect(tableColumns(client, "entries")).resolves.toContain("show_author");
     for (const table of ["identities", "sessions", "entries", "attachments"]) {
       await expect(tableColumns(client, table)).resolves.not.toContain("payload");
     }
@@ -109,6 +112,7 @@ describe("Turso migrations", () => {
       RELATIONSHIPS_MIGRATION,
       STREET_NAMES_MIGRATION,
       ENTRY_IDEMPOTENCY_MIGRATION,
+      PUBLIC_AUTHOR_MIGRATION,
     ]);
 
     const kept = await client.execute("SELECT id, title, body FROM entries");
@@ -351,6 +355,7 @@ describe("Turso migrations", () => {
         RELATIONSHIPS_MIGRATION,
         STREET_NAMES_MIGRATION,
         ENTRY_IDEMPOTENCY_MIGRATION,
+        PUBLIC_AUTHOR_MIGRATION,
       ],
     });
 
@@ -382,11 +387,15 @@ describe("Turso migrations", () => {
       expect.objectContaining({
         name: ENTRY_IDEMPOTENCY_MIGRATION,
       }),
+      expect.objectContaining({
+        name: PUBLIC_AUTHOR_MIGRATION,
+      }),
     ]);
     const kept = await client.execute("SELECT COUNT(*) AS count FROM entries");
     expect(Number(kept.rows[0]?.count)).toBe(1);
     const entryColumns = await tableColumns(client, "entries");
     expect(entryColumns).toContain("owner_principal_id");
+    expect(entryColumns).toContain("show_author");
     expect(entryColumns).not.toContain("payload");
     await expect(tableColumns(client, "principals")).resolves.toContain("payload");
     await expect(tableColumns(client, "principals")).resolves.toContain("username");

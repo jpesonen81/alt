@@ -1,5 +1,6 @@
 import { Match, Show, Switch } from "solid-js";
 import EntryImages from "./EntryImages";
+import AuthorAction from "./AuthorAction";
 import type { ApiClient, Entry, PublicPost } from "./lib/api";
 import type { FeedItem } from "./lib/feed";
 
@@ -50,7 +51,7 @@ function EntryCard(props: {
       <div class="entry-item-foot">
         <div class="entry-badges">
           <Show when={props.entry.authorUsername}>
-            <span class="entry-author quiet-note">by {props.entry.authorUsername}</span>
+            <AuthorAction username={props.entry.authorUsername} prefix="by " />
           </Show>
           <span class={`visibility-badge ${props.entry.visibility}`}>
             {props.entry.visibility === "public" ? "Public" : props.entry.authorUsername ? "Friend" : "Own"}
@@ -111,9 +112,7 @@ function PublicCard(props: { post: PublicPost; api: ApiClient }) {
       />
       <div class="entry-item-foot">
         <div class="entry-badges">
-          <Show when={props.post.author_label}>
-            <span class="entry-author quiet-note">by {props.post.author_label}</span>
-          </Show>
+          <AuthorAction username={props.post.authorUsername} prefix="by " />
           <Show when={props.post.mood}>
             <span class="entry-mood">{props.post.mood}</span>
           </Show>

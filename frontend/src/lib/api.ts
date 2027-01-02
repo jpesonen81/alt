@@ -32,7 +32,7 @@ export type PublicPost = {
   mood: string | null;
   published_at: string;
   attachments: PublicAttachment[];
-  author_label?: string | null;
+  authorUsername?: string | null;
 };
 
 export type Entry = {
@@ -41,6 +41,7 @@ export type Entry = {
   body: string;
   mood: string | null;
   visibility: Visibility;
+  show_author?: boolean;
   published_at: string | null;
   created_at: string;
   updated_at: string;
@@ -63,6 +64,7 @@ type WorkerEntry = {
   body: string;
   mood: string | null;
   visibility?: Visibility;
+  showAuthor?: boolean;
   publishedAt?: string | null;
   createdAt: string;
   updatedAt: string;
@@ -77,7 +79,7 @@ type WorkerPublicPost = {
   mood: string | null;
   publishedAt: string;
   attachments?: { id: string }[];
-  author_label?: string | null;
+  authorUsername?: string | null;
 };
 
 type WorkerEntryWrite = {
@@ -85,6 +87,7 @@ type WorkerEntryWrite = {
   body?: string;
   mood?: string | null;
   visibility?: Visibility;
+  showAuthor?: boolean;
 };
 
 export type EntryListResponse = {
@@ -111,6 +114,7 @@ export type CreateEntryInput = {
   body: string;
   mood?: string | null;
   visibility?: Visibility;
+  showAuthor?: boolean;
 };
 
 export type PatchEntryInput = Partial<CreateEntryInput>;
@@ -265,6 +269,7 @@ function toEntry(raw: WorkerEntry): Entry {
     body: raw.body,
     mood: raw.mood ?? null,
     visibility: raw.visibility === "public" ? "public" : "private",
+    show_author: raw.showAuthor === true,
     published_at: raw.publishedAt ?? null,
     created_at: raw.createdAt,
     updated_at: raw.updatedAt,
@@ -281,7 +286,7 @@ function toPublicPost(raw: WorkerPublicPost): PublicPost {
     mood: raw.mood ?? null,
     published_at: raw.publishedAt,
     attachments: (raw.attachments ?? []).map((item) => ({ id: item.id })),
-    ...(raw.author_label === undefined ? {} : { author_label: raw.author_label }),
+    ...(raw.authorUsername === undefined ? {} : { authorUsername: raw.authorUsername }),
   };
 }
 
@@ -291,6 +296,7 @@ function toWorkerWrite(input: CreateEntryInput | PatchEntryInput): WorkerEntryWr
   if (input.body !== undefined) body.body = input.body;
   if (input.mood !== undefined) body.mood = input.mood;
   if (input.visibility !== undefined) body.visibility = input.visibility;
+  if (input.showAuthor !== undefined) body.showAuthor = input.showAuthor;
   return body;
 }
 

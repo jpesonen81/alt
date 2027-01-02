@@ -100,6 +100,8 @@ Clerk login works on that frontend. A signed-in session can list private entries
 
 Linked and disposable users can grant one-way friend access by living username. Alice granting Bob lets Bob read all of Alice's non-public entries and images; it does not give Alice access to Bob's entries. The signed-in Own view combines the user's entries with incoming friends' non-public entries, with cursor-based Load more friends, while public routes remain public-only. Friend rows use usernames, never owner IDs. Friend-specific realtime fanout is deferred; Refresh reloads the friend feed.
 
+Author identity stays hidden on public posts unless the owner opts in per entry. Opted-in posts disclose only the canonical username. Diary author chips and claimed Chat senders open the same one-way grant panel, with incoming and outgoing access shown separately; self and anonymous identities cannot be granted.
+
 The entry list defaults to 20 items (maximum 100) and supports owner-scoped opaque cursor pagination using `(createdAt, id)` keyset ordering; the public post collection supports opaque cursors too. Entry writes allow titles up to 100 characters, bodies up to 2,000 characters, and moods up to 50 characters. JSON request bodies are capped at 16 KiB. Image uploads accept WebP only, at most 2 MiB each and 6 images per entry. Disposable mint/login rate limiting and durable, owner-scoped create idempotency are implemented in Turso; Redis is not required for creates. Broader write rate limiting and recent-list caching remain deferred.
 
 Local frontend development still uses a browser-local mock when `VITE_API_BASE_URL` is blank. The public feed, chosen-credential registration/login, sharing, `/p/:id`, and the unified signed-in feed work in that mock and on the testing deploy. The signed-in diary defaults to public posts with randomly interleaved owner entries, including owner-only private entries; new entries remain private by default.
@@ -123,7 +125,7 @@ Clerk authenticates application users only. Operator credentials for Cloudflare,
 - Broader write rate-limit thresholds and cache TTL.
 - Redis failure policy for any future broader rate limits if the Redis backend is down.
 - Video and audio upload size, duration, and MIME allowlist.
-- Public feed moderation and public author labels, tracked in [`frontend/README.md`](./frontend/README.md).
+- Public feed moderation.
 
 ## Out of scope for the first POC
 
