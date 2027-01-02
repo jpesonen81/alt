@@ -913,6 +913,19 @@ a:hover {
   text-align: left;
 }
 
+@media (max-width: 30rem) {
+  .author-action-panel {
+    position: fixed;
+    top: auto;
+    bottom: var(--size-4);
+    left: 50%;
+    right: auto;
+    transform: translateX(-50%);
+    width: calc(100vw - var(--size-4));
+    max-width: var(--size-content-2);
+  }
+}
+
 .author-action-panel p {
   margin: 0;
 }

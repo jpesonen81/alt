@@ -40,6 +40,7 @@ export type ComposerCreateFields = {
   body: string;
   mood: string | null;
   visibility: string;
+  showAuthor?: boolean;
 };
 
 /** Reuse a key for identical create fields, including after editing and reverting. */
@@ -53,6 +54,7 @@ export function composerCreateIdempotencyKey(
     body: fields.body,
     mood: fields.mood,
     visibility: fields.visibility,
+    showAuthor: fields.showAuthor ?? false,
   });
   const existing = keys.get(fingerprint);
   if (existing) return existing;

@@ -124,4 +124,22 @@ describe("composer create idempotency keys", () => {
     ).toBe("key-2");
     expect(composerCreateIdempotencyKey(keys, fields, generate)).toBe("key-1");
   });
+
+  it("generates a different key when showAuthor changes", () => {
+    const keys = new Map<string, string>();
+    let next = 0;
+    const generate = () => `key-${++next}`;
+    const fields = {
+      title: "Title",
+      body: "Body",
+      mood: null,
+      visibility: "public" as const,
+      showAuthor: false,
+    };
+
+    expect(composerCreateIdempotencyKey(keys, fields, generate)).toBe("key-1");
+    expect(
+      composerCreateIdempotencyKey(keys, { ...fields, showAuthor: true }, generate),
+    ).toBe("key-2");
+  });
 });
