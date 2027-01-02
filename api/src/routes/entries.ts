@@ -11,6 +11,7 @@ import {
   toAttachmentSummary,
 } from "../db/attachments";
 import { getPrincipal, touchDisposableExpiry } from "../db/principals";
+import { listIncomingFriendGrantees } from "../db/friends";
 import {
   createEntryForUser,
   createEntryForUserIdempotent,
@@ -177,9 +178,11 @@ async function slideDisposableClock(
 
 async function publishEntryChange(
   env: EnvBindings,
-  ownerId: string,
+  ownerPrincipalId: string,
+  ownerRealtimeId: string,
   entry: Entry,
   action: "created" | "updated" | "deleted",
+  previousVisibility?: string,
 ): Promise<void> {
   const publicEvents =
     action === "deleted"
@@ -189,10 +192,31 @@ async function publishEntryChange(
       : entry.visibility === "public"
         ? [publicPostChangedEvent(entry.id, action === "created" ? "published" : "updated")]
         : [];
-  await publishRealtimeEvents(env, [
-    entryChangedEvent(ownerId, entry.id, action),
-    ...publicEvents,
-  ]);
+
+  const events: ReturnType<typeof entryChangedEvent>[] = [
+    entryChangedEvent(ownerRealtimeId, entry.id, action),
+  ];
+
+  // Notify friends who can read this entry's non-public content.
+  // Friends see non-public entries in their friend feed, so they need
+  // ENTRY_CHANGED events when the entry is or was non-public.
+  const isOrWasNonPublic =
+    entry.visibility !== "public" ||
+    (previousVisibility !== undefined && previousVisibility !== "public");
+  if (isOrWasNonPublic) {
+    try {
+      const friendIds = await withDb(getEnv(env), (db) =>
+        listIncomingFriendGrantees(db, ownerPrincipalId),
+      );
+      for (const friendId of friendIds) {
+        events.push(entryChangedEvent(friendId, entry.id, action));
+      }
+    } catch {
+      // Best-effort: friend notification failure should not fail the write.
+    }
+  }
+
+  await publishRealtimeEvents(env, [...events, ...publicEvents]);
 }
 
 entryRoutes.get("/", async (c) => {
@@ -236,6 +260,7 @@ entryRoutes.post("/", async (c) => {
     if (existing.entry.id === entryId) {
       await publishEntryChange(
         c.env,
+        principalId,
         realtimeOwnerId(clerkUserId, principalId),
         existing.entry,
         "created",
@@ -354,6 +379,7 @@ entryRoutes.post("/", async (c) => {
     const entry = result.entry;
     await publishEntryChange(
       c.env,
+      principalId,
       realtimeOwnerId(clerkUserId, principalId),
       entry,
       "created",
@@ -410,7 +436,7 @@ entryRoutes.post("/:id/attachments", async (c) => {
     return { entry, attachment };
   });
 
-  await publishEntryChange(c.env, realtimeOwnerId(clerkUserId, principalId), created.entry, "updated");
+  await publishEntryChange(c.env, principalId, realtimeOwnerId(clerkUserId, principalId), created.entry, "updated");
   return c.json(toAttachmentSummary(created.attachment), 201);
 });
 
@@ -447,7 +473,7 @@ entryRoutes.delete("/:id/attachments/:attachmentId", async (c) => {
     return { entry, blobKey: removed.blobKey };
   });
   await createBlobStore(env).del([deleted.blobKey]).catch(() => undefined);
-  await publishEntryChange(c.env, realtimeOwnerId(clerkUserId, principalId), deleted.entry, "updated");
+  await publishEntryChange(c.env, principalId, realtimeOwnerId(clerkUserId, principalId), deleted.entry, "updated");
   return c.body(null, 204);
 });
 
@@ -503,18 +529,14 @@ entryRoutes.patch("/:id", async (c) => {
     }
     throw await entryAccessError(db, c.req.param("id"), principalId);
   });
-  const publicEvents =
-    previousVisibility !== "public" && entry.visibility === "public"
-      ? [publicPostChangedEvent(entry.id, "published")]
-      : previousVisibility === "public" && entry.visibility !== "public"
-        ? [publicPostChangedEvent(entry.id, "unpublished")]
-        : entry.visibility === "public"
-          ? [publicPostChangedEvent(entry.id, "updated")]
-          : [];
-  await publishRealtimeEvents(c.env, [
-    entryChangedEvent(realtimeOwnerId(clerkUserId, principalId), entry.id, "updated"),
-    ...publicEvents,
-  ]);
+  await publishEntryChange(
+    c.env,
+    principalId,
+    realtimeOwnerId(clerkUserId, principalId),
+    entry,
+    "updated",
+    previousVisibility,
+  );
   return c.json(toEntryJson(entry, attachments, clerkUserId));
 });
 
@@ -534,10 +556,13 @@ entryRoutes.delete("/:id", async (c) => {
   if (deleted.blobKeys.length > 0) {
     await createBlobStore(env).del(deleted.blobKeys).catch(() => undefined);
   }
-  await publishRealtimeEvents(c.env, [
-    entryChangedEvent(realtimeOwnerId(clerkUserId, principalId), deleted.entry.id, "deleted"),
-    ...(deleted.entry.visibility === "public" ? [publicPostChangedEvent(deleted.entry.id, "unpublished")] : []),
-  ]);
+  await publishEntryChange(
+    c.env,
+    principalId,
+    realtimeOwnerId(clerkUserId, principalId),
+    deleted.entry,
+    "deleted",
+  );
   return c.body(null, 204);
 });
 

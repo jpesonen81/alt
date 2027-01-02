@@ -5,6 +5,7 @@ import { createRelationshipId, isoTimestamp } from "../lib/ids";
 import { burnPrincipal, isExpiredDisposable, type BurnedPrincipal } from "./principals";
 import {
   entries,
+  identities,
   principals,
   relationships,
   type Entry,
@@ -78,6 +79,33 @@ export async function listFriendGrants(
     .orderBy(asc(principals.username));
 
   return { outgoing, incoming };
+}
+
+export async function listIncomingFriendGrantees(
+  db: EntryDatabase,
+  ownerPrincipalId: string,
+): Promise<string[]> {
+  const rows = await db
+    .select({
+      principalId: relationships.toPrincipalId,
+      clerkSubject: identities.subject,
+    })
+    .from(relationships)
+    .innerJoin(principals, eq(relationships.toPrincipalId, principals.id))
+    .leftJoin(
+      identities,
+      and(
+        eq(identities.principalId, principals.id),
+        eq(identities.provider, "clerk"),
+      ),
+    )
+    .where(
+      and(
+        eq(relationships.fromPrincipalId, ownerPrincipalId),
+        eq(relationships.kind, "friend"),
+      ),
+    );
+  return rows.map((row) => row.clerkSubject ?? row.principalId);
 }
 
 export async function findFriendPrincipalByUsername(
