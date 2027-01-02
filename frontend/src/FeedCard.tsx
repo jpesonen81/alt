@@ -3,6 +3,7 @@ import EntryImages from "./EntryImages";
 import AuthorAction from "./AuthorAction";
 import type { ApiClient, Entry, PublicPost } from "./lib/api";
 import type { FeedItem } from "./lib/feed";
+import { formatEntryTimestamp } from "./lib/timestamp";
 
 type Props = {
   id: string;
@@ -15,11 +16,6 @@ type Props = {
   onDelete: (entry: Entry) => void;
   onShare: (entry: Entry) => void;
 };
-
-function formatDate(value: string): string {
-  const date = new Date(value);
-  return Number.isNaN(date.getTime()) ? value : date.toLocaleDateString();
-}
 
 function EntryCard(props: {
   entry: Entry;
@@ -36,7 +32,7 @@ function EntryCard(props: {
       <div class="entry-item-head">
         <span class="entry-title">{props.entry.title}</span>
         <time class="quiet-note" datetime={props.entry.created_at}>
-          {formatDate(props.entry.created_at)}
+          {formatEntryTimestamp(props.entry.created_at)}
         </time>
       </div>
       <p class={props.entry.authorUsername ? "friend-entry-body" : "entry-preview"}>{props.entry.body}</p>
@@ -99,7 +95,7 @@ function PublicCard(props: { post: PublicPost; api: ApiClient }) {
       <div class="entry-item-head">
         <span class="entry-title">{props.post.title}</span>
         <time class="quiet-note" datetime={props.post.published_at}>
-          {formatDate(props.post.published_at)}
+          {formatEntryTimestamp(props.post.published_at)}
         </time>
       </div>
       <p class="public-feed-body">{props.post.body}</p>

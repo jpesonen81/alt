@@ -3,6 +3,7 @@ import EntryImages from "./EntryImages";
 import AuthorAction from "./AuthorAction";
 import { ApiError } from "./lib/api";
 import type { ApiClient, PublicPost } from "./lib/api";
+import { formatEntryTimestamp } from "./lib/timestamp";
 
 type Props = {
   api: ApiClient;
@@ -11,11 +12,6 @@ type Props = {
 };
 
 const DEFAULT_TITLE = "munjuttu — your private diary";
-
-function formatDate(value: string): string {
-  const date = new Date(value);
-  return Number.isNaN(date.getTime()) ? value : date.toLocaleDateString();
-}
 
 function isNotFound(error: unknown): boolean {
   return error instanceof ApiError && error.code === "not_found";
@@ -105,7 +101,7 @@ export default function PublicPostView(props: Props) {
             <div class="public-body">
               <h1 id="post-title">{item().title}</h1>
               <p class="intro public-meta">
-                <time datetime={item().published_at}>{formatDate(item().published_at)}</time>
+                <time datetime={item().published_at}>{formatEntryTimestamp(item().published_at)}</time>
                 <Show when={item().authorUsername}>
                   {" · "}<AuthorAction username={item().authorUsername} prefix="" />
                 </Show>

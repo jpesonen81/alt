@@ -3,15 +3,11 @@ import EntryImages from "./EntryImages";
 import AuthorAction from "./AuthorAction";
 import { ApiError } from "./lib/api";
 import type { ApiClient, PublicPost } from "./lib/api";
+import { formatEntryTimestamp } from "./lib/timestamp";
 
 type Props = {
   api: ApiClient;
 };
-
-function formatDate(value: string): string {
-  const date = new Date(value);
-  return Number.isNaN(date.getTime()) ? value : date.toLocaleDateString();
-}
 
 function errorMessage(error: unknown): string {
   if (error instanceof ApiError) {
@@ -123,7 +119,7 @@ export default function PublicFeed(props: Props) {
                 <div class="entry-item-head">
                   <h3>{post.title}</h3>
                   <time class="quiet-note" datetime={post.published_at}>
-                    {formatDate(post.published_at)}
+                    {formatEntryTimestamp(post.published_at)}
                   </time>
                 </div>
                 <p class="public-feed-body">{post.body}</p>
