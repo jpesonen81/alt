@@ -1392,6 +1392,12 @@ a:hover {
   font-size: var(--font-size-0);
 }
 
+@media (max-width: 24rem) {
+  .chat-back-link {
+    display: none;
+  }
+}
+
 .chat-header .realtime-status {
   margin: 0;
   white-space: nowrap;

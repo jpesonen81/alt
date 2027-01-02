@@ -1,9 +1,9 @@
 import { Match, Show, Switch } from "solid-js";
 import EntryImages from "./EntryImages";
 import AuthorAction from "./AuthorAction";
+import Timestamp from "./Timestamp";
 import type { ApiClient, Entry, PublicPost } from "./lib/api";
 import type { FeedItem } from "./lib/feed";
-import { formatEntryTimestamp } from "./lib/timestamp";
 
 type Props = {
   id: string;
@@ -31,9 +31,7 @@ function EntryCard(props: {
     <>
       <div class="entry-item-head">
         <span class="entry-title">{props.entry.title}</span>
-        <time class="quiet-note" datetime={props.entry.created_at}>
-          {formatEntryTimestamp(props.entry.created_at)}
-        </time>
+        <Timestamp class="quiet-note" value={props.entry.created_at} />
       </div>
       <p class={props.entry.authorUsername ? "friend-entry-body" : "entry-preview"}>{props.entry.body}</p>
       <EntryImages
@@ -94,9 +92,7 @@ function PublicCard(props: { post: PublicPost; api: ApiClient }) {
     <>
       <div class="entry-item-head">
         <span class="entry-title">{props.post.title}</span>
-        <time class="quiet-note" datetime={props.post.published_at}>
-          {formatEntryTimestamp(props.post.published_at)}
-        </time>
+        <Timestamp class="quiet-note" value={props.post.published_at} />
       </div>
       <p class="public-feed-body">{props.post.body}</p>
       <EntryImages

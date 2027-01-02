@@ -10,6 +10,7 @@ export type RealtimeEvent = {
     entryId?: string;
     id?: string;
     action?: string;
+    scope?: "owner" | "friend";
   };
 };
 

@@ -89,6 +89,8 @@ export async function listIncomingFriendGrantees(
     .select({
       principalId: relationships.toPrincipalId,
       clerkSubject: identities.subject,
+      kind: principals.kind,
+      expiresAt: principals.expiresAt,
     })
     .from(relationships)
     .innerJoin(principals, eq(relationships.toPrincipalId, principals.id))
@@ -105,7 +107,9 @@ export async function listIncomingFriendGrantees(
         eq(relationships.kind, "friend"),
       ),
     );
-  return rows.map((row) => row.clerkSubject ?? row.principalId);
+  return rows
+    .filter((row) => !isExpiredDisposable({ kind: row.kind, expiresAt: row.expiresAt }))
+    .map((row) => row.clerkSubject ?? row.principalId);
 }
 
 export async function findFriendPrincipalByUsername(

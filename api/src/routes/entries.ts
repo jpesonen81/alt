@@ -29,6 +29,7 @@ import { blobObjectKey, createBlobStore } from "../lib/blob";
 import { decodeEntryCursor, encodeEntryCursor, entryCursor } from "../lib/entryCursor";
 import { getEnv, type EnvBindings } from "../lib/env";
 import { AppError } from "../lib/errors";
+import { logApi } from "../lib/log";
 import {
   hashEntryCreateRequest,
   hashEntryIdempotencyKey,
@@ -189,31 +190,44 @@ async function publishEntryChange(
       ? entry.visibility === "public"
         ? [publicPostChangedEvent(entry.id, "unpublished")]
         : []
-      : entry.visibility === "public"
-        ? [publicPostChangedEvent(entry.id, action === "created" ? "published" : "updated")]
-        : [];
+      : previousVisibility !== undefined && previousVisibility !== "public" && entry.visibility === "public"
+        ? [publicPostChangedEvent(entry.id, "published")]
+        : previousVisibility === "public" && entry.visibility !== "public"
+          ? [publicPostChangedEvent(entry.id, "unpublished")]
+          : entry.visibility === "public"
+            ? [publicPostChangedEvent(entry.id, action === "created" ? "published" : "updated")]
+            : [];
 
   const events: ReturnType<typeof entryChangedEvent>[] = [
-    entryChangedEvent(ownerRealtimeId, entry.id, action),
+    entryChangedEvent(ownerRealtimeId, entry.id, action, "owner"),
   ];
 
   // Notify friends who can read this entry's non-public content.
   // Friends see non-public entries in their friend feed, so they need
   // ENTRY_CHANGED events when the entry is or was non-public.
+  // Fire-and-forget: do not block the write response on friend fanout.
   const isOrWasNonPublic =
     entry.visibility !== "public" ||
     (previousVisibility !== undefined && previousVisibility !== "public");
   if (isOrWasNonPublic) {
-    try {
-      const friendIds = await withDb(getEnv(env), (db) =>
-        listIncomingFriendGrantees(db, ownerPrincipalId),
-      );
-      for (const friendId of friendIds) {
-        events.push(entryChangedEvent(friendId, entry.id, action));
+    void (async () => {
+      try {
+        const friendIds = await withDb(getEnv(env), (db) =>
+          listIncomingFriendGrantees(db, ownerPrincipalId),
+        );
+        const friendEvents = friendIds.map((friendId) =>
+          entryChangedEvent(friendId, entry.id, action, "friend"),
+        );
+        if (friendEvents.length > 0) {
+          await publishRealtimeEvents(env, friendEvents);
+        }
+      } catch (error) {
+        logApi("warn", "friend_realtime_lookup_failed", {
+          entryId: entry.id,
+          errorName: error instanceof Error ? error.name : "Error",
+        });
       }
-    } catch {
-      // Best-effort: friend notification failure should not fail the write.
-    }
+    })();
   }
 
   await publishRealtimeEvents(env, [...events, ...publicEvents]);

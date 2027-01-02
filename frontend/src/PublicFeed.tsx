@@ -1,9 +1,9 @@
 import { For, Show, createEffect, createSignal } from "solid-js";
 import EntryImages from "./EntryImages";
 import AuthorAction from "./AuthorAction";
+import Timestamp from "./Timestamp";
 import { ApiError } from "./lib/api";
 import type { ApiClient, PublicPost } from "./lib/api";
-import { formatEntryTimestamp } from "./lib/timestamp";
 
 type Props = {
   api: ApiClient;
@@ -118,9 +118,7 @@ export default function PublicFeed(props: Props) {
               <article class="public-feed-card">
                 <div class="entry-item-head">
                   <h3>{post.title}</h3>
-                  <time class="quiet-note" datetime={post.published_at}>
-                    {formatEntryTimestamp(post.published_at)}
-                  </time>
+                  <Timestamp class="quiet-note" value={post.published_at} />
                 </div>
                 <p class="public-feed-body">{post.body}</p>
                 <EntryImages
