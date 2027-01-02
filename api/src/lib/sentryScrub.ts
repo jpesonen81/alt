@@ -1,6 +1,6 @@
 const FILTERED = "[Filtered]";
 const SENSITIVE_KEY =
-  /^(title|body|mood|authorization|cookie|cookies|token|password|secret|jwt|clerk.*|sql)$/i;
+  /^(title|body|mood|authorization|cookie|cookies|token|password|secret|jwt|clerk.*|sql|x-disposable-session|disposable.*)$/i;
 
 function scrubString(value: string): string {
   return value

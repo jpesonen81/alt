@@ -16,6 +16,7 @@ import type { AccountProfile, ApiClient, Entry, Visibility } from "./lib/api";
 import { createMockApiClient } from "./lib/mockApi";
 import {
   clearGuestSession,
+  clearGuestSessionIfMatch,
   guestSessionIdentity,
   loadGuestSession,
   saveGuestSession,
@@ -926,11 +927,22 @@ export default function App() {
     setLinkBusy(true);
     setLinkError(null);
     setLinkIdentityConflict(false);
+    let clerkToken: string;
     try {
-      const clerkToken = await instance.session?.getToken();
-      if (!clerkToken) {
-        throw new ApiError(401, "unauthorized", "Sign in to a linked account to continue.");
-      }
+      clerkToken = (await instance.session?.getToken()) ?? "";
+    } catch {
+      setLinkError("Could not acquire a Clerk session token. Please try again.");
+      accountLinkAttempt = null;
+      setLinkBusy(false);
+      return;
+    }
+    if (!clerkToken) {
+      setLinkError("Sign in to a linked account to continue.");
+      accountLinkAttempt = null;
+      setLinkBusy(false);
+      return;
+    }
+    try {
       const profile = await api().linkDisposableAccount(clerkToken, guest.token);
       if (
         guestSessionIdentity(guest) !== sessionIdentity() ||
@@ -940,7 +952,7 @@ export default function App() {
       }
 
       setLinkBusy(false);
-      clearGuestSession();
+      clearGuestSessionIfMatch(guest.token);
       setGuestSession(null);
       clearPendingAccountLink();
       setLinkIntentSessionId(null);
@@ -1202,15 +1214,6 @@ export default function App() {
     },
   );
 
-  createEffect(
-    () => [linkIntentSessionId(), guestSession(), clerkUser(), clerkLoading()] as const,
-    ([intentSessionId, guest, user, loading]) => {
-      if (intentSessionId && guest?.sessionId === intentSessionId && user && !loading) {
-        void attemptAccountLink();
-      }
-    },
-  );
-
   let previousRouteKind: Route["kind"] | null = null;
   createEffect(
     () => route().kind,
@@ -1267,7 +1270,7 @@ export default function App() {
         return;
       }
 
-      const nextMount = !linkOpen && currentRoute.kind === "sign-up" ? "sign-up" : "sign-in";
+      const nextMount = currentRoute.kind === "sign-up" ? "sign-up" : "sign-in";
       if (clerkMounted?.node === node && clerkMounted.kind === nextMount) return;
 
       unmountClerk();
@@ -1344,9 +1347,10 @@ export default function App() {
   );
 
   createEffect(
-    () => [signedIn(), route()] as const,
-    ([isSignedIn, currentRoute]) => {
+    () => [signedIn(), route(), linkingAccount()] as const,
+    ([isSignedIn, currentRoute, linkOpen]) => {
       if (!isSignedIn) return;
+      if (linkOpen) return;
       if (currentRoute.kind === "home") {
         applyLocation("/diary", { replace: true, scroll: false });
         return;
@@ -2053,6 +2057,38 @@ export default function App() {
               <p class="quiet-note">Choose an existing account or create one to continue.</p>
             </Show>
             <div ref={linkSignInMount} />
+            <Show when={clerkUser()}>
+              {(user) => {
+                const u = user();
+                return (
+                  <div class="link-confirm">
+                    <p class="quiet-note">
+                      Linking this diary to <strong>{displayName(u)}</strong>
+                      {u.primaryEmailAddress?.emailAddress
+                        ? ` (${u.primaryEmailAddress.emailAddress})`
+                        : ""}
+                      . This cannot be undone.
+                    </p>
+                    <button
+                      class="primary-button"
+                      type="button"
+                      disabled={linkBusy()}
+                      onClick={() => void attemptAccountLink()}
+                    >
+                      {linkBusy() ? "Linking…" : "Confirm link"}
+                    </button>
+                    <button
+                      class="link-button"
+                      type="button"
+                      disabled={linkBusy()}
+                      onClick={() => void tryAnotherLinkedAccount()}
+                    >
+                      Use a different account
+                    </button>
+                  </div>
+                );
+              }}
+            </Show>
             <button
               class="link-button gate-sign-out"
               type="button"

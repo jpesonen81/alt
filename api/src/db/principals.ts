@@ -475,7 +475,11 @@ export async function loginDisposableSession(
   }
   if (!passwordOk) return { ok: false };
 
-  const accountExpiresAt = (await touchDisposableExpiry(db, principal.id)) ?? nextAccountExpiry();
+  // Re-check that the principal is still a living disposable account.
+  // A concurrent link may have converted it to linked and revoked sessions
+  // after the password was verified above.
+  const accountExpiresAt = await touchDisposableExpiry(db, principal.id);
+  if (!accountExpiresAt) return { ok: false };
   const session = await insertSession(db, principal.id, STREET_SESSION_TTL_MS);
   return { ok: true, session, accountExpiresAt };
 }

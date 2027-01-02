@@ -62,3 +62,16 @@ export function clearGuestSession(): void {
     // Storage can be unavailable; in-memory sign-out still proceeds.
   }
 }
+
+export function clearGuestSessionIfMatch(token: string): void {
+  try {
+    const raw = window.localStorage.getItem(GUEST_SESSION_STORAGE_KEY);
+    if (!raw) return;
+    const parsed: unknown = JSON.parse(raw);
+    if (!isGuestSession(parsed)) return;
+    if (parsed.token !== token) return;
+    window.localStorage.removeItem(GUEST_SESSION_STORAGE_KEY);
+  } catch {
+    // Storage can be unavailable; in-memory sign-out still proceeds.
+  }
+}
