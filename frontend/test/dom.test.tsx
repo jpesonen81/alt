@@ -81,16 +81,11 @@ function renderDiaryFeed(
 }
 
 describe("DOM components in mock mode", () => {
-  it("renders public feed cards with author labels and real post links", async () => {
+  it("renders an opted-in public username and real post links", async () => {
     const api = createMockApiClient({ latencyMs: 0, seed: false, storageKey: "dom-public-feed" });
     api.reset();
     await api.registerDisposableSession("bob", "pw");
-    await api.createEntry({ title: "Hello", body: "World", visibility: "public" });
-    const listPublicPosts = api.listPublicPosts.bind(api);
-    api.listPublicPosts = async (options) => {
-      const page = await listPublicPosts(options);
-      return { ...page, items: page.items.map((post) => ({ ...post, author_label: "bob" })) };
-    };
+    await api.createEntry({ title: "Hello", body: "World", visibility: "public", showAuthor: true });
 
     const root = document.createElement("div");
     document.body.append(root);
@@ -107,7 +102,7 @@ describe("DOM components in mock mode", () => {
     const api = createMockApiClient({ latencyMs: 0, seed: false, storageKey: "dom-public-post" });
     api.reset();
     await api.registerDisposableSession("bob", "pw");
-    await api.createEntry({ title: "Shared", body: "Readable", visibility: "public" });
+    await api.createEntry({ title: "Shared", body: "Readable", visibility: "public", showAuthor: true });
     const post = (await api.listPublicPosts()).items[0]!;
 
     const [refreshKey, setRefreshKey] = createSignal(0);

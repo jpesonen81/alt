@@ -562,6 +562,36 @@ a:hover {
   font-weight: var(--font-weight-7);
 }
 
+.author-disclosure-option {
+  display: flex;
+  align-items: flex-start;
+  gap: var(--size-2);
+  padding: var(--size-2);
+  border: var(--border-size-1) solid var(--line);
+  border-radius: var(--radius-2);
+  background: var(--purple-soft);
+  color: var(--body-ink);
+  font-weight: var(--font-weight-7);
+}
+
+.author-disclosure-option input {
+  width: auto;
+  min-height: auto;
+  flex: none;
+  margin: var(--size-1) 0 0;
+}
+
+.author-disclosure-option span {
+  display: grid;
+  gap: var(--size-1);
+}
+
+.author-disclosure-option small {
+  color: var(--muted);
+  font-size: var(--font-size-0);
+  font-weight: var(--font-weight-4);
+}
+
 .composer-dialog {
   inset: 0;
   translate: none;
@@ -840,6 +870,60 @@ a:hover {
   align-items: center;
   flex-wrap: wrap;
   gap: var(--size-3);
+}
+
+.author-action {
+  position: relative;
+  display: inline-flex;
+  align-items: center;
+}
+
+.author-action-trigger {
+  padding: 0;
+  border: 0;
+  background: none;
+  color: var(--brown-dark);
+  cursor: pointer;
+  font: inherit;
+  font-weight: var(--font-weight-7);
+  text-align: left;
+  overflow-wrap: anywhere;
+}
+
+.author-action-trigger:focus-visible,
+.author-action-panel button:focus-visible {
+  outline: var(--border-size-2) solid var(--focus-ring);
+  outline-offset: var(--size-1);
+}
+
+.author-action-panel {
+  position: absolute;
+  z-index: var(--layer-important);
+  top: calc(100% + var(--size-2));
+  left: 0;
+  display: grid;
+  width: min(var(--size-content-2), calc(100vw - var(--size-4)));
+  gap: var(--size-2);
+  padding: var(--size-3);
+  border: var(--border-size-1) solid var(--line);
+  border-radius: var(--radius-2);
+  background: var(--paper);
+  box-shadow: var(--shadow-3);
+  color: var(--body-ink);
+  text-align: left;
+}
+
+.author-action-panel p {
+  margin: 0;
+}
+
+.author-action-panel .error-note {
+  margin: 0;
+  padding: var(--size-2);
+}
+
+.author-action-panel .compact-button {
+  white-space: normal;
 }
 
 .visibility-badge,
@@ -1444,6 +1528,12 @@ a:hover {
 }
 
 .chat-sender {
+  color: var(--brown-dark);
+  font-weight: var(--font-weight-7);
+}
+
+.chat-message-meta .author-action-trigger,
+.chat-message-meta .entry-author {
   color: var(--brown-dark);
   font-weight: var(--font-weight-7);
 }

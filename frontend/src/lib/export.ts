@@ -157,6 +157,7 @@ function exportEntry(entry: Entry) {
     body: entry.body,
     mood: entry.mood,
     visibility: entry.visibility,
+    show_author: entry.show_author ?? false,
     published_at: entry.published_at,
     created_at: entry.created_at,
     updated_at: entry.updated_at,

@@ -50,6 +50,7 @@ import FriendsDialog from "./FriendsDialog";
 import DiaryFeed from "./DiaryFeed";
 import PublicFeed from "./PublicFeed";
 import PublicPostView from "./PublicPostView";
+import { AuthorActionsProvider, type AuthorActions, type FriendshipStatus } from "./AuthorAction";
 
 type ClerkUser = {
   id: string;
@@ -78,7 +79,13 @@ type Route =
   | { kind: "post"; id: string };
 type Feed = "own" | "public";
 type LoginTab = "disposable" | "linked";
-type EntryForm = { title: string; body: string; mood: string; visibility: Visibility };
+type EntryForm = {
+  title: string;
+  body: string;
+  mood: string;
+  visibility: Visibility;
+  showAuthor: boolean;
+};
 
 const publishableKey = import.meta.env.VITE_CLERK_PUBLISHABLE_KEY?.trim();
 const apiBaseUrl = import.meta.env.VITE_API_BASE_URL?.trim();
@@ -135,6 +142,7 @@ function ImageFilePicker(props: { onFiles: (files: File[]) => void; disabled?: b
       </button>
     </div>
   );
+
 }
 
 function MenuIcon() {
@@ -375,6 +383,10 @@ function asApiError(value: unknown): ApiError | null {
     : new ApiError(0, "network_error", "Could not reach the API.");
 }
 
+function hasValidUsername(value: string | null | undefined): value is string {
+  return typeof value === "string" && isValidUsername(value);
+}
+
 function realtimeStatusLabel(status: RealtimeStatus): string {
   switch (status) {
     case "connected":
@@ -475,6 +487,53 @@ export default function App() {
     return demoSignedIn() ? "demo" : null;
   });
   const userName = createMemo(() => account()?.username || displayName(clerkUser()));
+  const [friendRelationships, setFriendRelationships] = createSignal<Awaited<ReturnType<ApiClient["listFriends"]>> | null>(null);
+  const [friendshipStatus, setFriendshipStatus] = createSignal<FriendshipStatus>("idle");
+  let friendshipRequest = 0;
+  const refreshFriendRelationships = async (): Promise<boolean> => {
+    const identity = sessionIdentity();
+    const client = api();
+    const username = account()?.username ?? guestSession()?.username;
+    if (!identity || !hasValidUsername(username)) {
+      setFriendRelationships(null);
+      setFriendshipStatus("idle");
+      return false;
+    }
+    const requestId = ++friendshipRequest;
+    setFriendshipStatus("loading");
+    try {
+      const result = await client.listFriends();
+      if (requestId !== friendshipRequest || identity !== sessionIdentity() || client !== api()) return false;
+      setFriendRelationships(result);
+      setFriendshipStatus("ready");
+      return true;
+    } catch {
+      if (requestId === friendshipRequest && identity === sessionIdentity() && client === api()) {
+        setFriendRelationships(null);
+        setFriendshipStatus("error");
+      }
+      return false;
+    }
+  };
+  const performFriendChange = async (
+    operation: "grantFriend" | "revokeFriend",
+    username: string,
+  ): Promise<boolean> => {
+    const identity = sessionIdentity();
+    if (!identity || !hasValidUsername(account()?.username ?? guestSession()?.username)) return false;
+    await api()[operation](username);
+    if (identity !== sessionIdentity()) return false;
+    return refreshFriendRelationships();
+  };
+  const authorActions: AuthorActions = {
+    currentUsername: () => account()?.username ?? guestSession()?.username ?? null,
+    canManage: () => Boolean(signedIn() && hasValidUsername(account()?.username ?? guestSession()?.username)),
+    relationships: friendRelationships,
+    relationshipStatus: friendshipStatus,
+    refresh: refreshFriendRelationships,
+    grant: (username) => performFriendChange("grantFriend", username),
+    revoke: (username) => performFriendChange("revokeFriend", username),
+  };
   const diaryUnlocked = createMemo(() => {
     if (!useRealApi) return true;
     if (sessionIdentity() === "demo") return true;
@@ -654,12 +713,14 @@ export default function App() {
     body: "",
     mood: "",
     visibility: "private",
+    showAuthor: false,
   });
   const [editEntry, setEditEntry] = createStore<EntryForm>({
     title: "",
     body: "",
     mood: "",
     visibility: "private",
+    showAuthor: false,
   });
   const [newImages, setNewImages] = createSignal<File[]>([]);
   const [editImages, setEditImages] = createSignal<File[]>([]);
@@ -689,8 +750,8 @@ export default function App() {
   const resetDiaryDrafts = () => {
     setEditingId(null);
     setEditingEntrySnapshot(null);
-    setNewEntry(() => ({ title: "", body: "", mood: "", visibility: "private" }));
-    setEditEntry(() => ({ title: "", body: "", mood: "", visibility: "private" }));
+    setNewEntry(() => ({ title: "", body: "", mood: "", visibility: "private", showAuthor: false }));
+    setEditEntry(() => ({ title: "", body: "", mood: "", visibility: "private", showAuthor: false }));
     setNewImages([]);
     setEditImages([]);
     setRemovedAttachmentIds([]);
@@ -921,6 +982,16 @@ export default function App() {
       resetDiaryDrafts();
       if (!identity) return;
       void loadEntries(client);
+    },
+  );
+
+  createEffect(
+    () => [sessionIdentity(), account()?.username ?? guestSession()?.username ?? null, api()] as const,
+    ([identity, username]) => {
+      friendshipRequest += 1;
+      setFriendRelationships(null);
+      setFriendshipStatus("idle");
+      if (identity && hasValidUsername(username)) void refreshFriendRelationships();
     },
   );
 
@@ -1195,6 +1266,7 @@ export default function App() {
       body: newEntry.body.trim(),
       mood: newEntry.mood.trim() || null,
       visibility: newEntry.visibility,
+      showAuthor: newEntry.visibility === "public" && newEntry.showAuthor,
     };
     const idempotencyKey = composerCreateIdempotencyKey(
       createIdempotencyKeys,
@@ -1244,7 +1316,7 @@ export default function App() {
       setSaving(false);
       createIdempotencyKeys.clear();
       setPendingCreateId(null);
-      setNewEntry(() => ({ title: "", body: "", mood: "", visibility: "private" }));
+      setNewEntry(() => ({ title: "", body: "", mood: "", visibility: "private", showAuthor: false }));
       setNewImages([]);
       setComposerOpen(false);
       setSaveNote(visibility === "public" ? "Public entry saved." : "Entry saved.");
@@ -1286,7 +1358,7 @@ export default function App() {
       }
       createIdempotencyKeys.clear();
       setPendingCreateId(null);
-      setNewEntry(() => ({ title: "", body: "", mood: "", visibility: "private" }));
+      setNewEntry(() => ({ title: "", body: "", mood: "", visibility: "private", showAuthor: false }));
       setNewImages([]);
       setImageNotice(null);
       setComposerOpen(false);
@@ -1305,6 +1377,8 @@ export default function App() {
       newEntry.title ||
       newEntry.body ||
       newEntry.mood ||
+      newEntry.visibility !== "private" ||
+      newEntry.showAuthor ||
       newImages().length > 0,
     );
 
@@ -1318,7 +1392,7 @@ export default function App() {
     if (!window.confirm("Discard this draft?")) return;
     saveRequest += 1;
     createIdempotencyKeys.clear();
-    setNewEntry(() => ({ title: "", body: "", mood: "", visibility: "private" }));
+    setNewEntry(() => ({ title: "", body: "", mood: "", visibility: "private", showAuthor: false }));
     setNewImages([]);
     setImageNotice(null);
     setSaveError(null);
@@ -1335,6 +1409,7 @@ export default function App() {
       body: entry.body,
       mood: entry.mood ?? "",
       visibility: entry.visibility,
+      showAuthor: entry.show_author ?? false,
     }));
     setEditImages([]);
     setRemovedAttachmentIds([]);
@@ -1362,6 +1437,7 @@ export default function App() {
       editEntry.body !== entry.body ||
       editEntry.mood !== (entry.mood ?? "") ||
       editEntry.visibility !== entry.visibility ||
+      editEntry.showAuthor !== (entry.show_author ?? false) ||
       editImages().length > 0 ||
       removedAttachmentIds().length > 0
     );
@@ -1395,6 +1471,7 @@ export default function App() {
       createIdempotencyKeys.clear();
       setNewEntry((draft) => {
         draft.visibility = "private";
+        draft.showAuthor = false;
       });
     }
     setComposerOpen(true);
@@ -1419,6 +1496,7 @@ export default function App() {
       body: editEntry.body.trim(),
       mood: editEntry.mood.trim() || null,
       visibility: editEntry.visibility,
+      showAuthor: editEntry.visibility === "public" && editEntry.showAuthor,
     };
     setSaving(true);
     setSaveError(null);
@@ -1691,13 +1769,16 @@ export default function App() {
   };
 
   return (
+    <AuthorActionsProvider value={authorActions}>
     <>
       <CredentialsDialog credentials={revealedCreds()} onClose={() => setRevealedCreds(null)} />
       <FriendsDialog
         api={api()}
         open={friendsOpen()}
         onClose={() => setFriendsOpen(false)}
-        onChanged={() => loadEntries()}
+        onChanged={async () => {
+          await Promise.all([loadEntries(), refreshFriendRelationships()]);
+        }}
       />
       <Show when={route().kind === "chat" && signedIn() && !accountGate()}>
         <main class="page-shell">
@@ -2295,8 +2376,27 @@ export default function App() {
                         labelledBy="entry-visibility-label"
                         value={newEntry.visibility}
                         disabled={saving()}
-                        onChange={(value) => setNewEntry((draft) => { draft.visibility = value; })}
+                        onChange={(value) => setNewEntry((draft) => {
+                          draft.visibility = value;
+                          if (value !== "public") draft.showAuthor = false;
+                        })}
                       />
+                      <Show when={newEntry.visibility === "public"}>
+                        <label class="author-disclosure-option">
+                          <input
+                            type="checkbox"
+                            checked={newEntry.showAuthor}
+                            disabled={saving() || !hasValidUsername(account()?.username ?? guestSession()?.username)}
+                            onChange={(event) =>
+                              setNewEntry((draft) => { draft.showAuthor = event.currentTarget.checked; })
+                            }
+                          />
+                          <span>
+                            Show my username on this public post
+                            <small>Your name stays hidden unless you opt in. You need a claimed username.</small>
+                          </span>
+                        </label>
+                      </Show>
                       <ImageFilePicker
                         disabled={saving() || newImages().length >= MAX_IMAGES_PER_ENTRY}
                         onFiles={(picked) => {
@@ -2399,8 +2499,27 @@ export default function App() {
                         labelledBy={`edit-visibility-label-${entry().id}`}
                         value={editEntry.visibility}
                         disabled={saving()}
-                        onChange={(value) => setEditEntry((draft) => { draft.visibility = value; })}
+                        onChange={(value) => setEditEntry((draft) => {
+                          draft.visibility = value;
+                          if (value !== "public") draft.showAuthor = false;
+                        })}
                       />
+                      <Show when={editEntry.visibility === "public"}>
+                        <label class="author-disclosure-option">
+                          <input
+                            type="checkbox"
+                            checked={editEntry.showAuthor}
+                            disabled={saving() || !hasValidUsername(account()?.username ?? guestSession()?.username)}
+                            onChange={(event) =>
+                              setEditEntry((draft) => { draft.showAuthor = event.currentTarget.checked; })
+                            }
+                          />
+                          <span>
+                            Show my username on this public post
+                            <small>Your name stays hidden unless you opt in. You need a claimed username.</small>
+                          </span>
+                        </label>
+                      </Show>
                       <Show when={entry().attachments.length > 0}>
                         <ul class="pending-images">
                           <For each={entry().attachments.filter((item) => !removedAttachmentIds().includes(item.id))}>
@@ -2508,5 +2627,6 @@ export default function App() {
     </Show>
       </Show>
     </>
+    </AuthorActionsProvider>
   );
 }

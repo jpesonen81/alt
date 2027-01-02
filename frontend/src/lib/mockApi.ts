@@ -151,6 +151,7 @@ function normalizeEntry(raw: unknown): Entry | null {
     body: item.body,
     mood: typeof item.mood === "string" ? item.mood : null,
     visibility,
+    show_author: item.show_author === true,
     published_at: visibility === "public"
       ? (typeof item.published_at === "string" ? item.published_at : item.updated_at)
       : null,
@@ -187,7 +188,7 @@ function sortEntries(entries: Entry[]): Entry[] {
   );
 }
 
-function toPublicPost(entry: Entry): PublicPost {
+function toPublicPost(entry: Entry, username: string | null): PublicPost {
   // Explicit allowlist: never expose private fields, timestamps other than
   // published_at, owner IDs, or storage keys.
   return {
@@ -197,6 +198,7 @@ function toPublicPost(entry: Entry): PublicPost {
     mood: entry.mood,
     published_at: entry.published_at ?? entry.updated_at,
     attachments: entry.attachments.map((item) => ({ id: item.id })),
+    ...(entry.show_author && username ? { authorUsername: username } : {}),
   };
 }
 
@@ -270,11 +272,18 @@ async function clearImages(): Promise<void> {
   db.close();
 }
 
-function withVisibility(entry: Entry, visibility: Visibility | undefined): Pick<Entry, "visibility" | "published_at"> {
+function withVisibility(
+  entry: Entry,
+  visibility: Visibility | undefined,
+): Pick<Entry, "visibility" | "published_at" | "show_author"> {
   if (visibility === "public") {
-    return { visibility: "public", published_at: entry.published_at ?? nowIso() };
+    return {
+      visibility: "public",
+      published_at: entry.published_at ?? nowIso(),
+      show_author: entry.show_author ?? false,
+    };
   }
-  return { visibility: "private", published_at: null };
+  return { visibility: "private", published_at: null, show_author: false };
 }
 
 
@@ -724,7 +733,7 @@ export function createMockApiClient(options: MockApiOptions = {}): MockApiClient
           (b.published_at ?? b.updated_at).localeCompare(a.published_at ?? a.updated_at) ||
           b.id.localeCompare(a.id),
         )
-        .map(toPublicPost);
+        .map((entry) => toPublicPost(entry, mockAccount.username));
       const offset = listOptions.cursor ? Number.parseInt(listOptions.cursor, 10) : 0;
       const start = Number.isFinite(offset) && offset > 0 ? offset : 0;
       const limit = listOptions.limit && listOptions.limit > 0 ? listOptions.limit : 20;
@@ -744,7 +753,7 @@ export function createMockApiClient(options: MockApiOptions = {}): MockApiClient
       if (!entry || entry.visibility !== "public") {
         throw new ApiError(404, "not_found", "Post not found.");
       }
-      return toPublicPost(entry);
+      return toPublicPost(entry, mockAccount.username);
     },
 
     createEntry: async (input: CreateEntryInput, idempotencyKey?: string) => {
@@ -755,6 +764,12 @@ export function createMockApiClient(options: MockApiOptions = {}): MockApiClient
       }
       validateText(input.title, "title");
       validateText(input.body, "body");
+      if (input.showAuthor && input.visibility !== "public") {
+        throw new ApiError(400, "validation_error", "Only public entries can show an author.");
+      }
+      if (input.showAuthor && !mockAccount.username) {
+        throw new ApiError(400, "validation_error", "Claim a username before showing it on a public entry.");
+      }
 
       if (idempotencyKey) {
         const existing = idempotency.get(idempotencyKey);
@@ -768,12 +783,17 @@ export function createMockApiClient(options: MockApiOptions = {}): MockApiClient
         body: input.body.trim(),
         mood: input.mood?.trim() || null,
         visibility: "private",
+        show_author: false,
         published_at: null,
         created_at: timestamp,
         updated_at: timestamp,
         attachments: [],
       };
-      const entry: Entry = { ...base, ...withVisibility(base, input.visibility) };
+      const entry: Entry = {
+        ...base,
+        ...withVisibility(base, input.visibility),
+        show_author: input.showAuthor === true,
+      };
       entries = [entry, ...entries];
       save();
       if (idempotencyKey) idempotency.set(idempotencyKey, entry);
@@ -804,6 +824,15 @@ export function createMockApiClient(options: MockApiOptions = {}): MockApiClient
       }
       if (patch.visibility !== undefined) {
         Object.assign(next, withVisibility(next, patch.visibility));
+      }
+      if (patch.showAuthor !== undefined) {
+        if (patch.showAuthor && next.visibility !== "public") {
+          throw new ApiError(400, "validation_error", "Only public entries can show an author.");
+        }
+        if (patch.showAuthor && !mockAccount.username) {
+          throw new ApiError(400, "validation_error", "Claim a username before showing it on a public entry.");
+        }
+        next.show_author = patch.showAuthor;
       }
       next.updated_at = nowIso();
       entries = entries.map((item) => (item.id === id ? next : item));

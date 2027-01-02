@@ -1,5 +1,6 @@
 import { Show, createEffect, createSignal, onSettled } from "solid-js";
 import EntryImages from "./EntryImages";
+import AuthorAction from "./AuthorAction";
 import { ApiError } from "./lib/api";
 import type { ApiClient, PublicPost } from "./lib/api";
 
@@ -105,8 +106,8 @@ export default function PublicPostView(props: Props) {
               <h1 id="post-title">{item().title}</h1>
               <p class="intro public-meta">
                 <time datetime={item().published_at}>{formatDate(item().published_at)}</time>
-                <Show when={item().author_label}>
-                  {" · "}{item().author_label}
+                <Show when={item().authorUsername}>
+                  {" · "}<AuthorAction username={item().authorUsername} prefix="" />
                 </Show>
               </p>
               <p class="public-text">{item().body}</p>
