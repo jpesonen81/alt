@@ -611,6 +611,11 @@ export function createMockApiClient(options: MockApiOptions = {}): MockApiClient
       return mockAccount;
     },
 
+    linkDisposableAccount: async () => {
+      await wait();
+      throw new ApiError(501, "not_implemented", "Account linking requires the Worker API.");
+    },
+
     revokeCurrentSession: async () => {
       await wait();
     },

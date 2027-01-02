@@ -89,6 +89,11 @@ export type ClaimUsernameResult = {
   burned?: BurnedPrincipal;
 };
 
+export type LinkDisposableAccountResult =
+  | { result: "linked" | "already_linked"; principal: Principal }
+  | { result: "expired"; burned?: BurnedPrincipal }
+  | { result: "invalid_session" | "identity_in_use" | "not_disposable" };
+
 function isLinkedKind(kind: string): boolean {
   return kind === PRINCIPAL_KIND_LINKED || kind === "clerk";
 }
@@ -189,6 +194,97 @@ export async function ensureClerkPrincipal(
     throw new Error("Failed to create a linked principal.");
   }
   return created.principal;
+}
+
+export async function linkDisposableAccountToClerk(
+  db: EntryDatabase,
+  tokenHash: string,
+  clerkUserId: string,
+): Promise<LinkDisposableAccountResult> {
+  const now = isoTimestamp();
+  try {
+    return await db.transaction(async (tx) => {
+      const [sessionRecord] = await tx
+        .select({ session: sessions, principal: principals })
+        .from(sessions)
+        .innerJoin(principals, eq(sessions.principalId, principals.id))
+        .where(eq(sessions.tokenHash, tokenHash))
+        .limit(1);
+      if (!sessionRecord) return { result: "invalid_session" as const };
+
+      const { session, principal } = sessionRecord;
+      const [existingIdentity] = await tx
+        .select({ principalId: identities.principalId })
+        .from(identities)
+        .where(
+          and(
+            eq(identities.provider, CLERK_IDENTITY_PROVIDER),
+            eq(identities.subject, clerkUserId),
+          ),
+        )
+        .limit(1);
+      if (
+        existingIdentity?.principalId === principal.id &&
+        isLinkedKind(principal.kind) &&
+        principal.expiresAt === null
+      ) {
+        return { result: "already_linked" as const, principal };
+      }
+
+      if (isExpiredDisposable(principal, now)) {
+        return {
+          result: "expired" as const,
+          burned: await burnPrincipalRows(tx, principal.id, now),
+        };
+      }
+      if (session.revokedAt || session.expiresAt <= now) {
+        return { result: "invalid_session" as const };
+      }
+      if (isLinkedKind(principal.kind)) {
+        return { result: "not_disposable" as const };
+      }
+      if (existingIdentity) return { result: "identity_in_use" as const };
+
+      const [linkedPrincipal] = await tx
+        .update(principals)
+        .set({ kind: PRINCIPAL_KIND_LINKED, expiresAt: null })
+        .where(
+          and(
+            eq(principals.id, principal.id),
+            notInArray(principals.kind, [...LINKED_KINDS]),
+            or(isNull(principals.expiresAt), gt(principals.expiresAt, now)),
+          ),
+        )
+        .returning();
+      if (!linkedPrincipal) return { result: "expired" as const };
+
+      await tx.insert(identities).values({
+        id: createIdentityId(),
+        principalId: principal.id,
+        provider: CLERK_IDENTITY_PROVIDER,
+        subject: clerkUserId,
+        createdAt: now,
+      });
+      await tx
+        .delete(identities)
+        .where(
+          and(
+            eq(identities.principalId, principal.id),
+            eq(identities.provider, PASSWORD_IDENTITY_PROVIDER),
+          ),
+        );
+      await tx.delete(passwordCredentials).where(eq(passwordCredentials.principalId, principal.id));
+      await tx
+        .update(sessions)
+        .set({ revokedAt: now })
+        .where(and(eq(sessions.principalId, principal.id), isNull(sessions.revokedAt)));
+
+      return { result: "linked" as const, principal: linkedPrincipal };
+    });
+  } catch (error) {
+    if (isUniqueConstraintError(error)) return { result: "identity_in_use" };
+    throw error;
+  }
 }
 
 async function findPrincipalByUsername(
@@ -379,7 +475,11 @@ export async function loginDisposableSession(
   }
   if (!passwordOk) return { ok: false };
 
-  const accountExpiresAt = (await touchDisposableExpiry(db, principal.id)) ?? nextAccountExpiry();
+  // Re-check that the principal is still a living disposable account.
+  // A concurrent link may have converted it to linked and revoked sessions
+  // after the password was verified above.
+  const accountExpiresAt = await touchDisposableExpiry(db, principal.id);
+  if (!accountExpiresAt) return { ok: false };
   const session = await insertSession(db, principal.id, STREET_SESSION_TTL_MS);
   return { ok: true, session, accountExpiresAt };
 }

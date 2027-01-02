@@ -105,11 +105,11 @@ Unique `username` on `principals` (not a names table), password hash table, `kin
 
 **Gate:** a street user with posts and a WebP can download them and open the files offline.
 
-### D. Link and die
+### D. Link and die (linking implemented)
 
-Street → GitHub/GitLab upgrades the **same** owner (clock stops, name stays). That link-in-time path is not implemented yet. **Delete on mention is live:** any lookup of an expired disposable owner 401s/404s (never “expired”) and burns everything under that name. Turso first, Blob after the response. Minting or claiming the same username burns the corpse then creates. Same `burnPrincipal` as account delete. Optional rare vacuum later for never-mentioned Blob; not required for v1. No Cloudflare cron. Export is implemented and remains mandatory when account linking or deletion changes.
+Street → GitHub/GitLab upgrades the **same** owner through `POST /api/me/link`: the verified Clerk identity is added to the existing principal, its username and diary data stay, the seven-day expiry stops, password credentials are removed, and every disposable session is revoked. The request proves both the Clerk session and current disposable session. If the Clerk identity already belongs to another owner, linking is refused; diaries are never merged. **Delete on mention is live:** any lookup of an expired disposable owner 401s/404s (never “expired”) and burns everything under that name. Turso first, Blob after the response. Minting or claiming the same username burns the corpse then creates. Same `burnPrincipal` as account delete. Optional rare vacuum later for never-mentioned Blob; not required for v1. No Cloudflare cron. Export is implemented and remains mandatory when account linking or deletion changes.
 
-**Gate:** link-in-time keeps posts; miss the week and the name is free; their remarks on other diaries are gone; public URLs 404.
+**Gate:** tests confirm the same owner keeps posts, attachments, and grants; linking stops expiry and invalidates disposable sessions; an identity already linked elsewhere never merges; miss the week and the name is free; their remarks on other diaries are gone; public URLs 404.
 
 ### E. Street sockets
 

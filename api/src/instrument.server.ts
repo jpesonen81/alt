@@ -15,7 +15,7 @@ export default defineCloudflareOptions((env: EnvBindings) => {
       cookies: false,
       httpBodies: [],
       urlQueryParams: { deny: ["token"] },
-      httpHeaders: { deny: ["authorization", "cookie", "Authorization", "Cookie"] },
+      httpHeaders: { deny: ["authorization", "cookie", "Authorization", "Cookie", "x-disposable-session", "X-Disposable-Session"] },
     },
     initialScope: {
       tags: { service: "api" },

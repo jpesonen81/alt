@@ -3,7 +3,8 @@ import type { EnvBindings } from "../lib/env";
 import { getEnv, isOriginAllowed, parseAllowedOrigins } from "../lib/env";
 
 const ALLOW_METHODS = "GET,POST,PUT,PATCH,DELETE,OPTIONS";
-const ALLOW_HEADERS = "Authorization,Content-Type,Idempotency-Key,X-Request-Id,sentry-trace,baggage";
+const ALLOW_HEADERS =
+  "Authorization,Content-Type,Idempotency-Key,X-Disposable-Session,X-Request-Id,sentry-trace,baggage";
 
 function applyCorsHeaders(
   set: (name: string, value: string) => void,

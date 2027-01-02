@@ -33,6 +33,7 @@ app.get("/", (c) => {
       "/api/sessions/disposable",
       "/api/sessions/disposable/register",
       "/api/me",
+      "/api/me/link",
       "/api/export",
       "/api/friends (auth required)",
       "/api/friends/feed (auth required)",
@@ -66,11 +67,20 @@ function isUnauthenticatedSessionCreate(method: string, pathname: string): boole
   );
 }
 
+function isDisposableAccountLink(method: string, pathname: string): boolean {
+  return method === "POST" && pathname === "/api/me/link";
+}
+
 // Public post reads and disposable session creation skip auth.
+// Account linking verifies both a Clerk token and a disposable session itself.
 // Every other /api/* route still requires a verified Clerk or Worker session.
 app.use("/api/*", async (c, next) => {
   const pathname = new URL(c.req.url).pathname;
-  if (isPublicPostRead(c.req.method, pathname) || isUnauthenticatedSessionCreate(c.req.method, pathname)) {
+  if (
+    isPublicPostRead(c.req.method, pathname) ||
+    isUnauthenticatedSessionCreate(c.req.method, pathname) ||
+    isDisposableAccountLink(c.req.method, pathname)
+  ) {
     await next();
     return;
   }
