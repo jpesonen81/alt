@@ -2,7 +2,6 @@ import { Bucket, BlobError } from "@upstash/blob";
 import { MAX_ATTACHMENT_BYTES, WEBP_MEDIA_TYPE } from "./attachmentLimits";
 import type { AppEnv } from "./env";
 import { AppError } from "./errors";
-import { logApi } from "./log";
 import { traceDependency } from "./trace";
 
 export type StoredBlob = {
@@ -57,31 +56,6 @@ function memoryBlobStore(): BlobStore {
       for (const path of paths) testObjects.delete(path);
     },
   };
-}
-
-const BLOB_READINESS_TIMEOUT_MS = 5_000;
-
-export async function checkBlobConnection(env: AppEnv, requestId?: string): Promise<boolean> {
-  if (!env.UPSTASH_BLOB_TOKEN) return false;
-  if (env.APP_ENV === "test") return true;
-
-  try {
-    const bucket = new Bucket({ token: env.UPSTASH_BLOB_TOKEN });
-    await Promise.race([
-      traceDependency("blob.list", "file", () => bucket.list({ limit: 1 })),
-      new Promise((_, reject) => {
-        setTimeout(() => reject(new Error("blob_readiness_timeout")), BLOB_READINESS_TIMEOUT_MS);
-      }),
-    ]);
-    return true;
-  } catch (error) {
-    logApi("warn", "blob_readiness_failed", {
-      ...(requestId ? { requestId } : {}),
-      errorName: error instanceof Error ? error.name : "Error",
-      ...(BlobError.is(error) ? { errorCode: error.code } : {}),
-    });
-    return false;
-  }
 }
 
 function upstashBlobStore(token: string): BlobStore {
