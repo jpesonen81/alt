@@ -36,6 +36,7 @@ type EntryResponse = {
   body: string;
   mood: string | null;
   visibility: string;
+  showAuthor?: boolean;
   publishedAt: string | null;
   createdAt: string;
   updatedAt: string;
@@ -48,6 +49,7 @@ type PublicPostResponse = {
   mood: string | null;
   publishedAt: string;
   attachments: { id: string }[];
+  authorUsername?: string;
 };
 
 type ErrorResponse = { error: { code: string; message: string } };
@@ -386,6 +388,57 @@ describe("entries routes", () => {
 
     const missing = await app.request(`http://localhost/api/posts/${created.id}`, {}, ENV);
     expect(missing.status).toBe(404);
+  });
+
+  it("discloses only an explicitly opted-in public author and clears opt-in when privatized", async () => {
+    const unclaimed = await apiRequest("POST", "/api/entries", "user_1", {
+      title: "Hidden author",
+      body: "Still public",
+      visibility: "public",
+      showAuthor: true,
+    });
+    expect(unclaimed.status).toBe(400);
+
+    const claim = await apiRequest("PUT", "/api/me/username", "user_1", { username: "alice" });
+    expect(claim.status).toBe(200);
+    const createdResponse = await apiRequest("POST", "/api/entries", "user_1", {
+      title: "Named author",
+      body: "Shared by choice",
+      visibility: "public",
+      showAuthor: true,
+    });
+    expect(createdResponse.status).toBe(201);
+    const created = (await createdResponse.json()) as EntryResponse;
+    expect(created.showAuthor).toBe(true);
+
+    const publicResponse = await app.request(`http://localhost/api/posts/${created.id}`, {}, ENV);
+    expect(publicResponse.status).toBe(200);
+    const publicPost = (await publicResponse.json()) as PublicPostResponse;
+    expect(publicPost.authorUsername).toBe("alice");
+    expect(publicPost).not.toHaveProperty("ownerPrincipalId");
+    expect(publicPost).not.toHaveProperty("clerkUserId");
+    const collectionResponse = await app.request("http://localhost/api/posts", {}, ENV);
+    const collection = (await collectionResponse.json()) as { items: PublicPostResponse[] };
+    expect(collection.items).toContainEqual(expect.objectContaining({
+      id: created.id,
+      authorUsername: "alice",
+    }));
+
+    const unpublished = await apiRequest("PATCH", `/api/entries/${created.id}`, "user_1", {
+      visibility: "private",
+    });
+    expect(unpublished.status).toBe(200);
+    expect((await unpublished.json() as EntryResponse).showAuthor).toBe(false);
+  });
+
+  it("rejects author disclosure on private entries", async () => {
+    const response = await apiRequest("POST", "/api/entries", "user_1", {
+      title: "Private",
+      body: "Not disclosed",
+      showAuthor: true,
+    });
+    expect(response.status).toBe(400);
+    expect(((await response.json()) as ErrorResponse).error.code).toBe("validation_error");
   });
 
   it("rejects invalid visibility values", async () => {

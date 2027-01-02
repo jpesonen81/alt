@@ -71,6 +71,7 @@ export const entries = sqliteTable(
     body: text("body").notNull(),
     mood: text("mood"),
     visibility: text("visibility").notNull().default("private"),
+    showAuthor: integer("show_author", { mode: "boolean" }).notNull().default(false),
     publishedAt: text("published_at"),
     createdAt: text("created_at").notNull(),
     updatedAt: text("updated_at").notNull(),

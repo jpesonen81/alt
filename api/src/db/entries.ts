@@ -19,16 +19,20 @@ export type CreateEntryInput = Pick<
   Partial<
     Pick<
       NewEntry,
-      "visibility" | "publishedAt" | "idempotencyKeyHash" | "idempotencyRequestHash"
+      "visibility" | "showAuthor" | "publishedAt" | "idempotencyKeyHash" | "idempotencyRequestHash"
     >
   >;
-export type EntryPatch = Partial<Pick<Entry, "title" | "body" | "mood" | "visibility" | "publishedAt">> &
+export type EntryPatch = Partial<
+  Pick<Entry, "title" | "body" | "mood" | "visibility" | "showAuthor" | "publishedAt">
+> &
   Pick<Entry, "updatedAt">;
 
 export type PublicPostRecord = Pick<
   Entry,
-  "id" | "title" | "body" | "mood" | "publishedAt" | "updatedAt" | "ownerPrincipalId"
->;
+  "id" | "title" | "body" | "mood" | "publishedAt" | "updatedAt" | "ownerPrincipalId" | "showAuthor"
+> & {
+  authorUsername: string | null;
+};
 
 export type PublicPostListRow = PublicPostRecord & {
   ownerKind: string | null;
@@ -162,6 +166,7 @@ export async function updateEntryForUser(
   if (values.body !== undefined) patch.body = values.body;
   if (values.mood !== undefined) patch.mood = values.mood;
   if (values.visibility !== undefined) patch.visibility = values.visibility;
+  if (values.showAuthor !== undefined) patch.showAuthor = values.showAuthor;
   if (values.publishedAt !== undefined) patch.publishedAt = values.publishedAt;
 
   const [entry] = await db
@@ -211,6 +216,8 @@ const publicPostColumns = {
   publishedAt: entries.publishedAt,
   updatedAt: entries.updatedAt,
   ownerPrincipalId: entries.ownerPrincipalId,
+  showAuthor: entries.showAuthor,
+  authorUsername: principals.username,
 };
 
 const publicPostListColumns = {
@@ -230,6 +237,7 @@ export async function getPublicPost(
   const [post] = await db
     .select(publicPostColumns)
     .from(entries)
+    .leftJoin(principals, eq(entries.ownerPrincipalId, principals.id))
     .where(and(eq(entries.id, id), eq(entries.visibility, "public")))
     .limit(1);
   return post;

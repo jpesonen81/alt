@@ -19,6 +19,7 @@ export type ExportEntry = {
   body: string;
   mood: string | null;
   visibility: string;
+  show_author: boolean;
   published_at: string | null;
   created_at: string;
   updated_at: string;
@@ -40,6 +41,7 @@ export function projectExportEntry(entry: Entry, items: Attachment[]): ExportEnt
     body: entry.body,
     mood: entry.mood,
     visibility: entry.visibility,
+    show_author: entry.showAuthor,
     published_at: entry.publishedAt,
     created_at: entry.createdAt,
     updated_at: entry.updatedAt,

@@ -84,6 +84,7 @@ function toEntryJson(entry: Entry, items: Attachment[], clerkUserId?: string) {
     body: entry.body,
     mood: entry.mood,
     visibility: entry.visibility,
+    showAuthor: entry.showAuthor,
     publishedAt: entry.publishedAt,
     createdAt: entry.createdAt,
     updatedAt: entry.updatedAt,
@@ -145,10 +146,19 @@ function realtimeOwnerId(clerkUserId: string | undefined, principalId: string): 
 async function requireExistingPrincipal(
   db: Pick<EntryDatabase, "select">,
   principalId: string,
-): Promise<void> {
+): Promise<NonNullable<Awaited<ReturnType<typeof getPrincipal>>>> {
   const principal = await getPrincipal(db, principalId);
   if (!principal) {
     throw new AppError(401, "unauthorized", "Invalid or expired authentication token.");
+  }
+  return principal;
+}
+
+function assertAuthorCanBeShown(username: string | null | undefined): void {
+  if (!username) {
+    throw new AppError(400, "validation_error", "Claim a username before showing it on a public entry.", {
+      field: "showAuthor",
+    });
   }
 }
 
@@ -239,7 +249,8 @@ entryRoutes.post("/", async (c) => {
     try {
       result = await withDb(env, async (db) => {
         return db.transaction(async (tx): Promise<CreateAttemptResult> => {
-          await requireExistingPrincipal(tx, principalId);
+          const owner = await requireExistingPrincipal(tx, principalId);
+          if (input.showAuthor) assertAuthorCanBeShown(owner.username);
           if (keyHash && requestHash) {
             const existing = await getEntryForUserByIdempotencyKey(tx, principalId, keyHash);
             if (existing) {
@@ -253,6 +264,7 @@ entryRoutes.post("/", async (c) => {
               body: input.body,
               ...(input.mood === undefined ? {} : { mood: input.mood }),
               visibility: input.visibility ?? "private",
+              showAuthor: input.showAuthor ?? false,
               publishedAt: input.visibility === "public" ? now : null,
               createdAt: now,
               updatedAt: now,
@@ -281,6 +293,7 @@ entryRoutes.post("/", async (c) => {
             body: input.body,
             ...(input.mood === undefined ? {} : { mood: input.mood }),
             visibility: input.visibility ?? "private",
+            showAuthor: input.showAuthor ?? false,
             publishedAt: input.visibility === "public" ? now : null,
             createdAt: now,
             updatedAt: now,
@@ -457,6 +470,16 @@ entryRoutes.patch("/:id", async (c) => {
     await requireExistingPrincipal(db, principalId);
     const current = await getEntryOrThrow(db, c.req.param("id"), principalId);
     const visibility = input.visibility ?? current.visibility;
+    const showAuthor = visibility === "public" ? (input.showAuthor ?? current.showAuthor) : false;
+    if (input.showAuthor === true && visibility !== "public") {
+      throw new AppError(400, "validation_error", "showAuthor is only available for public entries.", {
+        field: "showAuthor",
+      });
+    }
+    if (showAuthor) {
+      const owner = await getPrincipal(db, principalId);
+      assertAuthorCanBeShown(owner?.username);
+    }
     const publishedAt =
       input.visibility === undefined
         ? current.publishedAt
@@ -466,6 +489,7 @@ entryRoutes.patch("/:id", async (c) => {
     const updated = await updateEntryForUser(db, c.req.param("id"), principalId, {
       ...input,
       visibility,
+      showAuthor,
       publishedAt,
       updatedAt,
     });
