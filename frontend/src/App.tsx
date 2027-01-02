@@ -93,6 +93,7 @@ const wsBaseUrl = import.meta.env.VITE_WS_BASE_URL?.trim();
 const useRealApi = Boolean(apiBaseUrl);
 const useRealtime = Boolean(apiBaseUrl && wsBaseUrl && publishableKey);
 const clerkEnabled = Boolean(publishableKey);
+const PENDING_ACCOUNT_LINK_KEY = "munjuttu.account-link.pending.v1";
 const clerkAppearance = {
   variables: {
     colorPrimary: "var(--pink-8)",
@@ -310,6 +311,31 @@ function clerkRedirectOptions(returnTo = "/") {
   };
 }
 
+function loadPendingAccountLink(): string | null {
+  try {
+    return window.sessionStorage.getItem(PENDING_ACCOUNT_LINK_KEY);
+  } catch {
+    return null;
+  }
+}
+
+function savePendingAccountLink(sessionId: string): boolean {
+  try {
+    window.sessionStorage.setItem(PENDING_ACCOUNT_LINK_KEY, sessionId);
+    return window.sessionStorage.getItem(PENDING_ACCOUNT_LINK_KEY) === sessionId;
+  } catch {
+    return false;
+  }
+}
+
+function clearPendingAccountLink(): void {
+  try {
+    window.sessionStorage.removeItem(PENDING_ACCOUNT_LINK_KEY);
+  } catch {
+    // The in-memory link intent is still cleared.
+  }
+}
+
 function parseRoute(pathname: string): Route {
   const match = /^\/p\/([^/]+)\/?$/.exec(pathname);
   if (match) {
@@ -415,6 +441,17 @@ export default function App() {
   const [guestSession, setGuestSession] = createSignal<GuestSession | null>(
     useRealApi ? loadGuestSession() : null,
   );
+  const savedLinkSessionId = loadPendingAccountLink();
+  const [linkIntentSessionId, setLinkIntentSessionId] = createSignal(
+    savedLinkSessionId && savedLinkSessionId === guestSession()?.sessionId ? savedLinkSessionId : null,
+  );
+  if (savedLinkSessionId && !linkIntentSessionId()) clearPendingAccountLink();
+  const linkingAccount = createMemo(
+    () => Boolean(linkIntentSessionId() && guestSession()?.sessionId === linkIntentSessionId()),
+  );
+  const [linkBusy, setLinkBusy] = createSignal(false);
+  const [linkError, setLinkError] = createSignal<string | null>(null);
+  const [linkIdentityConflict, setLinkIdentityConflict] = createSignal(false);
   const [guestLoading, setGuestLoading] = createSignal(false);
   const [guestError, setGuestError] = createSignal<string | null>(null);
   const [streetUsername, setStreetUsername] = createSignal("");
@@ -796,10 +833,13 @@ export default function App() {
   let diaryNavRoot: HTMLElement | undefined;
   let diaryMobileButton: HTMLButtonElement | undefined;
   let signInMount: HTMLDivElement | undefined;
+  let linkSignInMount: HTMLDivElement | undefined;
   let authDialog: HTMLDialogElement | undefined;
+  let linkDialog: HTMLDialogElement | undefined;
   let composerDialog: HTMLDialogElement | undefined;
-  let clerkMounted: "sign-in" | "sign-up" | null = null;
+  let clerkMounted: { node: HTMLDivElement; kind: "sign-in" | "sign-up" } | null = null;
   let unsubscribe: (() => void) | undefined;
+  let accountLinkAttempt: string | null = null;
 
   const applyLocation = (path: string, options?: { replace?: boolean; scroll?: boolean }) => {
     const url = new URL(path, window.location.origin);
@@ -825,6 +865,106 @@ export default function App() {
   const closeAuthDialog = () => {
     setAccountMenuOpen(false);
     if (authDialogOpen()) applyLocation("/", { replace: true, scroll: false });
+  };
+
+  const openAccountLink = () => {
+    const guest = guestSession();
+    if (!useRealApi || !clerkEnabled || !guest) return;
+    if (!savePendingAccountLink(guest.sessionId)) {
+      setStatus("Account linking needs session storage in this browser tab. Enable it and try again.");
+      return;
+    }
+    setLinkIntentSessionId(guest.sessionId);
+    setLinkError(null);
+    setLinkIdentityConflict(false);
+    setAccountMenuOpen(false);
+    setMobileNavOpen(false);
+  };
+
+  const cancelAccountLink = () => {
+    if (linkBusy()) return;
+    clearPendingAccountLink();
+    setLinkIntentSessionId(null);
+    setLinkError(null);
+    setLinkIdentityConflict(false);
+    accountLinkAttempt = null;
+    if (linkDialog?.open) linkDialog.close();
+  };
+
+  const tryAnotherLinkedAccount = async () => {
+    if (linkBusy()) return;
+    const instance = clerk();
+    if (!instance?.signOut) return;
+    try {
+      await instance.signOut();
+      setClerkUser(null);
+      accountLinkAttempt = null;
+      setLinkError(null);
+      setLinkIdentityConflict(false);
+    } catch (error) {
+      setLinkError(error instanceof Error ? error.message : "Could not switch linked accounts.");
+    }
+  };
+
+  const attemptAccountLink = async () => {
+    const guest = guestSession();
+    const user = clerkUser();
+    const instance = clerk();
+    if (
+      !linkingAccount() ||
+      !guest ||
+      !user ||
+      !instance ||
+      linkBusy() ||
+      accountLinkAttempt === `${guest.sessionId}:${user.id}`
+    ) {
+      return;
+    }
+
+    const attemptKey = `${guest.sessionId}:${user.id}`;
+    accountLinkAttempt = attemptKey;
+    setLinkBusy(true);
+    setLinkError(null);
+    setLinkIdentityConflict(false);
+    try {
+      const clerkToken = await instance.session?.getToken();
+      if (!clerkToken) {
+        throw new ApiError(401, "unauthorized", "Sign in to a linked account to continue.");
+      }
+      const profile = await api().linkDisposableAccount(clerkToken, guest.token);
+      if (
+        guestSessionIdentity(guest) !== sessionIdentity() ||
+        linkIntentSessionId() !== guest.sessionId
+      ) {
+        return;
+      }
+
+      setLinkBusy(false);
+      clearGuestSession();
+      setGuestSession(null);
+      clearPendingAccountLink();
+      setLinkIntentSessionId(null);
+      setAccount(profile);
+      setAccountError(null);
+      setLinkError(null);
+      setLinkIdentityConflict(false);
+      setStatus("Your diary is linked. Its seven-day expiry has ended.");
+      accountLinkAttempt = null;
+    } catch (error) {
+      if (guestSessionIdentity(guest) !== sessionIdentity()) return;
+      const apiError = asApiError(error);
+      if (apiError?.status === 409) {
+        setLinkIdentityConflict(true);
+        setLinkError(`${apiError.message} Your disposable diary has not changed.`);
+      } else if (apiError?.status === 401) {
+        setLinkError("This disposable session is no longer valid, so the diary could not be linked.");
+      } else {
+        setLinkError(apiError ? apiErrorMessage(apiError) : "Could not link this diary. Please try again.");
+      }
+      accountLinkAttempt = null;
+    } finally {
+      setLinkBusy(false);
+    }
   };
 
   const onPopState = () => {
@@ -928,7 +1068,7 @@ export default function App() {
           const loadOptions = {
             appearance: clerkAppearance,
             ui: { ClerkUI: window.__internal_ClerkUICtor },
-            ...clerkRedirectOptions(route().kind === "chat" ? "/chat" : "/"),
+            ...clerkRedirectOptions(linkingAccount() ? "/diary" : route().kind === "chat" ? "/chat" : "/"),
             routerPush: (to: string) => applyLocation(to, { scroll: false }),
             routerReplace: (to: string) => applyLocation(to, { replace: true, scroll: false }),
           };
@@ -961,7 +1101,7 @@ export default function App() {
     };
 
     startClerk = begin;
-    const needsClerkNow = route().kind !== "home" || authDialogOpen();
+    const needsClerkNow = route().kind !== "home" || authDialogOpen() || linkingAccount();
     if (needsClerkNow) {
       begin();
     } else if (typeof window.requestIdleCallback === "function") {
@@ -977,19 +1117,20 @@ export default function App() {
       if (timeoutHandle !== undefined) window.clearTimeout(timeoutHandle);
       unsubscribe?.();
       const instance = clerk();
-      if (signInMount && clerkMounted === "sign-in" && instance?.unmountSignIn) {
-        instance.unmountSignIn(signInMount);
+      if (clerkMounted?.kind === "sign-in" && instance?.unmountSignIn) {
+        instance.unmountSignIn(clerkMounted.node);
       }
-      if (signInMount && clerkMounted === "sign-up" && instance?.unmountSignUp) {
-        instance.unmountSignUp(signInMount);
+      if (clerkMounted?.kind === "sign-up" && instance?.unmountSignUp) {
+        instance.unmountSignUp(clerkMounted.node);
       }
+      clerkMounted = null;
     };
   });
 
   createEffect(
-    () => ({ kind: route().kind, dialogOpen: authDialogOpen() }),
-    ({ kind, dialogOpen }) => {
-      if (kind !== "home" || dialogOpen) startClerk?.();
+    () => ({ kind: route().kind, dialogOpen: authDialogOpen(), linkOpen: linkingAccount() }),
+    ({ kind, dialogOpen, linkOpen }) => {
+      if (kind !== "home" || dialogOpen || linkOpen) startClerk?.();
     },
   );
 
@@ -1061,6 +1202,15 @@ export default function App() {
     },
   );
 
+  createEffect(
+    () => [linkIntentSessionId(), guestSession(), clerkUser(), clerkLoading()] as const,
+    ([intentSessionId, guest, user, loading]) => {
+      if (intentSessionId && guest?.sessionId === intentSessionId && user && !loading) {
+        void attemptAccountLink();
+      }
+    },
+  );
+
   let previousRouteKind: Route["kind"] | null = null;
   createEffect(
     () => route().kind,
@@ -1093,31 +1243,35 @@ export default function App() {
   );
 
   createEffect(
-    () => [clerk(), clerkUser(), clerkLoading(), route(), loginTab(), authDialogOpen()] as const,
-    ([instance, user, loading, currentRoute, tab, open]) => {
-      const node = signInMount;
-      if (loading || !instance || !node) return;
-
+    () =>
+      [clerk(), clerkUser(), clerkLoading(), route(), loginTab(), authDialogOpen(), linkingAccount()] as const,
+    ([instance, user, loading, currentRoute, tab, open, linkOpen]) => {
+      if (loading || !instance) return;
       const unmountClerk = () => {
-        if (clerkMounted === "sign-in" && instance.unmountSignIn) {
-          instance.unmountSignIn(node);
+        if (clerkMounted?.kind === "sign-in" && instance.unmountSignIn) {
+          instance.unmountSignIn(clerkMounted.node);
         }
-        if (clerkMounted === "sign-up" && instance.unmountSignUp) {
-          instance.unmountSignUp(node);
+        if (clerkMounted?.kind === "sign-up" && instance.unmountSignUp) {
+          instance.unmountSignUp(clerkMounted.node);
         }
         clerkMounted = null;
       };
 
-      if (!open || user || tab !== "linked") {
+      const node = linkOpen ? linkSignInMount : signInMount;
+      if (!node) {
+        unmountClerk();
+        return;
+      }
+      if ((!open && !linkOpen) || user || (!linkOpen && tab !== "linked")) {
         unmountClerk();
         return;
       }
 
-      const nextMount = currentRoute.kind === "sign-up" ? "sign-up" : "sign-in";
-      if (clerkMounted === nextMount) return;
+      const nextMount = !linkOpen && currentRoute.kind === "sign-up" ? "sign-up" : "sign-in";
+      if (clerkMounted?.node === node && clerkMounted.kind === nextMount) return;
 
       unmountClerk();
-      const redirects = clerkRedirectOptions(route().kind === "chat" ? "/chat" : "/");
+      const redirects = clerkRedirectOptions(linkOpen ? "/diary" : route().kind === "chat" ? "/chat" : "/");
       if (nextMount === "sign-up" && instance.mountSignUp) {
         instance.mountSignUp(node, {
           appearance: clerkAppearance,
@@ -1125,7 +1279,7 @@ export default function App() {
           signInUrl: redirects.signInUrl,
           fallbackRedirectUrl: redirects.signUpFallbackRedirectUrl,
         });
-        clerkMounted = "sign-up";
+        clerkMounted = { node, kind: "sign-up" };
         return;
       }
 
@@ -1139,7 +1293,7 @@ export default function App() {
         fallbackRedirectUrl: redirects.signInFallbackRedirectUrl,
         signUpFallbackRedirectUrl: redirects.signUpFallbackRedirectUrl,
       });
-      clerkMounted = "sign-in";
+      clerkMounted = { node, kind: "sign-in" };
     },
   );
 
@@ -1170,6 +1324,18 @@ export default function App() {
     (open) => {
       queueMicrotask(() => {
         const node = authDialog;
+        if (!node) return;
+        if (open && !node.open) node.showModal();
+        if (!open && node.open) node.close();
+      });
+    },
+  );
+
+  createEffect(
+    () => linkingAccount(),
+    (open) => {
+      queueMicrotask(() => {
+        const node = linkDialog;
         if (!node) return;
         if (open && !node.open) node.showModal();
         if (!open && node.open) node.close();
@@ -1627,6 +1793,10 @@ export default function App() {
   };
 
   const persistStreetSession = (session: GuestSession) => {
+    if (linkIntentSessionId() && linkIntentSessionId() !== session.sessionId) {
+      clearPendingAccountLink();
+      setLinkIntentSessionId(null);
+    }
     setGuestSession(session);
     saveGuestSession(session);
   };
@@ -1763,6 +1933,12 @@ export default function App() {
 
   const handleSignOut = async () => {
     setMobileNavOpen(false);
+    clearPendingAccountLink();
+    setLinkIntentSessionId(null);
+    setLinkError(null);
+    setLinkIdentityConflict(false);
+    setLinkBusy(false);
+    accountLinkAttempt = null;
     exportRequest += 1;
     setExporting(false);
     setExportError(null);
@@ -1810,6 +1986,84 @@ export default function App() {
     <AuthorActionsProvider value={authorActions}>
     <>
       <CredentialsDialog credentials={revealedCreds()} onClose={() => setRevealedCreds(null)} />
+      <dialog
+        ref={linkDialog}
+        class="auth-dialog"
+        aria-labelledby="account-link-title"
+        aria-busy={linkBusy() ? "true" : undefined}
+        onCancel={(event) => {
+          event.preventDefault();
+          cancelAccountLink();
+        }}
+        onClose={() => {
+          if (linkingAccount() && !linkBusy()) cancelAccountLink();
+        }}
+      >
+        <div class="auth-dialog-panel">
+          <div class="auth-dialog-head">
+            <button
+              class="link-button"
+              type="button"
+              aria-label="Cancel account linking"
+              disabled={linkBusy()}
+              onClick={cancelAccountLink}
+            >
+              X
+            </button>
+          </div>
+          <section class="auth-card" aria-labelledby="account-link-title">
+            <div class="eyebrow">
+              <span class="eyebrow-dot" />
+              Keep this diary
+            </div>
+            <h1 id="account-link-title">Link a cloud account.</h1>
+            <p class="intro">
+              Sign in with GitHub or GitLab to keep this same diary. Your posts, images, username,
+              and friend grants stay here, and the seven-day expiry stops. Diaries are never merged.
+            </p>
+            <Show when={clerkError()}>
+              {(message) => <p class="error-note" role="alert">{message()}</p>}
+            </Show>
+            <Show when={linkBusy()}>
+              <p class="status-note" role="status">Linking your diary…</p>
+            </Show>
+            <Show when={linkError()}>
+              {(message) => <p class="error-note" role="alert">{message()}</p>}
+            </Show>
+            <Show when={linkIdentityConflict() && clerkUser()}>
+              <button
+                class="secondary-button"
+                type="button"
+                onClick={() => void tryAnotherLinkedAccount()}
+              >
+                Try another linked account
+              </button>
+            </Show>
+            <Show when={linkError() && clerkUser() && !linkIdentityConflict()}>
+              <button
+                class="secondary-button"
+                type="button"
+                disabled={linkBusy()}
+                onClick={() => void attemptAccountLink()}
+              >
+                Try linking again
+              </button>
+            </Show>
+            <Show when={!clerkUser() && !clerkLoading()}>
+              <p class="quiet-note">Choose an existing account or create one to continue.</p>
+            </Show>
+            <div ref={linkSignInMount} />
+            <button
+              class="link-button gate-sign-out"
+              type="button"
+              disabled={linkBusy()}
+              onClick={cancelAccountLink}
+            >
+              Cancel
+            </button>
+          </section>
+        </div>
+      </dialog>
       <FriendsDialog
         api={api()}
         open={friendsOpen()}
@@ -2204,6 +2458,15 @@ export default function App() {
                     >
                       Chat
                     </a>
+                    <Show when={guestSession() && useRealApi && clerkEnabled}>
+                      <button
+                        class="link-button"
+                        type="button"
+                        onClick={openAccountLink}
+                      >
+                        Keep diary with GitHub/GitLab
+                      </button>
+                    </Show>
                     <Show when={diaryUnlocked()}>
                       <button
                         class="link-button"

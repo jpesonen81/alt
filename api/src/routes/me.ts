@@ -1,9 +1,16 @@
 import { Hono } from "hono";
 import { withDb } from "../db";
-import { claimUsername, getPrincipal, toAccountProfile } from "../db/principals";
+import {
+  claimUsername,
+  getPrincipal,
+  linkDisposableAccountToClerk,
+  toAccountProfile,
+} from "../db/principals";
 import { scheduleBurnCleanup } from "../lib/burnCleanup";
+import { verifyClerkRequestToken } from "../lib/clerk";
 import { getEnv, type EnvBindings } from "../lib/env";
 import { AppError } from "../lib/errors";
+import { hashToken, isGuestToken } from "../lib/guestToken";
 import { isMissingSchemaError } from "../lib/schemaErrors";
 import { normalizeUsername } from "../lib/username";
 import type { AuthVariables } from "../middleware/auth";
@@ -18,6 +25,42 @@ meRoutes.get("/", async (c) => {
       throw new AppError(401, "unauthorized", "Invalid or expired authentication token.");
     }
     return c.json(toAccountProfile(principal));
+  } catch (error) {
+    if (error instanceof AppError) throw error;
+    if (isMissingSchemaError(error)) {
+      throw new AppError(503, "internal_error", "Diary storage is being upgraded. Try again shortly.");
+    }
+    throw error;
+  }
+});
+
+meRoutes.post("/link", async (c) => {
+  const env = getEnv(c.env);
+  const clerkAuth = await verifyClerkRequestToken(c.req.header("Authorization"), env);
+  const disposableToken = c.req.header("X-Disposable-Session");
+  if (!disposableToken || !isGuestToken(disposableToken)) {
+    throw new AppError(401, "unauthorized", "Invalid or expired authentication token.");
+  }
+
+  try {
+    const tokenHash = await hashToken(disposableToken);
+    const linked = await withDb(env, (db) =>
+      linkDisposableAccountToClerk(db, tokenHash, clerkAuth.clerkUserId),
+    );
+    switch (linked.result) {
+      case "expired":
+        await scheduleBurnCleanup(c, c.env, linked.burned);
+        throw new AppError(401, "unauthorized", "Invalid or expired authentication token.");
+      case "invalid_session":
+        throw new AppError(401, "unauthorized", "Invalid or expired authentication token.");
+      case "identity_in_use":
+        throw new AppError(409, "conflict", "This linked account is already connected to another diary.");
+      case "not_disposable":
+        throw new AppError(409, "conflict", "Only a disposable diary can be linked.");
+      case "linked":
+      case "already_linked":
+        return c.json(toAccountProfile(linked.principal));
+    }
   } catch (error) {
     if (error instanceof AppError) throw error;
     if (isMissingSchemaError(error)) {
@@ -78,4 +121,9 @@ meRoutes.all("/", (c) => {
 meRoutes.all("/username", (c) => {
   c.header("Allow", "PUT");
   throw new AppError(405, "method_not_allowed", `Method ${c.req.method} is not supported for username.`);
+});
+
+meRoutes.all("/link", (c) => {
+  c.header("Allow", "POST");
+  throw new AppError(405, "method_not_allowed", `Method ${c.req.method} is not supported for account linking.`);
 });

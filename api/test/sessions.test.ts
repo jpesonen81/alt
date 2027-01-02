@@ -16,7 +16,7 @@ import { verifyToken } from "@clerk/backend";
 import app from "../src/index";
 import { withDb, type AppDatabase } from "../src/db";
 import { createEntryForUser } from "../src/db/entries";
-import { attachments, entries, principals, sessions } from "../src/db/schema";
+import { attachments, entries, principals, relationships, sessions } from "../src/db/schema";
 import { createBlobStore, resetTestBlobStore } from "../src/lib/blob";
 import { createGuestToken, GUEST_TOKEN_PREFIX, hashToken } from "../src/lib/guestToken";
 import { MAX_STREET_LOGIN_JSON_BODY_BYTES } from "../src/lib/password";
@@ -98,6 +98,20 @@ function guestRequest(method: string, path: string, token?: string, body?: unkno
         ...(body === undefined ? {} : { "Content-Type": "application/json" }),
       },
       body: body === undefined ? undefined : JSON.stringify(body),
+    },
+    ENV,
+  );
+}
+
+function linkRequest(disposableToken: string, clerkToken: string) {
+  return app.request(
+    "http://localhost/api/me/link",
+    {
+      method: "POST",
+      headers: {
+        Authorization: `Bearer ${clerkToken}`,
+        "X-Disposable-Session": disposableToken,
+      },
     },
     ENV,
   );
@@ -327,6 +341,161 @@ describe("disposable accounts", () => {
     });
   });
 
+  it("links a disposable diary to Clerk without changing its owner or data", async () => {
+    const guest = await createGuest();
+    const username = guest.username;
+    if (!username) throw new Error("Random disposable session did not include a username.");
+    const secondSession = await guestRequest("POST", "/api/sessions/disposable", undefined, {
+      username,
+      password: guest.password,
+    });
+    expect(secondSession.status).toBe(201);
+    const secondToken = ((await secondSession.json()) as GuestSessionResponse).token;
+
+    const entryResponse = await guestRequest("POST", "/api/entries", guest.token, {
+      title: "Keep this diary",
+      body: "The linked account should own the same entry.",
+    });
+    expect(entryResponse.status).toBe(201);
+    const entry = (await entryResponse.json()) as EntryResponse;
+
+    const ownerRows = await client.execute({
+      sql: "SELECT id FROM principals WHERE username = ?",
+      args: [username],
+    });
+    const ownerId = String(ownerRows.rows[0]?.id);
+    await db.insert(principals).values({
+      id: "friend_for_link_test",
+      kind: "linked",
+      username: "link-friend",
+      createdAt: new Date().toISOString(),
+      expiresAt: null,
+    });
+    await db.insert(attachments).values({
+      id: "attachment_for_link_test",
+      ownerPrincipalId: ownerId,
+      entryId: entry.id,
+      blobKey: `${ownerId}/${entry.id}/attachment.webp`,
+      fileName: "attachment.webp",
+      mediaType: WEBP_MEDIA_TYPE,
+      byteSize: TINY_WEBP.byteLength,
+      createdAt: new Date().toISOString(),
+    });
+    await db.insert(relationships).values({
+      id: "relationship_for_link_test",
+      fromPrincipalId: ownerId,
+      toPrincipalId: "friend_for_link_test",
+      kind: "friend",
+      createdAt: new Date().toISOString(),
+    });
+
+    const response = await linkRequest(guest.token, "token_linked_after_disposable");
+    expect(response.status).toBe(200);
+    expect(await response.json()).toMatchObject({
+      username: guest.username,
+      kind: "linked",
+      accountExpiresAt: null,
+      needsUsername: false,
+    });
+
+    const updatedOwnerRows = await client.execute({
+      sql: "SELECT id, kind, expires_at FROM principals WHERE username = ?",
+      args: [username],
+    });
+    expect(updatedOwnerRows.rows).toEqual([
+      { id: ownerId, kind: "linked", expires_at: null },
+    ]);
+    expect(await db.select().from(entries)).toHaveLength(1);
+    expect(await db.select().from(attachments)).toHaveLength(1);
+    expect(await db.select().from(relationships)).toHaveLength(1);
+
+    const clerkEntries = await guestRequest("GET", "/api/entries", "token_linked_after_disposable");
+    expect(clerkEntries.status).toBe(200);
+    expect(((await clerkEntries.json()) as { items: EntryResponse[] }).items.map((item) => item.id))
+      .toEqual([entry.id]);
+
+    for (const token of [guest.token, secondToken]) {
+      const oldSession = await guestRequest("GET", "/api/entries", token);
+      expect(oldSession.status).toBe(401);
+    }
+
+    const oldPasswordLogin = await guestRequest("POST", "/api/sessions/disposable", undefined, {
+      username,
+      password: guest.password,
+    });
+    expect(oldPasswordLogin.status).toBe(401);
+
+    const retry = await linkRequest(guest.token, "token_linked_after_disposable");
+    expect(retry.status).toBe(200);
+  });
+
+  it("requires both credentials and does not create a separate Clerk diary on a failed link", async () => {
+    const response = await app.request(
+      "http://localhost/api/me/link",
+      {
+        method: "POST",
+        headers: { Authorization: "Bearer token_failed_link" },
+      },
+      ENV,
+    );
+    expect(response.status).toBe(401);
+    const identity = await client.execute({
+      sql: "SELECT principal_id FROM identities WHERE provider = ? AND subject = ?",
+      args: ["clerk", "failed_link"],
+    });
+    expect(identity.rows).toHaveLength(0);
+  });
+
+  it("refuses to merge a disposable diary into a Clerk identity already linked elsewhere", async () => {
+    const existing = await guestRequest("GET", "/api/me", "token_existing_linked_owner");
+    expect(existing.status).toBe(200);
+    const linkedEntry = await guestRequest("POST", "/api/entries", "token_existing_linked_owner", {
+      title: "Existing linked diary",
+      body: "Keep this separate.",
+    });
+    expect(linkedEntry.status).toBe(201);
+
+    const guest = await createGuest();
+    const disposableEntry = await guestRequest("POST", "/api/entries", guest.token, {
+      title: "Disposable diary",
+      body: "Do not merge me.",
+    });
+    expect(disposableEntry.status).toBe(201);
+
+    const conflict = await linkRequest(guest.token, "token_existing_linked_owner");
+    expect(conflict.status).toBe(409);
+    expect(((await conflict.json()) as ErrorResponse).error.message)
+      .toBe("This linked account is already connected to another diary.");
+
+    const guestEntries = await guestRequest("GET", "/api/entries", guest.token);
+    expect(((await guestEntries.json()) as { items: EntryResponse[] }).items)
+      .toHaveLength(1);
+    const clerkEntries = await guestRequest("GET", "/api/entries", "token_existing_linked_owner");
+    expect(((await clerkEntries.json()) as { items: EntryResponse[] }).items).toHaveLength(1);
+  });
+
+  it("burns an expired disposable diary instead of linking it", async () => {
+    const guest = await createGuest();
+    const username = guest.username;
+    if (!username) throw new Error("Random disposable session did not include a username.");
+    const ownerRows = await client.execute({
+      sql: "SELECT id FROM principals WHERE username = ?",
+      args: [username],
+    });
+    const ownerId = String(ownerRows.rows[0]?.id);
+    await client.execute({
+      sql: "UPDATE principals SET expires_at = ? WHERE id = ?",
+      args: ["2020-01-01T00:00:00.000Z", ownerId],
+    });
+
+    const response = await linkRequest(guest.token, "token_expired_link_attempt");
+    expect(response.status).toBe(401);
+    expect(await client.execute({
+      sql: "SELECT id FROM principals WHERE id = ?",
+      args: [ownerId],
+    })).toMatchObject({ rows: [] });
+  });
+
   it("does not use the Clerk user id as a new principal id", async () => {
     const listed = await guestRequest("GET", "/api/entries", "token_fresh_clerk");
     expect(listed.status).toBe(200);
@@ -356,6 +525,23 @@ describe("disposable accounts", () => {
     expect(response.status).toBe(204);
     expect(response.headers.get("Access-Control-Allow-Methods")).toContain("PUT");
     expect(response.headers.get("Access-Control-Allow-Origin")).toBe("http://localhost:5173");
+  });
+
+  it("allows the disposable-session header on account-link preflight", async () => {
+    const response = await app.request(
+      "http://localhost/api/me/link",
+      {
+        method: "OPTIONS",
+        headers: {
+          Origin: "http://localhost:5173",
+          "Access-Control-Request-Method": "POST",
+          "Access-Control-Request-Headers": "authorization,x-disposable-session",
+        },
+      },
+      ENV,
+    );
+    expect(response.status).toBe(204);
+    expect(response.headers.get("Access-Control-Allow-Headers")).toContain("X-Disposable-Session");
   });
 
   it("keeps unnamed legacy street rows usable as disposable and refuses a passwordless name claim", async () => {

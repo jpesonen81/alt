@@ -94,6 +94,35 @@ describe("public feed and disposable registration clients", () => {
     }
   });
 
+  it("sends both verified credentials in separate account-link headers", async () => {
+    const fetchMock = vi.fn(async (_input: RequestInfo | URL, _init?: RequestInit) =>
+      new Response(JSON.stringify({
+        username: "chosen_name",
+        kind: "linked",
+        accountExpiresAt: null,
+        needsUsername: false,
+      }), { status: 200 }),
+    );
+    vi.stubGlobal("fetch", fetchMock);
+    try {
+      const getToken = vi.fn(async () => "active-session");
+      const client = createApiClient({ baseUrl: "https://api.example", getToken });
+      await expect(
+        client.linkDisposableAccount("clerk.jwt", "mnj_anon_disposable"),
+      ).resolves.toMatchObject({ kind: "linked", username: "chosen_name" });
+
+      const request = fetchMock.mock.calls[0]?.[1];
+      const headers = new Headers(request?.headers);
+      expect(String(fetchMock.mock.calls[0]?.[0])).toBe("https://api.example/api/me/link");
+      expect(headers.get("Authorization")).toBe("Bearer clerk.jwt");
+      expect(headers.get("X-Disposable-Session")).toBe("mnj_anon_disposable");
+      expect(request?.body).toBeUndefined();
+      expect(getToken).not.toHaveBeenCalled();
+    } finally {
+      vi.unstubAllGlobals();
+    }
+  });
+
   it("uses the Worker default page size for mock owner entries", async () => {
     const client = createMockApiClient({
       latencyMs: 0,

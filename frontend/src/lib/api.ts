@@ -201,6 +201,7 @@ export type ApiClient = {
   registerDisposableSession: (username: string, password: string) => Promise<DisposableRegistration>;
   getAccount: () => Promise<AccountProfile>;
   claimUsername: (username: string) => Promise<AccountProfile>;
+  linkDisposableAccount: (clerkToken: string, disposableToken: string) => Promise<AccountProfile>;
   revokeCurrentSession: (token?: string) => Promise<void>;
   exportDiary: () => Promise<Blob>;
   listEntries: (options?: ListEntriesOptions) => Promise<EntryListResponse>;
@@ -306,7 +307,13 @@ export function createApiClient(config: ApiClientConfig): ApiClient {
   async function request<T>(
     method: "GET" | "POST" | "PUT" | "PATCH" | "DELETE",
     path: string,
-    options: { json?: unknown; idempotencyKey?: string; auth?: boolean; token?: string } = {},
+    options: {
+      json?: unknown;
+      idempotencyKey?: string;
+      auth?: boolean;
+      token?: string;
+      headers?: Record<string, string>;
+    } = {},
   ): Promise<T> {
     const requestId = newRequestId();
     const headers: Record<string, string> = {
@@ -320,6 +327,7 @@ export function createApiClient(config: ApiClientConfig): ApiClient {
     if (options.idempotencyKey) {
       headers["Idempotency-Key"] = options.idempotencyKey;
     }
+    if (options.headers) Object.assign(headers, options.headers);
     let requestToken: string | null = null;
     if (options.auth !== false) {
       const token = options.token ?? (await config.getToken());
@@ -465,6 +473,11 @@ export function createApiClient(config: ApiClientConfig): ApiClient {
     getAccount: () => request<AccountProfile>("GET", "/api/me"),
     claimUsername: (username) =>
       request<AccountProfile>("PUT", "/api/me/username", { json: { username } }),
+    linkDisposableAccount: (clerkToken, disposableToken) =>
+      request<AccountProfile>("POST", "/api/me/link", {
+        token: clerkToken,
+        headers: { "X-Disposable-Session": disposableToken },
+      }),
     revokeCurrentSession: (token?: string) =>
       request<void>("DELETE", "/api/sessions/current", token ? { token } : {}),
 
