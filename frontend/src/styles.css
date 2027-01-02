@@ -1387,6 +1387,11 @@ a:hover {
   gap: var(--size-2);
 }
 
+.chat-back-link {
+  white-space: nowrap;
+  font-size: var(--font-size-0);
+}
+
 .chat-header .realtime-status {
   margin: 0;
   white-space: nowrap;
