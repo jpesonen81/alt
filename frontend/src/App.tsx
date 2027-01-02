@@ -453,6 +453,7 @@ export default function App() {
   const [linkBusy, setLinkBusy] = createSignal(false);
   const [linkError, setLinkError] = createSignal<string | null>(null);
   const [linkIdentityConflict, setLinkIdentityConflict] = createSignal(false);
+  const [linkAuthStep, setLinkAuthStep] = createSignal<"sign-in" | "sign-up">("sign-in");
   const [guestLoading, setGuestLoading] = createSignal(false);
   const [guestError, setGuestError] = createSignal<string | null>(null);
   const [streetUsername, setStreetUsername] = createSignal("");
@@ -878,6 +879,7 @@ export default function App() {
     setLinkIntentSessionId(guest.sessionId);
     setLinkError(null);
     setLinkIdentityConflict(false);
+    setLinkAuthStep("sign-in");
     setAccountMenuOpen(false);
     setMobileNavOpen(false);
   };
@@ -888,6 +890,7 @@ export default function App() {
     setLinkIntentSessionId(null);
     setLinkError(null);
     setLinkIdentityConflict(false);
+    setLinkAuthStep("sign-in");
     accountLinkAttempt = null;
     if (linkDialog?.open) linkDialog.close();
   };
@@ -1037,12 +1040,21 @@ export default function App() {
     }
   };
 
+  const onHashChange = () => {
+    if (!linkingAccount()) return;
+    const hash = window.location.hash;
+    if (hash === "#sign-up") setLinkAuthStep("sign-up");
+    else if (hash === "#sign-in" || hash === "") setLinkAuthStep("sign-in");
+  };
+
   onSettled(() => {
     window.addEventListener("popstate", onPopState);
+    window.addEventListener("hashchange", onHashChange);
     document.addEventListener("click", onDocumentClick);
     document.addEventListener("keydown", onDocumentKeyDown);
     return () => {
       window.removeEventListener("popstate", onPopState);
+      window.removeEventListener("hashchange", onHashChange);
       document.removeEventListener("click", onDocumentClick);
       document.removeEventListener("keydown", onDocumentKeyDown);
     };
@@ -1247,8 +1259,8 @@ export default function App() {
 
   createEffect(
     () =>
-      [clerk(), clerkUser(), clerkLoading(), route(), loginTab(), authDialogOpen(), linkingAccount()] as const,
-    ([instance, user, loading, currentRoute, tab, open, linkOpen]) => {
+      [clerk(), clerkUser(), clerkLoading(), route(), loginTab(), authDialogOpen(), linkingAccount(), linkAuthStep()] as const,
+    ([instance, user, loading, currentRoute, tab, open, linkOpen, authStep]) => {
       if (loading || !instance) return;
       const unmountClerk = () => {
         if (clerkMounted?.kind === "sign-in" && instance.unmountSignIn) {
@@ -1270,7 +1282,11 @@ export default function App() {
         return;
       }
 
-      const nextMount = currentRoute.kind === "sign-up" ? "sign-up" : "sign-in";
+      const nextMount = linkOpen
+        ? authStep
+        : currentRoute.kind === "sign-up"
+          ? "sign-up"
+          : "sign-in";
       if (clerkMounted?.node === node && clerkMounted.kind === nextMount) return;
 
       unmountClerk();
@@ -1279,7 +1295,7 @@ export default function App() {
         instance.mountSignUp(node, {
           appearance: clerkAppearance,
           routing: "hash",
-          signInUrl: redirects.signInUrl,
+          signInUrl: linkOpen ? "#sign-in" : redirects.signInUrl,
           fallbackRedirectUrl: redirects.signUpFallbackRedirectUrl,
         });
         clerkMounted = { node, kind: "sign-up" };
@@ -1292,7 +1308,7 @@ export default function App() {
         // the Clerk session/JWT and derive user identity server-side.
         appearance: clerkAppearance,
         routing: "hash",
-        signUpUrl: redirects.signUpUrl,
+        signUpUrl: linkOpen ? "#sign-up" : redirects.signUpUrl,
         fallbackRedirectUrl: redirects.signInFallbackRedirectUrl,
         signUpFallbackRedirectUrl: redirects.signUpFallbackRedirectUrl,
       });
@@ -2055,6 +2071,30 @@ export default function App() {
             </Show>
             <Show when={!clerkUser() && !clerkLoading()}>
               <p class="quiet-note">Choose an existing account or create one to continue.</p>
+              <div class="link-auth-toggle">
+                <button
+                  class={linkAuthStep() === "sign-in" ? "primary-button" : "link-button"}
+                  type="button"
+                  disabled={linkBusy()}
+                  onClick={() => {
+                    setLinkAuthStep("sign-in");
+                    window.location.hash = "#sign-in";
+                  }}
+                >
+                  Sign in
+                </button>
+                <button
+                  class={linkAuthStep() === "sign-up" ? "primary-button" : "link-button"}
+                  type="button"
+                  disabled={linkBusy()}
+                  onClick={() => {
+                    setLinkAuthStep("sign-up");
+                    window.location.hash = "#sign-up";
+                  }}
+                >
+                  Sign up
+                </button>
+              </div>
             </Show>
             <div ref={linkSignInMount} />
             <Show when={clerkUser()}>
