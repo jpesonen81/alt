@@ -20,6 +20,7 @@
     "@solid-primitives/upload": "^1.0.1",
     "@solid-primitives/websocket": "^2.0.0",
     "@solidjs/web": "^2.0.6",
+    "date-fns": "^4.4.0",
     "open-props": "^1.7.23",
     "solid-js": "^2.0.6"
   },

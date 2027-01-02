@@ -374,6 +374,9 @@ export default function Chat(props: ChatProps) {
           <h1 id="chat-title">{normalizedTarget() || "Chat"}</h1>
         </div>
         <div class="chat-header-tools" ref={menuRoot}>
+          <a class="chat-menu-item chat-back-link" href="/diary">
+            ← Diary
+          </a>
           <Show when={props.enabled}>
             <p class={`realtime-status realtime-status-${status()}`} role="status">
               <span class="realtime-status-dot" aria-hidden="true" />

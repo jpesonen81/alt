@@ -18,11 +18,12 @@ export function entryChangedEvent(
   ownerId: string,
   entryId: string,
   action: EntryChangeAction,
+  scope: "owner" | "friend" = "owner",
 ): RealtimeEvent {
   return {
     target_user_id: ownerId,
     event_type: "ENTRY_CHANGED",
-    data: { entryId, action },
+    data: { entryId, action, scope },
   };
 }
 

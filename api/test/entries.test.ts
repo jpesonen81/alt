@@ -608,7 +608,7 @@ describe("realtime publish", () => {
       {
         target_user_id: "user_1",
         event_type: "ENTRY_CHANGED",
-        data: { entryId: created.id, action: "created" },
+        data: { entryId: created.id, action: "created", scope: "owner" },
       },
       {
         target_user_id: "",

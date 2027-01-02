@@ -20,6 +20,7 @@
     "@libsql/client": "^0.18.0",
     "@sentry/cloudflare": "^11.29.0",
     "@upstash/blob": "^0.0.16",
+    "date-fns": "^4.4.0",
     "drizzle-orm": "^1.0.0-rc.6",
     "hono": "^5.0.5"
   },

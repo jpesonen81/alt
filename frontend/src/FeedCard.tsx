@@ -1,6 +1,7 @@
 import { Match, Show, Switch } from "solid-js";
 import EntryImages from "./EntryImages";
 import AuthorAction from "./AuthorAction";
+import Timestamp from "./Timestamp";
 import type { ApiClient, Entry, PublicPost } from "./lib/api";
 import type { FeedItem } from "./lib/feed";
 
@@ -16,11 +17,6 @@ type Props = {
   onShare: (entry: Entry) => void;
 };
 
-function formatDate(value: string): string {
-  const date = new Date(value);
-  return Number.isNaN(date.getTime()) ? value : date.toLocaleDateString();
-}
-
 function EntryCard(props: {
   entry: Entry;
   api: ApiClient;
@@ -35,9 +31,7 @@ function EntryCard(props: {
     <>
       <div class="entry-item-head">
         <span class="entry-title">{props.entry.title}</span>
-        <time class="quiet-note" datetime={props.entry.created_at}>
-          {formatDate(props.entry.created_at)}
-        </time>
+        <Timestamp class="quiet-note" value={props.entry.created_at} />
       </div>
       <p class={props.entry.authorUsername ? "friend-entry-body" : "entry-preview"}>{props.entry.body}</p>
       <EntryImages
@@ -98,9 +92,7 @@ function PublicCard(props: { post: PublicPost; api: ApiClient }) {
     <>
       <div class="entry-item-head">
         <span class="entry-title">{props.post.title}</span>
-        <time class="quiet-note" datetime={props.post.published_at}>
-          {formatDate(props.post.published_at)}
-        </time>
+        <Timestamp class="quiet-note" value={props.post.published_at} />
       </div>
       <p class="public-feed-body">{props.post.body}</p>
       <EntryImages

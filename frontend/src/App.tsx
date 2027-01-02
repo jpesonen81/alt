@@ -592,6 +592,30 @@ export default function App() {
     setFriendNextCursor(null);
   };
 
+  const reloadFriendEntries = async () => {
+    const identity = sessionIdentity();
+    const client = identity ? api() : null;
+    if (!client || !identity) return;
+    const requestId = ++friendFeedRequest;
+    setFriendEntriesLoading(true);
+    setFriendEntriesLoadingMore(false);
+    setFriendNextCursor(null);
+    try {
+      const result = await client.listFriendEntries({ limit: 100 });
+      if (requestId !== friendFeedRequest || identity !== sessionIdentity()) return;
+      setFriendEntries(dedupeEntriesById(result.items));
+      setFriendNextCursor(result.nextCursor);
+      setFriendEntriesError(null);
+    } catch (error) {
+      if (requestId !== friendFeedRequest || identity !== sessionIdentity()) return;
+      setFriendEntriesError(asApiError(error));
+    } finally {
+      if (requestId === friendFeedRequest && identity === sessionIdentity()) {
+        setFriendEntriesLoading(false);
+      }
+    }
+  };
+
   const loadEntries = async (client: ApiClient | null = sessionIdentity() ? api() : null) => {
     const identity = sessionIdentity();
     if (!client || !identity) {
@@ -1037,11 +1061,19 @@ export default function App() {
     },
   );
 
+  let previousRouteKind: Route["kind"] | null = null;
   createEffect(
     () => route().kind,
     (kind) => {
       setMobileNavOpen(false);
       if (kind === "sign-up") setLoginTab("disposable");
+      // When leaving Chat, reload entries so friend updates that arrived
+      // while Chat's connection was active (and discarded ENTRY_CHANGED)
+      // are reflected in the diary.
+      if (previousRouteKind === "chat" && kind !== "chat" && signedIn()) {
+        void loadEntries();
+      }
+      previousRouteKind = kind;
     },
   );
 
@@ -1167,7 +1199,13 @@ export default function App() {
 
   const handleRealtimeEvent = (event: RealtimeEvent) => {
     if (event.event_type === "ENTRY_CHANGED") {
-      void loadEntries();
+      // Friend-scoped events only affect the friend feed; reloading own
+      // entries would reset the reader's pagination cursor.
+      if (event.data?.scope === "friend") {
+        void reloadFriendEntries();
+      } else {
+        void loadEntries();
+      }
       return;
     }
     if (event.event_type === "PUBLIC_POST_CHANGED" && event.data?.id) {
