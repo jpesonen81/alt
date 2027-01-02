@@ -1,6 +1,6 @@
 import { Hono } from "hono";
 import type { EnvBindings } from "../lib/env";
-import { checkBlobConnection, hasBlobConfig } from "../lib/blob";
+import { hasBlobConfig } from "../lib/blob";
 import { getEnv, hasRedisConfig, hasTursoConfig } from "../lib/env";
 import { checkRedisConnection } from "../lib/realtime";
 import type { AppVariables } from "../middleware/requestContext";
@@ -25,7 +25,6 @@ healthRoutes.get("/health/ready", async (c) => {
   const redisOk = redisConfigured
     ? env.APP_ENV === "test" || (await checkRedisConnection(env, c.get("requestId")))
     : false;
-  const blobOk = blobConfigured ? await checkBlobConnection(env, c.get("requestId")) : false;
   const checks = {
     config: {
       ok: Boolean(env.APP_ENV && env.ALLOWED_ORIGINS),
@@ -47,9 +46,10 @@ healthRoutes.get("/health/ready", async (c) => {
     },
     blob: {
       configured: blobConfigured,
-      // Blob is non-authoritative for core Turso readiness.
-      ok: blobConfigured ? blobOk : true,
-      degraded: !blobConfigured || !blobOk,
+      // Blob is non-authoritative for core Turso readiness. Connectivity is not
+      // probed here to avoid consuming Blob operations on every health check.
+      ok: true,
+      degraded: !blobConfigured,
     },
   };
 
